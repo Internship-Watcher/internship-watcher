@@ -1,13 +1,27 @@
-import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { safeNextPath } from "@/lib/utils";
+import { loginHref, safeNextPath } from "@/lib/utils";
+
+// A relative Location keeps the browser on the host that received the session
+// cookie. Next.js can normalize 127.0.0.1 to localhost in the request URL.
+function redirectLocal(path: string) {
+  return new Response(null, { status: 303, headers: { Location: path, "Cache-Control": "no-store" } });
+}
 
 export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const code = url.searchParams.get("code");
-  if (!code) return NextResponse.redirect(new URL("/login?error=Sign-in%20could%20not%20be%20completed.%20Please%20try%20again.", url.origin));
-  const { error } = await (await createClient()).auth.exchangeCodeForSession(code);
-  if (error) return NextResponse.redirect(new URL("/login?error=Sign-in%20could%20not%20be%20completed.%20Please%20try%20again.", url.origin));
-  const destination = safeNextPath(url.searchParams.get("next"), url.origin) ?? "/";
-  return NextResponse.redirect(new URL(destination, url.origin));
+  const { origin, searchParams } = new URL(request.url);
+  const next = safeNextPath(searchParams.get("next"), origin) ?? "/";
+  const retry = (reason: "cancelled" | "failed") =>
+    redirectLocal(loginHref(next, reason));
+
+  const code = searchParams.get("code");
+  if (searchParams.get("error") === "access_denied") return retry("cancelled");
+  if (!code || searchParams.has("error")) return retry("failed");
+
+  try {
+    const { error } = await (await createClient()).auth.exchangeCodeForSession(code);
+    if (error) return retry("failed");
+  } catch {
+    return retry("failed");
+  }
+  return redirectLocal(next);
 }

@@ -33,10 +33,17 @@ The example file contains the real public project URL and publishable key. Keep 
 In **Supabase Dashboard → Authentication → URL Configuration**, set the Site URL to your local URL while developing (`http://localhost:3000`) or your production Vercel domain after deployment. Add these Redirect URLs so OAuth callback query strings are accepted:
 
 - `http://localhost:3000/**`
+- `http://127.0.0.1:3000/**` if you preview using the numeric loopback address
 - `https://<vercel-domain>/**`
 - Your custom domain, if configured: `https://<custom-domain>/**`
 
 For Discord and Google, set each provider's OAuth callback/redirect URI to the Supabase callback URL shown in that provider's Supabase configuration panel. In Supabase Auth provider settings, enable **Allow manual linking** so an existing signed-in account can connect Discord from Settings.
+
+### Troubleshooting sign-in
+
+The login page checks the public Supabase Auth settings on each request. A disabled Google or Discord provider returns HTTP 400 before the browser reaches the provider. Enable the provider in Supabase Authentication and reload the login page.
+
+For Google, create a Web application client in Google Auth Platform. Use the Supabase callback above as the authorized redirect URI. Save the client ID and secret in the Google provider settings in Supabase. Keep the secret out of the frontend. Start and finish sign-in on the same local hostname so the browser can access the verification cookie.
 
 ## Vercel deployment
 

@@ -1,3 +1,4 @@
+import { SignInLink } from "./sign-in-link";
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 import { BrandMark, BrandWord } from "./brand-mark";
@@ -17,7 +18,7 @@ export function Header({ user, theme }: { user: { name: string; email: string } 
         <div className="header-actions">
           <SearchButton />
           <ThemeToggle initial={theme} />
-          {user ? <UserMenu name={user.name} email={user.email} /> : <Link href="/login" className="btn desktop-only">Sign in</Link>}
+          {user ? <UserMenu name={user.name} email={user.email} /> : <SignInLink className="btn btn-primary desktop-only">Sign in</SignInLink>}
         </div>
       </div>
     </header>

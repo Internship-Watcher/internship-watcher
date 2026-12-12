@@ -1,24 +1,29 @@
 "use client";
 
+import { authCallbackUrl } from "@/lib/utils";
+import Link from "next/link";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-export function OAuthButtons({ next = "/" }: { next?: string }) {
-  const [pending, setPending] = useState<"discord" | "google" | null>(null);
+type Provider = "discord" | "google";
+
+export function OAuthButtons({ next, providers }: { next: string; providers: Partial<Record<Provider, boolean>> }) {
+  const unavailable = providers.google === false && providers.discord === false;
+  const [pending, setPending] = useState<Provider | null>(null);
   const [error, setError] = useState("");
 
-  async function signIn(provider: "discord" | "google") {
+  async function signIn(provider: Provider) {
     setError("");
     setPending(provider);
-    const supabase = createClient();
-    const { error: authError } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
-      },
-    });
-    if (authError) {
-      console.error("OAuth sign-in failed", authError);
+    try {
+      const { error: authError } = await createClient().auth.signInWithOAuth({
+        provider,
+        options: {
+          redirectTo: authCallbackUrl(window.location.origin, next),
+        },
+      });
+      if (authError) throw authError;
+    } catch {
       setError("Couldn’t start sign-in. Check your connection and try again.");
       setPending(null);
     }
@@ -26,6 +31,11 @@ export function OAuthButtons({ next = "/" }: { next?: string }) {
 
   return (
     <div className="st-oauth-stack">
+      {unavailable && (
+        <p className="notice" role="status">
+          Sign-in is unavailable. You can still <Link className="accent-text" href={next.startsWith("/?") ? next : "/"}>browse internships</Link>.
+        </p>
+      )}
       {error && (
         <p className="notice error" role="alert" style={{ margin: 0 }}>
           {error}
@@ -34,7 +44,7 @@ export function OAuthButtons({ next = "/" }: { next?: string }) {
       <button
         type="button"
         className="btn btn-primary btn-lg st-oauth-btn"
-        disabled={pending !== null}
+        disabled={pending !== null || providers.discord === false}
         onClick={() => void signIn("discord")}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -45,12 +55,12 @@ export function OAuthButtons({ next = "/" }: { next?: string }) {
             strokeLinejoin="round"
           />
         </svg>
-        {pending === "discord" ? "Connecting…" : "Continue with Discord"}
+        {providers.discord === false ? "Discord unavailable" : pending === "discord" ? "Connecting…" : "Continue with Discord"}
       </button>
       <button
         type="button"
         className="btn btn-lg st-oauth-btn"
-        disabled={pending !== null}
+        disabled={pending !== null || providers.google === false}
         onClick={() => void signIn("google")}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -79,7 +89,7 @@ export function OAuthButtons({ next = "/" }: { next?: string }) {
             strokeLinejoin="round"
           />
         </svg>
-        {pending === "google" ? "Connecting…" : "Continue with Google"}
+        {providers.google === false ? "Google unavailable" : pending === "google" ? "Connecting…" : "Continue with Google"}
       </button>
     </div>
   );
