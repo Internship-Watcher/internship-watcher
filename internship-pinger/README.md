@@ -19,12 +19,16 @@ the Worker targets that repository's `watch.yml`, as before. Invalid entries
 are skipped and reported. A failure in one target never stops the others, and
 every alert line names its target.
 
-Alerts are stateless and use `event.scheduledTime`: only the first normal
-scheduled tick in each UTC hour (minutes 00–09) sends a reminder. A continuing
-failure therefore gets one reminder per hour under normal cron delivery; a
-platform redelivery of the same event can duplicate a reminder because the
-worker stores no state. The worker does not claim to remember whether it
-already alerted for a particular failure streak.
+The worker checks the age of the latest successful completion. For `pipeline.yml`
+it sends an early warning on the tick when that age is at least 25 minutes
+and under 35 minutes. This allows two missed ten-minute updates plus five
+minutes of grace. It never dispatches extra runs to compensate.
+
+The first tick in each UTC hour (minutes 00–09) still reports all current
+problems together, including stale pipelines and other workflows older than
+30 minutes. An early warning on that tick is included only once. Other ticks
+send only the early pipeline warning. The worker is stateless, so a missed
+tick can skip the early warning and a redelivered event can repeat it.
 
 ## Deploy
 
