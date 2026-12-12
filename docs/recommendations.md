@@ -4,7 +4,7 @@ Open `/?view=for-you` for the signed-in shortlist. Latest remains chronological.
 
 ## Candidate selection
 
-The server reads the authenticated user's preferences, company list, tracked identities and saved categories. It never queries tracker notes. `site/src/lib/recommendation-feed.ts` reads the public feed in keyset pages of 1,000 using the selected degree, search and other explicit filters. The default horizon is 45 days. It omits closed listings and applies the same pay and sponsorship evidence as Latest. Only the ranked shortlist goes to the browser. The app does not persist a personalized ranking or call a model.
+The server reads the authenticated user's preferences, company list, tracked identities and saved categories. It never queries tracker notes. `site/src/lib/recommendation-feed.ts` selects candidates from the [shared public snapshot](../site/README.md#feed-responsiveness) using the selected degree, search and other explicit filters. The default horizon is 45 days. It omits closed listings and applies the same pay and sponsorship evidence as Latest. Only the ranked shortlist goes to the browser. The app does not persist a personalized ranking or call a model.
 
 ## Ranking policy
 
@@ -16,4 +16,4 @@ Each signal scores at most once. A role phrase earns 40 points, a category 30, a
 
 Run `npm test`, `npm run lint`, `./node_modules/.bin/tsc --noEmit` and `npm run build` in `site/`. In the browser verify the login return link, degree switching, keyboard navigation and saving a suggestion. A newly saved role stays visible for undo in the current list and drops out on the next server load.
 
-A sample run over 5,098 public undergraduate listings took about three seconds to read the data and 39 ms to rank it. This was a local sample with fictional preferences. Measure database traffic before rolling out broadly. If the pool grows, move candidate filtering closer to the database. Keep user history and preference data scoped to the signed-in request.
+Before the shared snapshot was added, a sample run over 5,098 public undergraduate listings took about three seconds to read the data and 39 ms to rank it. This was a local sample with fictional preferences. Measure database traffic before rolling out broadly. If the pool grows, move candidate filtering closer to the database. Keep user history and preference data scoped to the signed-in request.

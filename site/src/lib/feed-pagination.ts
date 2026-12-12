@@ -1,12 +1,14 @@
-type Cursor = { firstSeen: string; id: string };
+export type Cursor = { id: string; firstSeen: string };
 
-// PostgREST logical expressions need quoted values, including source IDs with punctuation.
-// Keep the database timestamp intact so pagination preserves sub-millisecond precision.
-export function afterRow(row: Cursor) {
-  const time = JSON.stringify(row.firstSeen);
-  return `first_seen.lt.${time},and(first_seen.eq.${time},id.gt.${JSON.stringify(row.id)})`;
-}
-
-export function pageWindow<T>(results: T[], size: number) {
-  return { items: results.slice(0, size), hasMore: results.length > size };
+// Use the database's existing timestamp-descending, ID-ascending order. If a
+// listing has disappeared during refresh, resume with the next older listing.
+export function pageWindow<T extends { id: string; first_seen: string }>(results: T[], size: number, after?: Cursor) {
+  let start = 0;
+  if (after) {
+    const found = results.findIndex(row => row.id === after.id);
+    start = found >= 0 ? found + 1 : results.findIndex(row =>
+      row.first_seen < after.firstSeen || (row.first_seen === after.firstSeen && row.id > after.id));
+    if (start < 0) start = results.length;
+  }
+  return { items: results.slice(start, start + size), hasMore: results.length > start + size };
 }

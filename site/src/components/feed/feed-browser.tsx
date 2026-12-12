@@ -1,0 +1,98 @@
+"use client";
+
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, type FeedFilters } from "@/lib/feed";
+import type { FeedPage } from "@/lib/feed-server";
+import { Digest } from "./digest";
+import { FeedControls } from "./feed-controls";
+import { FeedList } from "./feed-list";
+import { PostingCoverage } from "./posting-coverage";
+import { RecommendationHeader, ViewSwitch } from "./recommendation-view";
+import { VisitTracker } from "./visit-tracker";
+
+export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz: string; openSearch: boolean }) {
+  const [page, setPage] = useState(initial);
+  const [requested, setRequested] = useState<FeedFilters | null>(null);
+  const [failed, setFailed] = useState<FeedFilters | null>(null);
+  const active = useRef<AbortController | null>(null);
+  const filters = requested ?? page.filters;
+  const pending = Boolean(requested);
+
+  // Keep controls interactive and commit only the newest request. The server
+  // returns the same small, viewer-specific payload used for the first render.
+  async function navigate(next: FeedFilters, push: boolean) {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setRequested(next);
+    setFailed(null);
+    try {
+      const href = feedHref(next);
+      const response = await fetch("/api/feed" + href.slice(1), {
+        signal: controller.signal, cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Feed unavailable");
+      const result: FeedPage = await response.json();
+      if (controller.signal.aborted) return;
+      if (push && href !== location.pathname + location.search) history.pushState(null, "", href);
+      setPage(result);
+    } catch {
+      if (!controller.signal.aborted) setFailed(next);
+    } finally {
+      if (!controller.signal.aborted) setRequested(null);
+    }
+  }
+
+  useEffect(() => {
+    function restore() {
+      if (location.pathname === "/") void navigate(parseFilters(Object.fromEntries(new URLSearchParams(location.search))), false);
+    }
+    window.addEventListener("popstate", restore);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      active.current?.abort();
+    };
+  }, []);
+
+  function change(patch: Partial<FeedFilters>) {
+    void navigate({ ...filters, ...patch }, true);
+  }
+
+  // Same-feed links keep native hrefs for modifier clicks, copying and new tabs.
+  function follow(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+    const link = (event.target as Element).closest("a");
+    if (!link || link.target || link.hasAttribute("download") || link.origin !== location.origin || link.pathname !== "/" || link.hash) return;
+    event.preventDefault();
+    void navigate(parseFilters(Object.fromEntries(new URL(link.href).searchParams)), true);
+  }
+
+  const { counts, coverage, topCompanies, userId, rows, digest, now, lastVisit, state } = page;
+  const current = page.filters;
+  const loginHref = "/login?next=" + encodeURIComponent(feedHref(current));
+  const showControls = state !== "signed-out" && state !== "setup";
+  const missingIndex = (current.pay || current.sponsor) && !coverage;
+  return <div onClickCapture={follow}>
+    <ViewSwitch filters={filters} />
+    {showControls && <FeedControls filters={filters} bs={counts.bs} grad={counts.grad}
+      indexed={Boolean(coverage)} signedIn={Boolean(userId)} openSearch={openSearch} change={change} pending={pending} />}
+    {!showControls && pending && <span className="muted" role="status"> Updating results…</span>}
+    {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
+    {coverage && <PostingCoverage filters={current} checked={coverage.checked} total={coverage.total} />}
+    <div className="feed-layout" aria-busy={pending}>
+      {digest && <Digest entries={digest.companies} total={digest.total} filters={current} signedIn={Boolean(userId)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}
+      <div className="results">
+        {showControls && missingIndex ? <section className="panel feed-empty" role="alert"><h2>Posting filters are unavailable</h2>
+          <a className="btn btn-primary" href={feedHref(current, { pay: false, sponsor: "" })}>Remove posting filters</a></section>
+          : state !== "latest" ? <RecommendationHeader filters={current} state={state} count={rows.length} topOnly={page.topOnly} />
+          : !rows.length && <section className="panel feed-empty"><h2>No roles match these filters</h2>
+            <p>Try a longer posted window or fewer categories.</p>
+            {hasActiveFilters(current) && <a className="btn" href={feedHref(DEFAULT_FILTERS, { level: current.level })}>Clear filters</a>}</section>}
+        {rows.length > 0 && <FeedList key={now} initialRows={rows} initialHasMore={page.hasMore}
+          filters={current} total={counts[current.level]} userId={userId} topCompanies={topCompanies}
+          now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
+      </div>
+    </div>
+    {!current.forYou && <VisitTracker serverTz={tz} />}
+  </div>;
+}

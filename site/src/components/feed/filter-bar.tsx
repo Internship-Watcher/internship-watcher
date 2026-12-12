@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { CATEGORIES, type Category } from "@/lib/classify";
-import { DEFAULT_FILTERS, hasActiveFilters, feedHref, POSTED_OPTIONS, TERM_OPTIONS, type FeedFilters } from "@/lib/feed";
+import { DEFAULT_FILTERS, hasActiveFilters, POSTED_OPTIONS, TERM_OPTIONS, type FeedFilters } from "@/lib/feed";
 import { SearchIcon } from "@/components/shell/icons";
 import { FilterChip } from "./filter-chip";
 
@@ -12,12 +11,13 @@ function categoryValue(cats: Category[]) {
   return cats.length > 2 ? `${cats.slice(0, 2).join(", ")} +${cats.length - 2}` : cats.join(", ");
 }
 
-export function FilterBar({ indexed, filters, openSearch, signedIn }: { indexed: boolean; signedIn: boolean; filters: FeedFilters; openSearch: boolean }) {
-  const router = useRouter();
-  const [pending, startTransition] = useTransition();
+export function FilterBar({ indexed, filters, openSearch, signedIn, onChange: go, pending }: { indexed: boolean; signedIn: boolean; filters: FeedFilters; openSearch: boolean; onChange: (patch: Partial<FeedFilters>) => void; pending: boolean }) {
   const [q, setQ] = useState(filters.q);
   const [loc, setLoc] = useState(filters.loc);
-  const go = (patch: Partial<FeedFilters>) => startTransition(() => router.push(feedHref(filters, patch), { scroll: false }));
+  // Keep an in-progress draft while unrelated filters change. Update it when the committed
+  // query/location changes through submit, back/forward navigation, or another page control.
+  useEffect(() => setQ(filters.q), [filters.q]);
+  useEffect(() => setLoc(filters.loc), [filters.loc]);
 
   useEffect(() => {
     if (openSearch || filters.q) document.body.setAttribute("data-search-open", "");

@@ -3,10 +3,10 @@
 import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
-import { DEFAULT_FILTERS, feedHref, fetchFeedPage, type FeedContext, type FeedFilters, type FeedRow } from "@/lib/feed";
+import { DEFAULT_FILTERS, feedHref, type FeedFilters, type FeedRow } from "@/lib/feed";
 import { JobRow } from "./job-row";
 
-type Props = Pick<FeedContext, "listings" | "matchIds" | "closed"> & {
+type Props = {
   initialRows: FeedRow[]; filters: FeedFilters; initialHasMore: boolean; total: number | null; userId: string | null; topCompanies: string[];
   now: number; tz: string; lastVisit: number | null; newCount: number | null; loginHref: string;
 };
@@ -15,7 +15,7 @@ type Section = { label: TimeGroup; rows: FeedRow[]; split: number | null };
 
 function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
 
-export function FeedList({ closed, listings, matchIds, initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
+export function FeedList({ initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState(initialRows);
   const [top, setTop] = useState(() => new Set(topCompanies.map((name) => name.toLowerCase())));
@@ -44,8 +44,14 @@ export function FeedList({ closed, listings, matchIds, initialRows, initialHasMo
   async function loadMore() {
     setLoading(true); setLoadError("");
     try {
-      const result = await fetchFeedPage(createClient(), filters, { now, topCompanies, closed, listings, matchIds, userId, after });
-      if (result.error) { setLoadError(result.error); return; }
+      if (!after) return;
+      const url = new URL(feedHref(filters), window.location.origin);
+      url.pathname = "/api/feed";
+      url.searchParams.set("after", after.id);
+      url.searchParams.set("seen", after.firstSeen);
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error("Feed unavailable");
+      const result: { rows: FeedRow[]; hasMore: boolean } = await response.json();
       setAfter(result.rows.at(-1));
       setHasMore(result.hasMore);
       setRows((current) => {

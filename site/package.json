@@ -10,7 +10,8 @@
     "test": "node --test src/lib/*.test.ts",
     "index:postings": "node --env-file-if-exists=.env.local scripts/index-postings.mjs",
     "refresh:due": "node --env-file-if-exists=.env.local scripts/refresh-due.mjs",
-    "refresh:mac": "node scripts/schedule-macos.mjs"
+    "refresh:mac": "node scripts/schedule-macos.mjs",
+    "test:feed": "node scripts/check-feed.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -27,6 +28,7 @@
     "@types/react-dom": "^19.1.9",
     "eslint": "^9.35.0",
     "eslint-config-next": "^15.5.3",
+    "playwright-core": "^1.66.0",
     "tailwindcss": "^4.1.13",
     "typescript": "^5.9.2"
   },

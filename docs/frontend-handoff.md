@@ -6,6 +6,12 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## perf(feed): reuse public listings and update filters without page navigation
+
+Degree switches sometimes stalled after a successful page response, and each filter repeated database scans. `site/src/lib/public-feed.ts` caches only anonymous public jobs and default companies for 60 seconds per process. `feed-selection.ts` derives matches, counts and digest together. Latest and For you keep account data request-specific. `feed-browser.tsx` updates controls immediately, aborts superseded requests and synchronizes history with results from `/api/feed`. The first server render and subsequent requests share the same selection code.
+
+Verified 66 unit tests, lint, TypeScript and production build. Seven local route comparisons matched the previous counts and first five roles. In one warm, signed-out Chrome run, degree changes took 66–101 ms, pay changes 67–82 ms and history 30–34 ms. Verified rapid degree plus pay selection, mobile width and 100 unique rows after Load more. Run `npm run test:feed` from `site/` with a running preview. The [site README](../site/README.md#feed-responsiveness) describes the test and refresh policy. Cold loads and authenticated reads can take longer. No production deployment or real-account writes were performed.
+
 ## feat(feed): add a personalized For you shortlist
 
 Added `/?view=for-you`, the Latest switch, ranked rows and reasons, and a Settings switch for the existing company restriction. The server component `site/src/components/feed/for-you.tsx` uses the [ranking policy](recommendations.md) and account-scoped reader from `ec6d423d`. Explicit filters stay in the URL. Suggestions reuse the existing role dialog and tracker controls. No migration or extra service needed.
