@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { initials } from "@/lib/classify";
+import { CompanyMark } from "@/components/feed/company-mark";
 import { statuses } from "@/lib/utils";
 import type { ApplicationStatus } from "@/lib/database.types";
 import { HistoryPopover } from "./history-popover";
@@ -209,7 +209,7 @@ export function TrackerTable({ initialRows, userId, totalCount: initialTotalCoun
             const overdue = row.status === "applied" && !!row.followUpOn && row.followUpOn <= todayLocal();
             const saved = savedRows.includes(row.jobId);
             return <tr key={row.jobId}>
-              <td className="tr-company" data-label="Company"><span className="tr-initials" aria-hidden="true">{initials(row.company)}</span><span className="tr-company-name">{row.company}</span></td>
+              <td className="tr-company" data-label="Company"><CompanyMark company={row.company} /><span className="tr-company-name">{row.company}</span></td>
               <td className="tr-role" data-label="Role"><a href={row.url} target="_blank" rel="noopener noreferrer">{row.title}<span aria-hidden="true"> ↗</span></a></td>
               <td className="tr-status-cell" data-label="Status"><StatusPill title={row.title} status={row.status} onChange={(status) => update(row.jobId, { status })} /></td>
               <td className="tr-date" data-label="Applied">{dateValue(row.appliedAt) && <time className="mono" dateTime={row.appliedAt ?? undefined}>{dateValue(row.appliedAt)}</time>}</td>

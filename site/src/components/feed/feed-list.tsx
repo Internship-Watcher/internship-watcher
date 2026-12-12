@@ -1,15 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
-import { feedHref, fetchFeedPage, type FeedFilters, type FeedRow } from "@/lib/feed";
-import { PAGE_SIZE } from "@/lib/utils";
+import { DEFAULT_FILTERS, feedHref, fetchFeedPage, type FeedFilters, type FeedRow } from "@/lib/feed";
 import { JobRow } from "./job-row";
 
 type Props = {
-  initialRows: FeedRow[]; filters: FeedFilters; total: number; userId: string | null; topCompanies: string[];
+  initialRows: FeedRow[]; filters: FeedFilters; initialHasMore: boolean; total: number | null; userId: string | null; topCompanies: string[];
   now: number; tz: string; lastVisit: number | null; newCount: number | null; loginHref: string;
 };
 
@@ -17,12 +15,14 @@ type Section = { label: TimeGroup; rows: FeedRow[]; split: number | null };
 
 function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
 
-export function FeedList({ initialRows, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
+export function FeedList({ initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
   const [rows, setRows] = useState(initialRows);
   const [top, setTop] = useState(() => new Set(topCompanies.map((name) => name.toLowerCase())));
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
-  const hasMore = rows.length < total;
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [after, setAfter] = useState(initialRows.at(-1));
 
   // The divider sits after the last row that is newer than the last visit, once older rows are loaded below it.
   const lastNew = lastVisit ? rows.findLastIndex((row) => new Date(row.firstSeen).getTime() > lastVisit) : -1;
@@ -41,11 +41,21 @@ export function FeedList({ initialRows, filters, total, userId, topCompanies, no
   }, [rows, now, tz, dividerAt]);
 
   async function loadMore() {
-    setLoading(true); setError("");
-    const result = await fetchFeedPage(createClient(), filters, { now, topCompanies, userId, offset: rows.length });
-    if (result.error) setError(result.error);
-    else setRows((current) => { const seen = new Set(current.map((row) => row.id)); return [...current, ...result.rows.filter((row) => !seen.has(row.id))]; });
-    setLoading(false);
+    setLoading(true); setLoadError("");
+    try {
+      const result = await fetchFeedPage(createClient(), filters, { now, topCompanies, userId, after });
+      if (result.error) { setLoadError(result.error); return; }
+      setAfter(result.rows.at(-1));
+      setHasMore(result.hasMore);
+      setRows((current) => {
+        const seen = new Set(current.map((row) => row.id));
+        return [...current, ...result.rows.filter((row) => !seen.has(row.id))];
+      });
+    } catch {
+      setLoadError("Couldn’t load more roles. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function toggleStar(company: string) {
@@ -74,7 +84,7 @@ export function FeedList({ initialRows, filters, total, userId, topCompanies, no
 
   const rowProps = (row: FeedRow) => ({
     row, now, preferredTerm: filters.term, isTop: top.has(row.company.toLowerCase()), userId, loginHref,
-    moreHref: feedHref({ ...filters, company: row.company, top: false, q: "" }), onToggleStar: userId ? toggleStar : null,
+    moreHref: feedHref(DEFAULT_FILTERS, { level: filters.level, company: row.company }), onToggleStar: userId ? toggleStar : null,
   });
   const divider = <div className="since-divider" role="separator">↑ {(newCount ?? lastNew + 1).toLocaleString("en-US")} new since your last visit{lastVisit ? ` · ${sinceLabel(lastVisit, now)}` : ""}</div>;
 
@@ -90,10 +100,10 @@ export function FeedList({ initialRows, filters, total, userId, topCompanies, no
         {rest.length > 0 && <div className="row-list">{rest.map((row) => <JobRow key={row.id} {...rowProps(row)} />)}</div>}
       </section>;
     })}
-    {hasMore && <div className="load-more">
-      <button type="button" className="btn btn-lg" onClick={loadMore} disabled={loading}>{loading ? "Loading…" : `Load ${Math.min(PAGE_SIZE, total - rows.length)} more`}</button>
-      <span className="muted mono" style={{ fontSize: 12 }}>{rows.length.toLocaleString("en-US")} of {total.toLocaleString("en-US")}</span>
-    </div>}
-    {!hasMore && rows.length > PAGE_SIZE && <p className="muted" style={{ textAlign: "center", marginTop: 24, fontSize: 13 }}>That’s every match. <Link className="accent-text" href={feedHref(filters, { posted: "45d" })}>Widen the posted window</Link> for more.</p>}
+    <div className="load-more">
+      {loadError && <p className="notice error" role="alert">{loadError}</p>}
+      {hasMore && <button type="button" className="btn btn-lg" onClick={loadMore} disabled={loading}>{loading ? "Loading…" : "Load more"}</button>}
+      <span className="muted mono" role="status">{rows.length.toLocaleString("en-US")}{hasMore && total !== null && total > rows.length ? ` of ${total.toLocaleString("en-US")}` : ""} roles shown</span>
+    </div>
   </>;
 }

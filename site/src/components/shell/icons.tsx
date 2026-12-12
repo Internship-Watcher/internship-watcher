@@ -10,3 +10,6 @@ export const FeedIcon = ({ size = 20 }: Props) => <svg {...base(size)}><path d="
 export const TrackerIcon = ({ size = 20 }: Props) => <svg {...base(size)}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 10h16M10 10v10" /></svg>;
 export const SettingsIcon = ({ size = 20 }: Props) => <svg {...base(size)}><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></svg>;
 export const SignInIcon = ({ size = 20 }: Props) => <svg {...base(size)}><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3" /></svg>;
+export const PinIcon = ({ size = 14 }: Props) => <svg {...base(size)}><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>;
+export const BookmarkIcon = ({ size = 17 }: Props) => <svg {...base(size)}><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z"/></svg>;
+export const ArrowIcon = ({ size = 15 }: Props) => <svg {...base(size)}><path d="M6 18 18 6M6 6h12v12"/></svg>;

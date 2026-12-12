@@ -4,7 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { ageLabel, inferCategory, initials } from "@/lib/classify";
+import { ageLabel, inferCategory } from "@/lib/classify";
+import { ArrowIcon, BookmarkIcon, PinIcon } from "@/components/shell/icons";
+import { CompanyMark } from "./company-mark";
 import type { FeedRow } from "@/lib/feed";
 
 type Props = {
@@ -50,27 +52,28 @@ export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, more
   }
 
   return <article className={`job-row${isTop ? " top" : ""}`}>
-    <span className="logo-tile" aria-hidden="true">{initials(row.company)}</span>
+    <CompanyMark company={row.company} />
     <div className="job-main">
       <div className="job-line1">
+        {href ? <a className="job-title" href={href} target="_blank" rel="noopener noreferrer">{row.title} <ArrowIcon /></a> : <span className="job-title">{row.title}</span>}
         <span className="job-company">{row.company}
           {onToggleStar
             ? <button type="button" className="star" aria-pressed={isTop} onClick={() => onToggleStar(row.company)} aria-label={isTop ? `Remove ${row.company} from your companies` : `Add ${row.company} to your companies`} title={isTop ? "In your companies" : "Add to your companies"}>{isTop ? "★" : "☆"}</button>
             : isTop && <span className="star on" role="img" aria-label="Top company">★</span>}
         </span>
-        {href ? <a className="job-title" href={href} target="_blank" rel="noopener noreferrer">{row.title}</a> : <span className="job-title">{row.title}</span>}
       </div>
       <div className="job-meta">
-        {row.location && <span>{row.location}</span>}
+        {row.location && <span className="location"><PinIcon />{row.location}</span>}
         {term && <span className="tag">{term}</span>}
         {category && <span className="tag">{category}</span>}
+        {row.moreCount > 0 && <span className="job-snippet"><Link href={moreHref} title="All roles at this company for this degree, last 45 days">+{row.moreCount} more<span className="sr-only"> at {row.company}</span></Link></span>}
         <span className="age" title={new Date(row.firstSeen).toUTCString()}>{ageLabel(row.firstSeen, now)}</span>
       </div>
-      {row.moreCount > 0 && <p className="job-snippet"><Link href={moreHref}>+{row.moreCount} more at {row.company}</Link></p>}
+
     </div>
     <div className="job-actions">
-      <button type="button" className="act save" aria-pressed={tracked} disabled={busy} onClick={toggleSave} title={applied ? "In your tracker" : undefined}>{tracked ? "Saved ✓" : "Save"}</button>
-      <button type="button" className="act applied" aria-pressed={applied} disabled={busy} onClick={markApplied}>{applied ? "Applied ✓" : "Applied"}</button>
+      <button type="button" className="act save" aria-pressed={tracked} disabled={busy || applied} onClick={toggleSave} aria-label={tracked ? "Saved" : "Save"} title={tracked ? "Saved" : "Save role"}><BookmarkIcon /></button>
+      <button type="button" className="act applied" aria-pressed={applied} disabled={busy || applied} onClick={markApplied}>{applied ? "Applied ✓" : "Mark applied"}</button>
     </div>
     {error && <p className="row-error" role="alert">{error}</p>}
   </article>;

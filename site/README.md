@@ -57,3 +57,9 @@ Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel Pro
 - `npm run build` — production build
 - `npm run start` — serve a production build
 - `npm run lint` — ESLint
+
+## Company icons
+
+The feed, tracker and company settings use the same local icons. Match the employer name in `src/lib/company-domains.json` to a verified company domain. Avoid guessing from recruiting links because multiple employers use the same job boards. Unknown names and image errors fall back to initials.
+
+From `site/`, run `node scripts/company-icons.mjs` to download missing PNGs from Google's favicon service. The script uses Sharp from the Next.js installation. Use `--refresh` to update existing assets. Inspect new icons for placeholders and contrast, then run `npm test` and include the PNGs in `public/companies/` with the mapping. No external icon requests are made by users' browsers.

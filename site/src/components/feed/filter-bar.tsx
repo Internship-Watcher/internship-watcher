@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CATEGORIES, type Category } from "@/lib/classify";
-import { feedHref, POSTED_OPTIONS, TERM_OPTIONS, type FeedFilters } from "@/lib/feed";
+import { DEFAULT_FILTERS, hasActiveFilters, feedHref, POSTED_OPTIONS, TERM_OPTIONS, type FeedFilters } from "@/lib/feed";
 import { SearchIcon } from "@/components/shell/icons";
 import { FilterChip } from "./filter-chip";
 
@@ -12,7 +12,7 @@ function categoryValue(cats: Category[]) {
   return cats.length > 2 ? `${cats.slice(0, 2).join(", ")} +${cats.length - 2}` : cats.join(", ");
 }
 
-export function FilterBar({ filters, openSearch }: { filters: FeedFilters; openSearch: boolean }) {
+export function FilterBar({ filters, openSearch, signedIn }: { signedIn: boolean; filters: FeedFilters; openSearch: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [q, setQ] = useState(filters.q);
@@ -20,10 +20,10 @@ export function FilterBar({ filters, openSearch }: { filters: FeedFilters; openS
   const go = (patch: Partial<FeedFilters>) => startTransition(() => router.push(feedHref(filters, patch), { scroll: false }));
 
   useEffect(() => {
-    if (!openSearch) return;
-    document.body.setAttribute("data-search-open", "");
-    document.getElementById("feed-search")?.focus();
-  }, [openSearch]);
+    if (openSearch || filters.q) document.body.setAttribute("data-search-open", "");
+    if (openSearch) document.getElementById("feed-search")?.focus();
+    return () => { document.body.removeAttribute("data-search-open"); };
+  }, [openSearch, filters.q]);
 
   function toggleCategory(category: Category) {
     const cats = filters.cats.includes(category) ? filters.cats.filter((c) => c !== category) : [...filters.cats, category];
@@ -35,10 +35,14 @@ export function FilterBar({ filters, openSearch }: { filters: FeedFilters; openS
     <form role="search" className="search-field" onSubmit={(event) => { event.preventDefault(); go({ q: q.trim() }); }}>
       <SearchIcon size={15} />
       <label htmlFor="feed-search" className="sr-only">Search roles</label>
-      <input id="feed-search" type="search" value={q} onChange={(event) => setQ(event.target.value)} placeholder="ml intern texas summer 2027" maxLength={120} autoComplete="off" enterKeyHint="search" />
+      <input id="feed-search" type="search" value={q} onChange={(event) => setQ(event.target.value)} placeholder="Search roles, companies or locations" maxLength={120} autoComplete="off" enterKeyHint="search" />
+      {q.trim() !== filters.q && <button type="submit" className="link-btn">{q.trim() ? "Search" : "Clear"}</button>}
     </form>
     <div className="chip-row">
-      <button type="button" className="chip" aria-pressed={filters.top} onClick={() => go({ top: !filters.top })}>★ Your companies<span className="desktop-only" style={{ display: "contents" }}>&nbsp;only</span></button>
+      {hasActiveFilters(filters) && <button type="button" className="chip reset-filters" onClick={() => {
+        setQ(""); setLoc(""); go({ ...DEFAULT_FILTERS, level: filters.level });
+      }}>Clear filters ×</button>}
+      <button type="button" className="chip" aria-pressed={filters.top} onClick={() => go({ top: !filters.top })}>★ {signedIn ? "Your companies" : "Top companies"}</button>
       <FilterChip label="Category" value={categoryValue(filters.cats)} active={filters.cats.length > 0}>
         {() => <>
           <div className="popover-title">Role category</div>
@@ -61,7 +65,7 @@ export function FilterBar({ filters, openSearch }: { filters: FeedFilters; openS
         </div>}
       </FilterChip>
       <FilterChip label="Location" value={locationValue} active={Boolean(filters.loc || filters.remote)}>
-        {(close) => <form onSubmit={(event) => { event.preventDefault(); go({ loc: loc.trim() }); close(); }} style={{ display: "grid", gap: 8, padding: 4, width: 240 }}>
+        {(close) => <form onSubmit={(event) => { event.preventDefault(); go({ loc: loc.trim() }); close(); }} className="location-form">
           <label className="popover-title" htmlFor="loc-input" style={{ padding: 0 }}>City, state or country</label>
           <input id="loc-input" className="input" value={loc} onChange={(event) => setLoc(event.target.value)} placeholder="Austin, TX" maxLength={80} autoFocus />
           <label className="option" style={{ padding: "4px 0" }}><input type="checkbox" checked={filters.remote} onChange={() => go({ remote: !filters.remote })} />Remote</label>

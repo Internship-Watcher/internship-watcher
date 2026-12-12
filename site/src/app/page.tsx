@@ -1,3 +1,4 @@
+import { Horizon } from "@/components/shell/horizon";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
@@ -38,23 +39,31 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   const topCompanies = await fetchTopCompanies(supabase, userId);
   const ctx = { now, topCompanies };
   const [page, counts, digest] = await Promise.all([
-    fetchFeedPage(supabase, filters, { ...ctx, userId, offset: 0 }),
+    fetchFeedPage(supabase, filters, { ...ctx, userId }),
     fetchCounts(supabase, filters, { ...ctx, lastVisit }),
-    fetchDigest(supabase, { ...ctx, since: lastVisit ?? now - 86_400_000 }),
+    hasActiveFilters(filters) ? null : fetchDigest(supabase, { ...ctx, level: filters.level, since: lastVisit ?? now - 86_400_000 }),
   ]);
   const error = sessionError ? "We couldn’t verify your session. Refresh the page and try again." : page.error;
   const loginHref = `/login?next=${encodeURIComponent(feedHref(filters))}`;
-  const total = counts.failed ? page.rows.length : counts[filters.level];
+  const total = counts[filters.level];
 
-  return <div className="container page">
+  return <div className="container page feed-page">
+    <header className="feed-mast">
+      <h1>Internship feed<span>.</span></h1>
+      <Horizon />
+    </header>
     <DegreeTabs filters={filters} bs={counts.bs} grad={counts.grad} />
-    <FilterBar key={`${filters.q}|${filters.loc}`} filters={filters} openSearch={params.search === "1"} />
-    <Digest entries={digest.companies} total={digest.total} filters={filters} signedIn={Boolean(user)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />
+    <FilterBar key={`${filters.q}|${filters.loc}`} filters={filters} signedIn={Boolean(user)} openSearch={params.search === "1"} />
+    <div className="feed-layout">
+    {digest && <Digest entries={digest.companies} total={digest.total} filters={filters} signedIn={Boolean(user)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}
+    <div className="results">
     {error
       ? <section className="panel feed-empty" role="alert"><h2>Something went wrong</h2><p>{error}</p><Link className="btn btn-primary" href={feedHref(filters)}>Try again</Link></section>
       : page.rows.length === 0
         ? <section className="panel feed-empty"><h2>No roles match these filters</h2><p>Try a longer posted window or fewer categories.</p>{hasActiveFilters(filters) && <Link className="btn" href={feedHref(DEFAULT_FILTERS, { level: filters.level })}>Clear filters</Link>}</section>
-        : <FeedList key={`${feedHref(filters)}|${now}`} initialRows={page.rows} filters={filters} total={total} userId={userId} topCompanies={topCompanies} now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
+        : <FeedList key={`${feedHref(filters)}|${now}`} initialRows={page.rows} initialHasMore={page.hasMore} filters={filters} total={total} userId={userId} topCompanies={topCompanies} now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
+    </div>
+    </div>
     <VisitTracker serverTz={tz} />
   </div>;
 }

@@ -26,7 +26,7 @@
 .tr-table th:nth-child(6) { width: 19%; }
 .tr-table th:nth-child(7) { width: 8%; }
 .tr-company { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
-.tr-initials { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 6px; background: var(--logo-bg); color: var(--muted); font-size: 10px; font-weight: 600; }
+.tr-company .company-mark { width: 28px; height: 28px; border-radius: 6px; font-size: 10px; }
 .tr-company-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-role { min-width: 0; }
 .tr-role a { display: block; overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
@@ -86,7 +86,6 @@
   .tr-table td::before { flex: none; margin-right: 8px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; text-transform: uppercase; letter-spacing: .05em; }
   .tr-company { grid-area: company; }
   .tr-company::before, .tr-role::before { display: none; }
-  .tr-initials { width: 28px; height: 28px; }
   .tr-company-name { font-size: 11px; }
   .tr-role { grid-area: role; }
   .tr-role a { white-space: normal; font-size: 11px; line-height: 1.3; }

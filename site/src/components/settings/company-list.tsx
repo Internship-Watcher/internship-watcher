@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { initials } from "@/lib/classify";
+import { CompanyMark } from "@/components/feed/company-mark";
 import { createClient } from "@/lib/supabase/client";
 
 export type EffectiveCompany = {
@@ -153,9 +153,7 @@ export function CompanyList({
         ) : (
           filtered.map((item) => (
             <div className="st-company-row" key={item.name}>
-              <span className="logo-tile" aria-hidden="true">
-                {initials(item.name)}
-              </span>
+              <CompanyMark company={item.name} />
               <span className="st-company-name">{item.name}</span>
               {item.isAdded && <span className="tag">Added</span>}
               <button

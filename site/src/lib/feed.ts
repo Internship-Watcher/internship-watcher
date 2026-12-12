@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { CATEGORIES, CATEGORY_RULES, GRAD_TITLE_SQL, isCategory, type Category, type Level } from "@/lib/classify";
+import { afterRow, pageWindow } from "./feed-pagination";
 import { PAGE_SIZE, sanitizeSearch } from "@/lib/utils";
 
 export type DB = SupabaseClient<Database>;
@@ -12,7 +13,7 @@ export type Posted = keyof typeof POSTED;
 export const POSTED_OPTIONS = Object.keys(POSTED) as Posted[];
 export const POSTED_LABEL: Record<Posted, string> = { "1h": "last hour", "24h": "last 24 hours", "3d": "last 3 days", "7d": "last 7 days", "45d": "last 45 days" };
 export const TERM_OPTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027"];
-const WINDOW_MS = POSTED["45d"];
+
 
 export type FeedFilters = { q: string; level: Level; cats: Category[]; posted: Posted; term: string; loc: string; remote: boolean; top: boolean; company: string };
 export const DEFAULT_FILTERS: FeedFilters = { q: "", level: "bs", cats: [], posted: "45d", term: "", loc: "", remote: false, top: false, company: "" };
@@ -144,15 +145,17 @@ export type FeedRow = {
 
 type FeedJob = Database["public"]["Views"]["feed_jobs"]["Row"];
 
-export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedContext & { userId: string | null; offset: number }) {
-  const result = await applyFilters(supabase.from("feed_jobs").select("id,company,title,location,url,terms,category,first_seen"), f, ctx, { level: f.level })
+export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedContext & { userId: string | null; after?: FeedRow }) {
+  const query = applyFilters(supabase.from("feed_jobs").select("id,company,title,location,url,terms,category,first_seen"), f, ctx, { level: f.level });
+  if (ctx.after) query.or(afterRow(ctx.after));
+  const result = await query
     .order("first_seen", { ascending: false }).order("id", { ascending: true })
-    .range(ctx.offset, ctx.offset + PAGE_SIZE - 1);
+    .limit(PAGE_SIZE + 1);
   if (result.error) {
     console.error("feed query failed", result.error);
-    return { rows: [] as FeedRow[], error: "We couldn’t load the job feed. Please try again." };
+    return { rows: [] as FeedRow[], hasMore: false, error: "We couldn’t load the job feed. Please try again." };
   }
-  const jobs = result.data as FeedJob[];
+  const { items: jobs, hasMore } = pageWindow(result.data as FeedJob[], PAGE_SIZE);
   const ids = jobs.map((job) => job.id);
   const companies = [...new Set(jobs.map((job) => job.company))];
   const [statusResult, moreResult] = await Promise.all([
@@ -163,7 +166,7 @@ export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedConte
   ]);
   if (statusResult?.error) {
     console.error("status query failed", statusResult.error);
-    return { rows: [] as FeedRow[], error: "We couldn’t load your saved roles. Refresh the page and try again." };
+    return { rows: [] as FeedRow[], hasMore: false, error: "We couldn’t load your saved roles. Refresh the page and try again." };
   }
   const statuses = new Map((statusResult?.data ?? []).map((row) => [row.job_id, row.status as string]));
   const perCompany = new Map<string, number>();
@@ -174,7 +177,7 @@ export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedConte
     status: statuses.get(job.id) ?? null,
     moreCount: Math.max(0, (perCompany.get(job.company.toLowerCase()) ?? 1) - 1),
   }));
-  return { rows, error: null as string | null };
+  return { rows, hasMore, error: null as string | null };
 }
 
 async function count(query: Builder) {
@@ -190,16 +193,15 @@ export async function fetchCounts(supabase: DB, f: FeedFilters, ctx: FeedContext
     count(applyFilters(head(), f, ctx, { level: "grad" })),
     ctx.lastVisit ? count(applyFilters(head(), f, ctx, { level: f.level, since: ctx.lastVisit })) : Promise.resolve(null),
   ]);
-  return { bs: bs ?? 0, grad: grad ?? 0, newSince: fresh, failed: bs === null || grad === null };
+  return { bs, grad, newSince: fresh };
 }
 
 export type DigestEntry = { name: string; count: number };
 
 /** New roles at the viewer's companies since their last visit (or the last 24 hours). */
-export async function fetchDigest(supabase: DB, ctx: FeedContext & { since: number }) {
+export async function fetchDigest(supabase: DB, ctx: FeedContext & { since: number; level: Level }) {
   if (!ctx.topCompanies.length) return { total: 0, companies: [] as DigestEntry[] };
-  const result = await supabase.from("feed_jobs").select("company")
-    .gt("first_seen", new Date(Math.max(ctx.since, ctx.now - WINDOW_MS)).toISOString())
+  const result = await applyFilters(supabase.from("feed_jobs").select("company"), DEFAULT_FILTERS, ctx, { level: ctx.level, since: ctx.since })
     .filter("company", "ilike(any)", likeArray(ctx.topCompanies)).limit(2000);
   if (result.error) { console.error("digest query failed", result.error); return { total: 0, companies: [] as DigestEntry[] }; }
   const byName = new Map<string, DigestEntry>();

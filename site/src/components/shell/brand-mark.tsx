@@ -8,5 +8,5 @@ export function BrandMark({ size = 28 }: { size?: number }) {
 }
 
 export function BrandWord() {
-  return <span className="brand-word">{BRAND}<span aria-hidden="true"> ▲</span></span>;
+  return <span className="brand-word">{BRAND}</span>;
 }
