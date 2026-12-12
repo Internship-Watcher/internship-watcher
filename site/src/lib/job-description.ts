@@ -20,10 +20,26 @@ export function descriptionText(value: unknown, html = false) {
     .replace(/<\/?[a-z][^>]*>/gi, "")));
 }
 
+type PayRange = { currency?: string; min?: number; max?: number; interval?: string };
+
+function formatPay({ currency, min, max, interval }: PayRange) {
+  if (!currency || !/^[A-Z]{3}$/.test(currency) || typeof min !== "number" || typeof max !== "number"
+    || !Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max < min) return "";
+  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  const amount = min === max ? format.format(min) : `${format.format(min)} – ${format.format(max)}`;
+  // A range alone doesn't identify the pay period. Don't infer one from the amount.
+  return `${currency} ${amount}${interval ? " per " + interval : ""}`;
+}
+
+function withPay(text: string, ranges: string[]) {
+  const lines = [...new Set(ranges.filter(value => value && !text.includes(value)))];
+  return [...lines.map(value => "Compensation: " + value), text].filter(Boolean).join("\n\n");
+}
+
 export async function loadDescription({ source, board, job }: { source: string; board: string; job: string }) {
-  const endpoint = source === "greenhouse" ? `https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${job}`
+  const endpoint = source === "greenhouse" ? `https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${job}?pay_transparency=true`
     : source === "lever" ? `https://api.lever.co/v0/postings/${board}/${job}?mode=json`
-    : source === "ashby" ? `https://api.ashbyhq.com/posting-api/job-board/${board}` : null;
+    : source === "ashby" ? `https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true` : null;
   if (!endpoint) return "";
   const res = await fetch(endpoint, {
     redirect: "error", signal: AbortSignal.timeout(6000), next: { revalidate: 900 },
@@ -33,12 +49,22 @@ export async function loadDescription({ source, board, job }: { source: string; 
   const data = await res.json();
   if (source === "ashby") {
     const posting = data.jobs?.find((item: { id: string }) => item.id === job);
-    return descriptionText(posting?.descriptionPlain) || descriptionText(posting?.descriptionHtml, true);
+    const text = descriptionText(posting?.descriptionPlain) || descriptionText(posting?.descriptionHtml, true);
+    return withPay(text, [descriptionText(posting?.compensation?.compensationTierSummary)]);
   }
   if (String(data.id) !== job) return "";
-  if (source === "greenhouse") return descriptionText(data.content, true);
+  if (source === "greenhouse") {
+    const ranges = [];
+    for (const range of Array.isArray(data.pay_input_ranges) ? data.pay_input_ranges : []) {
+      if (!range) continue;
+      const amount = formatPay({ currency: range.currency_type, min: range.min_cents / 100, max: range.max_cents / 100 });
+      if (amount) ranges.push([descriptionText(range.title), amount].filter(Boolean).join(" · "));
+    }
+    return withPay(descriptionText(data.content, true), ranges);
+  }
   const sections = Array.isArray(data.lists) ? data.lists.map((list: { text: string; content: string }) =>
     [descriptionText(list.text), descriptionText(list.content, true)].filter(Boolean).join("\n")) : [];
-  return [descriptionText(data.descriptionPlain) || descriptionText(data.description, true),
+  const text = [descriptionText(data.descriptionPlain) || descriptionText(data.description, true),
     ...sections, descriptionText(data.additionalPlain)].filter(Boolean).join("\n\n");
+  return withPay(text, [formatPay(data.salaryRange ?? {})]);
 }

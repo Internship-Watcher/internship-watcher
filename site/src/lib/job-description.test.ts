@@ -53,3 +53,19 @@ test("missing listings fall back and temporary board failures can be retried", a
   mock.mock.mockImplementation(async () => new Response(null, { status: 503 }));
   await assert.rejects(loadDescription(ref), /unavailable/);
 });
+
+test("board compensation retains currency, period and location without guessing a period", async (t) => {
+  const ref = { board: "acme", job: uuid };
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    id: uuid,
+    pay_input_ranges: [
+      { title: "NYC", min_cents: 1825, max_cents: 2200, currency_type: "USD" },
+      { title: "Invalid", min_cents: 50, max_cents: 10, currency_type: "USD" },
+    ],
+    salaryRange: { currency: "CAD", min: 33, max: 33, interval: "hour" },
+    jobs: [{ id: uuid, compensation: { compensationTierSummary: "$27 – $32 per hour" } }],
+  }));
+  assert.equal(await loadDescription({ ...ref, source: "greenhouse" }), "Compensation: NYC · USD 18.25 – 22");
+  assert.equal(await loadDescription({ ...ref, source: "lever" }), "Compensation: CAD 33 per hour");
+  assert.equal(await loadDescription({ ...ref, source: "ashby" }), "Compensation: $27 – $32 per hour");
+});

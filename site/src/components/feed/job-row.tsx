@@ -23,6 +23,7 @@ export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, more
   const tracking = typeof row.tracking === "string" ? null : row.tracking;
   const trackerId = tracking?.jobId ?? row.id;
   const [status, setStatus] = useState<string | null>(tracking?.status ?? null);
+  const [pay, setPay] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const tracked = Boolean(status);
@@ -85,6 +86,7 @@ export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, more
       </div>
       <div className="job-meta">
         {row.location && <span className="location"><PinIcon />{row.location}</span>}
+        {pay && <span className="role-pay">{pay}</span>}
         {term && <span className="tag">{term}</span>}
         {category && <span className="tag">{category}</span>}
         {row.moreCount > 0 && <span className="job-snippet"><Link href={moreHref} title="All roles at this company for this degree, last 45 days">+{row.moreCount} more<span className="sr-only"> at {row.company}</span></Link></span>}
@@ -95,7 +97,7 @@ export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, more
     <div className="job-actions">
       {actions(false)}
     </div>
-    {navigation && <JobDetails row={row} url={url} category={category} seasons={seasons} moreHref={moreHref}
+    {navigation && <JobDetails row={row} onPay={setPay} url={url} category={category} seasons={seasons} moreHref={moreHref}
       actions={actions(true)} error={error} trigger={trigger} navigation={navigation} />}
     {!navigation && error && <p className="row-error" role="alert">{error}</p>}
   </article>;

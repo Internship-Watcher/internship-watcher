@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import { ArrowIcon, PinIcon } from "@/components/shell/icons";
 import type { FeedRow } from "@/lib/feed";
 import { boardReference } from "@/lib/job-link";
+import { PostingHighlights } from "./posting-highlights";
 import { CompanyMark } from "./company-mark";
 
 const sources = new Map(Object.entries({
@@ -12,7 +13,7 @@ const sources = new Map(Object.entries({
   simplify: "Simplify", workday: "Workday", vanshb03: "Vansh",
 }));
 
-function Description({ row }: { row: FeedRow }) {
+function Description({ row, onPay }: { row: FeedRow; onPay: Props["onPay"] }) {
   const [attempt, setAttempt] = useState(0);
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -36,7 +37,7 @@ function Description({ row }: { row: FeedRow }) {
   if (failed) return <div role="status" className="detail-message">Couldn’t load the description.{" "}
     <button className="link-btn" type="button" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Retry</button></div>;
   if (text === null) return <div role="status" className="detail-message">Loading description…</div>;
-  return text ? <div className="detail-text">{text}</div>
+  return text ? <PostingHighlights text={text} onPay={onPay} />
     : <p className="detail-message">Open the original posting for the full description.</p>;
 }
 
@@ -50,10 +51,11 @@ export type DetailNavigation = {
 
 type Props = {
   row: FeedRow; url: URL | null; category: string | null; seasons: string[];
+  onPay: (pay: string | null) => void;
   moreHref: string; actions: ReactNode; error: string; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
 };
 
-export function JobDetails({ row, url, category, seasons, moreHref, actions, error, navigation, trigger }: Props) {
+export function JobDetails({ row, url, category, seasons, moreHref, actions, error, navigation, trigger, onPay }: Props) {
   const { previous, next, position, count, close: onClose } = navigation;
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
@@ -112,8 +114,7 @@ export function JobDetails({ row, url, category, seasons, moreHref, actions, err
           <div><dt>First seen</dt><dd><time dateTime={found.toISOString()}>{found.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</time></dd></div>
           <div><dt>Source</dt><dd>{sources.get(row.source) ?? row.source}</dd></div>
         </dl>
-        <h3>Job description</h3>
-        {ref ? <Description row={row} /> : <p className="detail-message">{url
+        {ref ? <Description row={row} onPay={onPay} /> : <p className="detail-message">{url
           ? "The full description and requirements are available on the original posting."
           : "No description or application link is available for this role."}</p>}
         {row.moreCount > 0 && <Link href={moreHref} onClick={onClose} className="detail-more">More roles at {row.company} →</Link>}
