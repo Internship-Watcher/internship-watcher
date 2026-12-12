@@ -1,9 +1,8 @@
 """The website feed must show each job once and hide closed jobs.
 
 These run the real migrations on Postgres (the CI `db` job) and query the feed
-the same way the site does: the relation `site/src/app/page.tsx` selects from
-for the main feed, and the `top_jobs` function for the top-company feed, both
-as the `anon` role.
+the relation used by the public snapshot loader and the top_jobs function
+as the anon role. The website filters the public snapshot in memory.
 """
 import os
 import re
@@ -23,12 +22,12 @@ BOARD_URL = "https://boards.greenhouse.io/acme/jobs/123"
 
 
 def main_feed_relation():
-    """The table or view the site's main feed reads (fetchFeedPage in site/src/lib/feed.ts)."""
-    feed = (ROOT / "site/src/lib/feed.ts").read_text(encoding="utf-8")
-    query = feed.partition("export async function fetchFeedPage(")[2]
-    match = re.search(r'supabase\.from\("(\w+)"\)\.select\(', query)
+    """Locate the public listing query without confusing it with the company query."""
+    source = ROOT / "site/src/lib/public-feed.ts"
+    feed = source.read_text(encoding="utf-8")
+    match = re.search(r'\.from\("([a-z_]+)"\)\.select\(JOB_COLUMNS\b', feed)
     if not match:
-        raise AssertionError("could not find the main feed query in site/src/lib/feed.ts")
+        raise AssertionError(f"could not find the public feed query in {source.name}")
     return match.group(1)
 
 

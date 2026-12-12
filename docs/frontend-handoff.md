@@ -6,6 +6,12 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## chore: combine release fixes and document PR #29
+
+The [release handoff](../HANDOFF.md) covers the full branch, including the original redesign (`cc26b2f5`) and its feed test (`8273c02b`). Integrated the standalone board coverage (`ef71223f`) and pipeline alert (`40501491`) fixes. Updated `tests/test_feed_db.py` to find the active public snapshot loader after the feed refactor. The integration test still exercises the real relation as the anonymous database role.
+
+At PR preparation, 193 Python tests passed with temporary PostgreSQL and the row-level security checks, along with 11 pinger tests, 66 site tests, lint and TypeScript. The production build passed on retry after a Google font loader error. The Chrome check passed against the local preview. Verify deployment settings separately. No CI outcome is assumed.
+
 ## perf(feed): reuse public listings and update filters without page navigation
 
 Degree switches sometimes stalled after a successful page response, and each filter repeated database scans. `site/src/lib/public-feed.ts` caches only anonymous public jobs and default companies for 60 seconds per process. `feed-selection.ts` derives matches, counts and digest together. Latest and For you keep account data request-specific. `feed-browser.tsx` updates controls immediately, aborts superseded requests and synchronizes history with results from `/api/feed`. The first server render and subsequent requests share the same selection code.

@@ -10,6 +10,8 @@ const DEFAULT_TARGETS = [
 const TARGET_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*:[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml$/;
 const RUNS_PER_REQUEST = 10;
 const STALE_AFTER_MS = 30 * 60 * 1000;
+const PIPELINE_STALE_MS = 25 * 60 * 1000;
+const TICK_MS = 10 * 60 * 1000;
 
 function githubHeaders(env) {
   return {
@@ -137,6 +139,7 @@ async function deliverAlert(env, content) {
 
 async function checkTarget(target, headers, now) {
   const problems = [];
+  let firstStaleAlert;
   const name = `**${target.label}**`;
   const dispatchProblem = await dispatchWorkflow(target, headers);
   if (dispatchProblem) problems.push(`⚠️ ${name}: ${dispatchProblem}.`);
@@ -154,13 +157,17 @@ async function checkTarget(target, headers, now) {
         `are not successful — ${latest.conclusion} — ${latest.html_url || "(no URL)"}.`);
     } else {
       const age = runAge(latest, now);
-      if (age !== null && age > STALE_AFTER_MS) {
-        problems.push(`⚠️ ${name}: latest successful run is ` +
-          `${Math.round(age / 60000)} minutes old — ${latest.html_url || "(no URL)"}.`);
+      const pipeline = target.workflow === "pipeline.yml";
+      if (age !== null && (pipeline ? age >= PIPELINE_STALE_MS : age > STALE_AFTER_MS)) {
+        const message = `⚠️ ${name}: latest successful run is ` +
+          `${Math.round(age / 60000)} minutes old — ${latest.html_url || "(no URL)"}.`;
+        problems.push(message);
+        // One normal cron tick falls in this window, even if the outage ends before :00.
+        if (pipeline && age < PIPELINE_STALE_MS + TICK_MS) firstStaleAlert = message;
       }
     }
   }
-  return problems;
+  return { problems, firstStaleAlert };
 }
 
 export async function runScheduled(event, env = {}) {
@@ -173,10 +180,11 @@ export async function runScheduled(event, env = {}) {
 
   // One target failing never stops the others from being dispatched and checked.
   const results = await Promise.all(targets.map((target) => checkTarget(target, headers, now)));
-  for (const targetProblems of results) problems.push(...targetProblems);
+  for (const result of results) problems.push(...result.problems);
 
-  if (problems.length && reminder) {
-    await deliverAlert(env, problems.join("\n"));
+  const alerts = reminder ? problems : results.map((result) => result.firstStaleAlert).filter(Boolean);
+  if (alerts.length) {
+    await deliverAlert(env, alerts.join("\n"));
   }
   return { reminder, problems, targets: targets.map((target) => target.label) };
 }
