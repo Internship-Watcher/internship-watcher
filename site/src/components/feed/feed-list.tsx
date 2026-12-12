@@ -16,6 +16,7 @@ type Section = { label: TimeGroup; rows: FeedRow[]; split: number | null };
 function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
 
 export function FeedList({ initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState(initialRows);
   const [top, setTop] = useState(() => new Set(topCompanies.map((name) => name.toLowerCase())));
   const [loading, setLoading] = useState(false);
@@ -82,7 +83,15 @@ export function FeedList({ initialRows, initialHasMore, filters, total, userId, 
     if (failed) { flip(wasTop); setError("Couldn’t update your companies. Try again."); }
   }
 
+  const selectedIndex = rows.findIndex(row => row.id === selectedId);
   const rowProps = (row: FeedRow) => ({
+    onOpen: () => setSelectedId(row.id),
+    navigation: selectedId === row.id ? {
+      position: selectedIndex + 1, count: rows.length,
+      previous: selectedIndex > 0 ? () => setSelectedId(rows[selectedIndex - 1].id) : undefined,
+      next: selectedIndex + 1 < rows.length ? () => setSelectedId(rows[selectedIndex + 1].id) : undefined,
+      close: () => setSelectedId(null),
+    } : null,
     row, now, preferredTerm: filters.term, isTop: top.has(row.company.toLowerCase()), userId, loginHref,
     moreHref: feedHref(DEFAULT_FILTERS, { level: filters.level, company: row.company }), onToggleStar: userId ? toggleStar : null,
   });

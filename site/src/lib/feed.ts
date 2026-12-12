@@ -140,14 +140,14 @@ function applyFilters(query: Builder, f: FeedFilters, ctx: FeedContext, opts: { 
 // ---------- Queries ----------
 
 export type FeedRow = {
-  id: string; company: string; title: string; location: string; url: string; terms: string[]; category: string | null; firstSeen: string;
+  id: string; company: string; title: string; location: string; url: string; source: string; terms: string[]; category: string | null; firstSeen: string;
   tracking: Tracking | "unavailable" | null; moreCount: number;
 };
 
 type FeedJob = Database["public"]["Views"]["feed_jobs"]["Row"];
 
 export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedContext & { userId: string | null; after?: FeedRow }) {
-  const query = applyFilters(supabase.from("feed_jobs").select("id,identity,company,title,location,url,terms,category,first_seen"), f, ctx, { level: f.level });
+  const query = applyFilters(supabase.from("feed_jobs").select("id,identity,company,title,location,url,source,terms,category,first_seen"), f, ctx, { level: f.level });
   if (ctx.after) query.or(afterRow(ctx.after));
   const result = await query
     .order("first_seen", { ascending: false }).order("id", { ascending: true })
@@ -169,7 +169,7 @@ export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedConte
   if (moreResult?.error) console.error("company count query failed", moreResult.error);
   else if (moreResult) for (const row of moreResult.data as { company: string }[]) perCompany.set(row.company.toLowerCase(), (perCompany.get(row.company.toLowerCase()) ?? 0) + 1);
   const rows: FeedRow[] = jobs.map((job) => ({
-    id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, terms: job.terms ?? [], category: job.category, firstSeen: job.first_seen,
+    id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, source: job.source, terms: job.terms ?? [], category: job.category, firstSeen: job.first_seen,
     tracking: statusResult.error ? "unavailable" : statusResult.tracked.get(job.identity) ?? null,
     moreCount: Math.max(0, (perCompany.get(job.company.toLowerCase()) ?? 1) - 1),
   }));

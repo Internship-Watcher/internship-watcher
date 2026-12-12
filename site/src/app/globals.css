@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../styles/job-details.css";
 
 /* INTRN design tokens. Dark is the default; light is applied with data-theme="light" on <html>. */
 :root, [data-theme="dark"] {
@@ -203,8 +204,10 @@ button:disabled { cursor: default; opacity: .6; }
 .job-row.top:hover { background: color-mix(in srgb, var(--raised) 35%, var(--row-top)); }
 .job-main { min-width: 0; overflow-wrap: anywhere; }
 .job-line1 { display: flex; align-items: flex-start; flex-direction: column; gap: 2px; }
-.job-title svg { display: inline-block; vertical-align: -2px; color: var(--muted); }
-.job-title:hover svg { color: var(--accent-text); }
+.job-heading { display: flex; align-items: flex-start; max-width: 100%; }
+.job-heading .job-title { background: none; border: 0; padding: 0; text-align: left; min-width: 0; }
+.job-external { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 27px; height: 24px; color: var(--muted); border-radius: 5px; }
+.job-external:hover { color: var(--accent-text); background: var(--raised); }
 .location { display: inline-flex; gap: 4px; align-items: center; }
 .location svg { flex: none; }
 .job-row .company-mark { margin-top: 3px; border-radius: 10px; }
@@ -214,7 +217,7 @@ button:disabled { cursor: default; opacity: .6; }
 .star[aria-pressed="true"], .star.on { color: var(--accent-text); }
 .star:hover { color: var(--accent-text); }
 .job-title { font-weight: 600; font-size: 16px; letter-spacing: -.02em; color: var(--text); }
-a.job-title::after { content: ""; position: absolute; inset: 0; }
+.job-title::after { content: ""; position: absolute; inset: 0; }
 .job-title:hover { text-decoration: underline; }
 .job-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; font-size: 12.5px; color: var(--muted); align-items: center; }
 .job-meta .pay { font-family: var(--font-mono); color: var(--pay); }
