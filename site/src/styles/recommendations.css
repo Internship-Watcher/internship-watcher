@@ -1,0 +1,115 @@
+/* Feed view selection and recommendation states */
+.feed-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: fit-content;
+  margin-top: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.feed-view-option {
+  min-height: 34px;
+  padding: 6px 13px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  transition: color .15s ease, background-color .15s ease;
+}
+.feed-view-option:hover { color: var(--text); }
+.feed-view-option[aria-current="page"] {
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border), transparent 20%);
+}
+
+.recommendation-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 2px 14px;
+}
+.recommendation-header h2, .recommendation-empty h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: clamp(19px, 2.2vw, 23px);
+  line-height: 1.2;
+  letter-spacing: -.035em;
+  font-weight: 600;
+}
+.recommendation-eyebrow {
+  margin: 0 0 5px;
+  color: var(--accent-text);
+  font: 10px/1.3 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: .09em;
+}
+
+.recommendation-empty {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-top: 20px;
+  padding: clamp(20px, 4vw, 32px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 0 0, var(--accent-tint), transparent 48%), var(--panel);
+}
+.recommendation-empty-mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid color-mix(in srgb, var(--accent), var(--border) 55%);
+  border-radius: 11px;
+  background: var(--accent-tint);
+  color: var(--accent-text);
+  font-size: 20px;
+  font-weight: 600;
+}
+.recommendation-empty-error .recommendation-empty-mark { color: var(--bad); border-color: color-mix(in srgb, var(--bad), var(--border) 55%); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.recommendation-empty-copy { min-width: 0; }
+.recommendation-empty h2 { margin-bottom: 8px; }
+.recommendation-empty-copy > p:not(.recommendation-eyebrow) {
+  max-width: 54ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.recommendation-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 20px; }
+.recommendation-secondary { color: var(--muted); font-size: 12.5px; }
+.recommendation-secondary:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Compact preference context displayed below a recommended role title. */
+.recommendation-reasons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.recommendation-reasons > span:not(.sr-only) {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  min-height: 21px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent), var(--border) 70%);
+  border-radius: 5px;
+  background: var(--accent-tint);
+  color: var(--accent-text);
+  font: 10px/1.2 var(--font-mono);
+}
+
+@media (max-width: 640px) {
+  .feed-view-switch { margin-top: 0; }
+  .feed-view-option { min-height: 32px; padding: 5px 11px; }
+  .recommendation-header { padding: 18px 2px 12px; }
+  .recommendation-empty { grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 18px 15px; }
+  .recommendation-empty-mark { width: 34px; height: 34px; border-radius: 9px; font-size: 17px; }
+  .recommendation-actions { gap: 12px; margin-top: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feed-view-option { transition: none; }
+}

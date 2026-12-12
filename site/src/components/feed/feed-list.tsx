@@ -99,7 +99,9 @@ export function FeedList({ closed, listings, matchIds, initialRows, initialHasMo
 
   return <>
     {error && <p className="notice error" role="alert" style={{ marginTop: 16 }}>{error}</p>}
-    {sections.map((section, index) => {
+    {filters.forYou ? <div className="row-list">
+      {rows.map(row => <JobRow key={row.id} {...rowProps(row)} />)}
+    </div> : sections.map((section, index) => {
       const first = section.split === null ? section.rows : section.rows.slice(0, section.split);
       const rest = section.split === null ? [] : section.rows.slice(section.split);
       return <section className="time-group" key={`${section.label}-${index}`} aria-label={section.label}>
@@ -109,10 +111,10 @@ export function FeedList({ closed, listings, matchIds, initialRows, initialHasMo
         {rest.length > 0 && <div className="row-list">{rest.map((row) => <JobRow key={row.id} {...rowProps(row)} />)}</div>}
       </section>;
     })}
-    <div className="load-more">
+    {!filters.forYou && <div className="load-more">
       {loadError && <p className="notice error" role="alert">{loadError}</p>}
       {hasMore && <button type="button" className="btn btn-lg" onClick={loadMore} disabled={loading}>{loading ? "Loading…" : "Load more"}</button>}
       <span className="muted mono" role="status">{rows.length.toLocaleString("en-US")}{hasMore && total !== null && total > rows.length ? ` of ${total.toLocaleString("en-US")}` : ""} roles shown</span>
-    </div>
+    </div>}
   </>;
 }

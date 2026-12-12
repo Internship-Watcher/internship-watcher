@@ -40,7 +40,7 @@ export function FilterBar({ indexed, filters, openSearch, signedIn }: { indexed:
     </form>
     <div className="chip-row">
       {hasActiveFilters(filters) && <button type="button" className="chip reset-filters" onClick={() => {
-        setQ(""); setLoc(""); go({ ...DEFAULT_FILTERS, level: filters.level });
+        setQ(""); setLoc(""); go({ ...DEFAULT_FILTERS, forYou: filters.forYou, level: filters.level });
       }}>Clear filters ×</button>}
       <button type="button" className="chip" aria-pressed={filters.top} onClick={() => go({ top: !filters.top })}>★ {signedIn ? "Your companies" : "Top companies"}</button>
       <FilterChip label="Category" value={categoryValue(filters.cats)} active={filters.cats.length > 0}>

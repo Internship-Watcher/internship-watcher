@@ -1,3 +1,7 @@
+import { PostingCoverage } from "@/components/feed/posting-coverage";
+import { ViewSwitch } from "@/components/feed/recommendation-view";
+import { ForYou } from "@/components/feed/for-you";
+import "@/styles/recommendations.css";
 import { readFeedIndex } from "@/lib/posting-index";
 import { Horizon } from "@/components/shell/horizon";
 import Link from "next/link";
@@ -37,6 +41,20 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   // A signed-out visitor has no session; getUser() reports that as AuthSessionMissingError. Only real auth failures are errors.
   const sessionError = authError && authError.name !== "AuthSessionMissingError";
   const userId = user?.id ?? null;
+  const masthead = <>
+    <header className="feed-mast">
+      <h1>Internship feed<span>.</span></h1>
+      <Horizon />
+    </header>
+    <ViewSwitch filters={filters} />
+  </>;
+  if (filters.forYou) {
+    return <div className="container page feed-page">
+      {masthead}
+      <ForYou db={supabase} filters={filters} userId={userId} sessionError={Boolean(sessionError)}
+        now={now} tz={tz} openSearch={params.search === "1"} />
+    </div>;
+  }
   const topCompanies = await fetchTopCompanies(supabase, userId);
   const { index, closed } = await readFeedIndex(now);
   const base = { closed, now, topCompanies, listings: index?.jobs };
@@ -55,17 +73,10 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   const total = counts[filters.level];
 
   return <div className="container page feed-page">
-    <header className="feed-mast">
-      <h1>Internship feed<span>.</span></h1>
-      <Horizon />
-    </header>
+    {masthead}
     <DegreeTabs filters={filters} bs={counts.bs} grad={counts.grad} />
     <FilterBar indexed={Boolean(index)} key={`${filters.q}|${filters.loc}`} filters={filters} signedIn={Boolean(user)} openSearch={params.search === "1"} />
-    {filtered && index && <p className="posting-coverage">
-      Checked descriptions for {index.checked.toLocaleString("en-US")} of {index.total.toLocaleString("en-US")} postings across the feed. Matches may also include sponsorship reported by listing feeds.
-      {filters.sponsor === "mentioned" && " Includes employers that decline sponsorship."}
-      {filters.sponsor === "welcome" && " Check the posting for conditions. Sponsorship is not guaranteed."}
-    </p>}
+    {index && <PostingCoverage filters={filters} checked={index.checked} total={index.total} />}
     <div className="feed-layout">
     {digest && <Digest entries={digest.companies} total={digest.total} filters={filters} signedIn={Boolean(user)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}
     <div className="results">

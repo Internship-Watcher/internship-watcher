@@ -17,8 +17,8 @@ export const POSTED_LABEL: Record<Posted, string> = { "1h": "last hour", "24h": 
 export const TERM_OPTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027"];
 
 
-export type FeedFilters = SignalFilters & { q: string; level: Level; cats: Category[]; posted: Posted; term: string; loc: string; remote: boolean; top: boolean; company: string };
-export const DEFAULT_FILTERS: FeedFilters = { pay: false, sponsor: "", q: "", level: "bs", cats: [], posted: "45d", term: "", loc: "", remote: false, top: false, company: "" };
+export type FeedFilters = SignalFilters & { forYou: boolean; q: string; level: Level; cats: Category[]; posted: Posted; term: string; loc: string; remote: boolean; top: boolean; company: string };
+export const DEFAULT_FILTERS: FeedFilters = { forYou: false, pay: false, sponsor: "", q: "", level: "bs", cats: [], posted: "45d", term: "", loc: "", remote: false, top: false, company: "" };
 
 type Params = Record<string, string | string[] | undefined>;
 function one(params: Params, key: string) {
@@ -37,6 +37,7 @@ export function parseFilters(params: Params): FeedFilters {
   const posted = one(params, "posted");
   const term = one(params, "term").trim();
   return {
+    forYou: one(params, "view") === "for-you",
     pay: one(params, "pay") === "1",
     sponsor: sponsor === "mentioned" || sponsor === "welcome" ? sponsor : "",
     q: sanitizeSearch(one(params, "q")).slice(0, 120),
@@ -54,6 +55,7 @@ export function parseFilters(params: Params): FeedFilters {
 export function feedHref(filters: FeedFilters, patch: Partial<FeedFilters> = {}) {
   const f = { ...filters, ...patch };
   const params = new URLSearchParams();
+  if (f.forYou) params.set("view", "for-you");
   if (f.pay) params.set("pay", "1");
   if (f.sponsor) params.set("sponsor", f.sponsor);
   if (f.q) params.set("q", f.q);
@@ -121,7 +123,7 @@ export type FeedContext = { matchIds?: string[]; listings?: Record<string, Listi
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Builder = any;
 
-function applyFilters(query: Builder, f: FeedFilters, ctx: FeedContext, opts: { level: Level | null; since?: number }): Builder {
+export function applyFilters(query: Builder, f: FeedFilters, ctx: FeedContext, opts: { level: Level | null; since?: number }): Builder {
   let q = query.gte("first_seen", new Date(ctx.now - POSTED[f.posted]).toISOString());
   if (opts.since) q = q.gt("first_seen", new Date(opts.since).toISOString());
   if (opts.level === "grad") q = q.filter("title", "imatch", GRAD_TITLE_SQL);
@@ -147,6 +149,7 @@ function applyFilters(query: Builder, f: FeedFilters, ctx: FeedContext, opts: { 
 
 export type FeedRow = {
   id: string; company: string; title: string; location: string; url: string; source: string; terms: string[]; category: string | null; firstSeen: string;
+  reasons?: string[];
   signals?: ListingSignals;
   tracking: Tracking | "unavailable" | null; moreCount: number;
 };
@@ -297,9 +300,10 @@ export function dedupeCompanies(names: string[]) {
   return [...byKey.values()].sort((a, b) => a.localeCompare(b));
 }
 
-export async function fetchTopCompanies(supabase: DB, userId: string | null) {
+export async function fetchTopCompanies(supabase: DB, userId: string | null, strict = false) {
   if (userId) {
     const result = await supabase.from("user_top_companies").select("company").eq("user_id", userId).limit(2000);
+    if (result.error && strict) throw result.error;
     if (result.error) { console.error("top companies query failed", result.error); return []; }
     return dedupeCompanies(result.data.map((row) => row.company));
   }

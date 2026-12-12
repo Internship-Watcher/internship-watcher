@@ -6,6 +6,12 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## feat(feed): add a personalized For you shortlist
+
+Added `/?view=for-you`, the Latest switch, ranked rows and reasons, and a Settings switch for the existing company restriction. The server component `site/src/components/feed/for-you.tsx` uses the [ranking policy](recommendations.md) and account-scoped reader from `ec6d423d`. Explicit filters stay in the URL. Suggestions reuse the existing role dialog and tracker controls. No migration or extra service needed.
+
+All 54 tests, lint, TypeScript and the production build passed. Tested mobile and desktop, the signed-out return path, ten ranked results, keyboard navigation and saving a role with a synthetic account on an isolated local server. Reloading omitted the saved identity. A separate read used public listings with fictional preferences. Real authenticated Supabase writes were not tested. Full candidate reads remain the largest latency cost.
+
 ## feat(recommendations): rank untracked roles against private preferences
 
 Added the user-scoped profile reader and pure ranking logic in `site/src/lib/recommendation-profile.ts` and `recommendations.ts`. Read preferences and stable pages of tracker identities and saved categories. Exclude all tracked identities. Require positive evidence, rank before selecting ten roles and return at most two reasons. Unknown dates cannot earn points. No API key, schema change or private notes required.

@@ -795,6 +795,23 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
                 <span className="st-switch-thumb" aria-hidden="true" />
               </button>
             </div>
+            <div className="st-switch-row">
+              <div className="st-switch-meta">
+                <label className="st-switch-label" htmlFor="st-only-top-companies">
+                  Only recommend roles from my companies
+                </label>
+              </div>
+              <button
+                id="st-only-top-companies"
+                type="button"
+                role="switch"
+                aria-checked={prefs.only_top_companies}
+                className="st-switch"
+                onClick={() => updatePrefs({ only_top_companies: !prefs.only_top_companies })}
+              >
+                <span className="st-switch-thumb" aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           <div className="st-inline-field">

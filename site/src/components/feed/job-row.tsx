@@ -84,12 +84,16 @@ export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, more
             : isTop && <span className="star on" role="img" aria-label="Top company">★</span>}
         </span>
       </div>
+      {row.reasons && <div className="recommendation-reasons">
+        <span className="sr-only">Why this role matches</span>
+        {row.reasons.map((reason, i) => <span key={i}>{reason}</span>)}
+      </div>}
       <div className="job-meta">
         {row.location && <span className="location"><PinIcon />{row.location}</span>}
         {row.signals?.sponsorship && <span className="job-snippet">{row.signals.viaFeed ? "Sponsorship reported by feed" : row.signals.sponsorship === "welcome" ? "Sponsorship possible" : "Sponsorship mentioned"}</span>}
         {pay && <span className="role-pay">{pay}</span>}
-        {term && <span className="tag">{term}</span>}
-        {category && <span className="tag">{category}</span>}
+        {term && !row.reasons?.includes(term) && <span className="tag">{term}</span>}
+        {category && !row.reasons?.includes(category) && <span className="tag">{category}</span>}
         {row.moreCount > 0 && <span className="job-snippet"><Link href={moreHref} title="All roles at this company for this degree, last 45 days">+{row.moreCount} more<span className="sr-only"> at {row.company}</span></Link></span>}
         <span className="age" title={new Date(row.firstSeen).toUTCString()}>{ageLabel(row.firstSeen, now)}</span>
       </div>

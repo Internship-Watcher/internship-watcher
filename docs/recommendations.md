@@ -1,23 +1,19 @@
-# Proposed recommendations for INTRN
+# INTRN recommendations
 
-Status is planned. The existing feed is chronological. Settings already writes role keywords, locations, terms, exclusions, categories and toggles to `user_preferences`. The current feed reads URL filters and top companies. The first version can use those tables and `user_jobs` without an external model or schema change.
+Open `/?view=for-you` for the signed-in shortlist. Latest remains chronological. Switching views preserves the degree and URL filters. A user without preferences or usable saved categories gets a link to Settings. An error reading private data produces an error state. A signed-out visitor can sign in and return to the same view.
 
-## 1. Establish eligibility and privacy
+## Candidate selection
 
-Read the signed-in user's preferences, company list and application identities on the server. Keep private results out of shared caches. Use the current degree tab and explicit feed filters. Apply inactive-listing rules, role exclusions, the top-companies-only setting and the unknown-term setting before scoring. Keep missing dates and sponsorship evidence distinct from explicit restrictions. Exclude tracked roles from new suggestions using job identity across sources.
+The server reads the authenticated user's preferences, company list, tracked identities and saved categories. It never queries tracker notes. `site/src/lib/recommendation-feed.ts` reads the public feed in keyset pages of 1,000 using the selected degree, search and other explicit filters. The default horizon is 45 days. It omits closed listings and applies the same pay and sponsorship evidence as Latest. Only the ranked shortlist goes to the browser. The app does not persist a personalized ranking or call a model.
 
-Test two separate accounts, signed-out access, unavailable preference reads, empty preferences, duplicate identities, closed postings and conflicting settings. A failed preference read must not silently produce a personalized result.
+## Ranking policy
 
-## 2. Rank candidates and explain the order
+Exclude tracked identities, excluded role phrases, conflicting terms, and companies outside the user's list when the company restriction is on. New profiles default to that restriction. Change it under Settings → What you're looking for. When the user requests a term, a missing or placeholder term passes only if they allow unknown terms. Unknown terms never score.
 
-Start with a small daily shortlist of up to ten new roles. Evaluate the eligible 45-day candidate pool before selecting the shortlist so older matches can outrank the newest page. Prefer role and category matches, then term, location and preferred company matches. Use overlap with saved roles as a small tie-breaker. Use recency and stable job ID for deterministic ties. Ignore private notes. Return at most two factual reasons per card from the same signals used for ranking.
+Each signal scores at most once. A role phrase earns 40 points, a category 30, a matching term 12, a location 8 and a company on the user's list 4. These values determine order and are not probabilities. A company alone cannot qualify a role. A category shared with a saved role can qualify it and breaks ties. Remaining ties favor recent discoveries and then stable IDs. The engine deduplicates identities and returns up to ten roles with one or two reasons each.
 
-Check an older strong match against newer weak matches, ties, repeated terms and missing fields. Compare ranking with and without saved history. Measure latency and query volume before adding more signals.
+## Verification and limits
 
-## 3. Integrate an optional For you view
+Run `npm test`, `npm run lint`, `./node_modules/.bin/tsc --noEmit` and `npm run build` in `site/`. In the browser verify the login return link, degree switching, keyboard navigation and saving a suggestion. A newly saved role stays visible for undo in the current list and drops out on the next server load.
 
-Keep the default feed chronological. Reuse role details and tracker controls. Show reasons such as “Backend · Summer 2027” only when supported. Link to Settings when preferences are empty and offer the full feed when no roles qualify. Keep signed-out browsing available.
-
-Test mobile and desktop, keyboard navigation, saving a result, applying filters and switching accounts. Verify that an application never appears twice under different sources. Run the site tests, lint, type checks and a production build before rollout.
-
-Each step gets a separate commit and a handoff entry with the checks actually performed. The shortlist size and ranking order are initial design choices, open to adjustment after reviewing real examples.
+A sample run over 5,098 public undergraduate listings took about three seconds to read the data and 39 ms to rank it. This was a local sample with fictional preferences. Measure database traffic before rolling out broadly. If the pool grows, move candidate filtering closer to the database. Keep user history and preference data scoped to the signed-in request.
