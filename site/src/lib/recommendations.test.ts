@@ -1,0 +1,152 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Candidate, Profile, Preferences } from "./recommendation-types.ts";
+import { hasPreferences, rankRecommendations } from "./recommendations.ts";
+
+const now = Date.UTC(2026, 11, 11, 12);
+
+function preferences(overrides: Partial<Preferences> = {}): Preferences {
+  return {
+    roles: [], locations: [], terms: [], exclude_roles: [], categories: [],
+    keep_unknown_terms: false, only_top_companies: false, ...overrides,
+  };
+}
+
+function profile(overrides: Partial<Profile> = {}): Profile {
+  return {
+    preferences: preferences(), topCompanies: [], tracked: new Set(), saved: [],
+    ...overrides,
+  };
+}
+
+function candidate(overrides: Partial<Candidate> = {}): Candidate {
+  const id = overrides.id ?? "job-1";
+  return {
+    id, identity: `identity-${id}`, company: "Acme", title: "Software Intern",
+    location: "Seattle, WA", url: `https://example.test/${id}`, terms: [],
+    source: "careers", category: "SWE", first_seen: "2026-12-10T12:00:00Z",
+    ...overrides,
+  };
+}
+
+test("an older strong preference match outranks newer weak matches", () => {
+  const profileWithPrefs = profile({
+    preferences: preferences({ roles: ["backend"], terms: ["Summer 2027"] }),
+  });
+  const strong = candidate({
+    id: "older-strong", title: "Backend Engineering Intern",
+    first_seen: "2026-11-20T12:00:00Z", terms: ["Summer 2027"],
+  });
+  const newer = candidate({ id: "newer-weak", title: "Design Intern", first_seen: "2026-12-11T11:00:00Z", terms: ["Summer 2027"] });
+  const ranked = rankRecommendations([newer, strong], profileWithPrefs, now);
+  assert.deepEqual(ranked.map(row => row.job.id), ["older-strong", "newer-weak"]);
+  assert.ok(ranked[0].reasons.length >= 1 && ranked[0].reasons.length <= 2);
+});
+
+test("cold start has no personalized recommendations; default top companies alone are not preferences", () => {
+  const cold = profile({ topCompanies: ["Acme"] });
+  assert.equal(hasPreferences(cold), false);
+  assert.deepEqual(rankRecommendations([candidate()], cold, now), []);
+});
+
+test("role matching respects word boundaries so ML does not match HTML", () => {
+  const p = profile({ preferences: preferences({ roles: ["ML"] }) });
+  const html = candidate({ id: "html", title: "HTML Frontend Intern" });
+  const ml = candidate({ id: "ml", title: "ML Engineering Intern" });
+  assert.deepEqual(rankRecommendations([html], p, now), []);
+  assert.equal(rankRecommendations([html, ml], p, now)[0]?.job.id, "ml");
+});
+
+test("equal-score ties use stable ID order regardless of input order", () => {
+  const p = profile({ preferences: preferences({ roles: ["software"], locations: ["Seattle"] }) });
+  const jobs = [
+    candidate({ id: "b", title: "Software Intern", first_seen: "2026-12-10T12:00:00Z" }),
+    candidate({ id: "a", title: "Software Intern", first_seen: "2026-12-10T12:00:00Z" }),
+  ];
+  const forward = rankRecommendations(jobs, p, now);
+  const reverse = rankRecommendations([...jobs].reverse(), p, now);
+  assert.deepEqual(forward.map(({ job }) => job.id), ["a", "b"]);
+  assert.deepEqual(reverse.map(({ job }) => job.id), ["a", "b"]);
+  assert.deepEqual(forward, reverse);
+});
+
+test("tracked identities and exclusion keywords are omitted", () => {
+  const tracked = candidate({ id: "tracked" });
+  const excluded = candidate({ id: "excluded", title: "Senior Manager Intern" });
+  const p = profile({
+    preferences: preferences({ roles: ["intern"], exclude_roles: ["manager"] }),
+    tracked: new Set([tracked.identity]),
+  });
+  assert.deepEqual(rankRecommendations([tracked, excluded], p, now), []);
+});
+
+test("only-top-company setting restricts matches to the profile's top companies", () => {
+  const p = profile({
+    preferences: preferences({ roles: ["software"], only_top_companies: true }),
+    topCompanies: ["Acme"],
+  });
+  const other = candidate({ id: "other", company: "Other Corp" });
+  assert.deepEqual(rankRecommendations([other], p, now), []);
+  assert.equal(rankRecommendations([candidate()], p, now)[0]?.job.company, "Acme");
+});
+
+test("unknown-term preference controls candidates without extracted terms", () => {
+  const known = candidate({ id: "known", title: "Software Intern", terms: ["Summer 2027"] });
+  const unknown = candidate({ id: "unknown", title: "Software Intern", terms: [] });
+  const placeholder = candidate({ id: "placeholder", title: "Software Intern", terms: ["N/A"] });
+  const rejectUnknown = profile({ preferences: preferences({ roles: ["software"], terms: ["Summer 2027"], keep_unknown_terms: false }) });
+  const keepUnknown = profile({ preferences: preferences({ roles: ["software"], terms: ["Summer 2027"], keep_unknown_terms: true }) });
+  assert.deepEqual(rankRecommendations([unknown, placeholder], rejectUnknown, now), []);
+  assert.equal(rankRecommendations([known], rejectUnknown, now)[0]?.job.id, "known");
+  assert.deepEqual(rankRecommendations([unknown, placeholder], keepUnknown, now).map(({ job }) => job.id).sort(), ["placeholder", "unknown"]);
+});
+
+test("unknown-term allowance alone is not a positive match", () => {
+  const p = profile({ preferences: preferences({ terms: ["Summer 2027"], keep_unknown_terms: true }) });
+  assert.deepEqual(rankRecommendations([
+    candidate({ id: "missing", terms: [] }),
+    candidate({ id: "placeholder", terms: ["N/A"] }),
+  ], p, now), []);
+});
+
+test("saved-only profiles can match the inferred category of saved roles", () => {
+  const p = profile({ saved: [{ title: "Software Engineering Intern", category: null }] });
+  const related = candidate({ id: "related", title: "Software Engineer Intern" });
+  assert.equal(hasPreferences(p), true);
+  assert.equal(rankRecommendations([related], p, now)[0]?.job.id, "related");
+});
+
+test("shortlist is capped at ten and deduplicates identity across sources", () => {
+  const p = profile({ preferences: preferences({ roles: ["software"] }) });
+  const candidates = Array.from({ length: 12 }, (_, index) => candidate({
+    id: `job-${String(index).padStart(2, "0")}`,
+    identity: index === 1 ? "identity-job-00" : `identity-job-${String(index).padStart(2, "0")}`,
+    title: "Software Intern",
+    first_seen: `2026-12-${String(11 - Math.floor(index / 2)).padStart(2, "0")}T12:00:00Z`,
+  }));
+  const result = rankRecommendations(candidates, p, now);
+  assert.equal(result.length, 10);
+  assert.equal(new Set(result.map(({ job }) => job.identity)).size, result.length);
+});
+
+test("default top-company lists do not make unrelated jobs eligible", () => {
+  const p = profile({ topCompanies: ["Acme", "Other Corp"] });
+  assert.equal(hasPreferences(p), false);
+  assert.deepEqual(rankRecommendations([candidate({ company: "Other Corp" })], p, now), []);
+});
+
+test("one user's tracking and preferences do not affect another user's results", () => {
+  const job = candidate({ id: "shared" });
+  const first = profile({
+    preferences: preferences({ roles: ["software"] }), tracked: new Set([job.identity]),
+  });
+  const second = profile({ preferences: preferences({ roles: ["software"] }) });
+  assert.deepEqual(rankRecommendations([job], first, now), []);
+  assert.equal(rankRecommendations([job], second, now)[0]?.job.id, "shared");
+});
+
+
+test("a conflicting season is excluded even when the role matches", () => {
+  const p = profile({ preferences: preferences({ roles: ["software"], terms: ["Summer 2027"], keep_unknown_terms: true }) });
+  assert.deepEqual(rankRecommendations([candidate({ terms: ["Fall 2027"] })], p, now), []);
+});

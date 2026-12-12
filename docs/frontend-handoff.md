@@ -6,6 +6,12 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## feat(recommendations): rank untracked roles against private preferences
+
+Added the user-scoped profile reader and pure ranking logic in `site/src/lib/recommendation-profile.ts` and `recommendations.ts`. Read preferences and stable pages of tracker identities and saved categories. Exclude all tracked identities. Require positive evidence, rank before selecting ten roles and return at most two reasons. Unknown dates cannot earn points. No API key, schema change or private notes required.
+
+The 17 targeted profile and ranking tests pass, including account isolation, source duplicates, term restrictions, empty preferences and older matches. The engine is separate from its feed integration. The public candidate query and browser behavior are covered by the next entry.
+
 ## docs: record frontend handoffs and plan recommendations
 
 Added this history and linked it from [HANDOFF.md](../HANDOFF.md). The [recommendations plan](recommendations.md) separates proposed behavior from shipped functionality. Checked the nine subjects against local Git history, verified relative links and ran `git diff --cached --check`. No runtime code changed. App tests were not run for this documentation change.
