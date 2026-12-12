@@ -1,0 +1,27 @@
+export function postingUrl(raw: string) {
+  try {
+    const url = new URL(raw);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+// Aggregators sometimes link directly to a public board. Only recognize known
+// paths. The server constructs the API URL itself and never fetches this href.
+export function boardReference(id: string, href: string) {
+  const direct = /^(greenhouse|ashby|lever):([\w-]{1,100}):([\w-]{1,100})$/.exec(id);
+  if (direct) return { source: direct[1], board: direct[2], job: direct[3] };
+  const url = postingUrl(href);
+  if (!url) return null;
+  const { hostname, pathname } = url;
+  if (hostname === "boards.greenhouse.io" || hostname === "job-boards.greenhouse.io") {
+    const match = /^\/([\w-]{1,100})\/jobs\/(\d+)\/?$/.exec(pathname);
+    if (match) return { source: "greenhouse", board: match[1], job: match[2] };
+  }
+  const match = /^\/([\w-]{1,100})\/([\da-f-]{36})(?:\/(?:application|apply))?\/?$/i.exec(pathname);
+  if (!match) return null;
+  if (hostname === "jobs.ashbyhq.com") return { source: "ashby", board: match[1], job: match[2] };
+  if (hostname === "jobs.lever.co") return { source: "lever", board: match[1], job: match[2] };
+  return null;
+}
