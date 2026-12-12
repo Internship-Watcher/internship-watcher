@@ -1,0 +1,27 @@
+# INTRN frontend handoff
+
+## Commit convention
+
+Include an entry in the same commit as each change, including documentation and fixes. Use the exact commit subject as the heading. Record the problem, the implementation and important paths, checks run with results, and any rollout steps, risks or unfinished work. Write “not run” for skipped checks. Keep generated data, credentials and private user details out of this file.
+
+Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
+
+## docs: record frontend handoffs and plan recommendations
+
+Added this history and linked it from [HANDOFF.md](../HANDOFF.md). The [recommendations plan](recommendations.md) separates proposed behavior from shipped functionality. Checked the nine subjects against local Git history, verified relative links and ran `git diff --cached --check`. No runtime code changed. App tests were not run for this documentation change.
+
+## Earlier work on frontend-redesign
+
+These are retrospective entries. The checks below are repeatable verification steps, not a claim that each historical commit ran the current suite. See [site setup](../site/README.md) for environment and refresh commands.
+
+| Commit | What changed and how | How to verify and what to watch |
+| --- | --- | --- |
+| `7a666951` | Daily local refresh. The macOS LaunchAgent runs `site/scripts/refresh-due.mjs` at login and hourly. File timestamps select a full scan, a status refresh or a skip. | In `site/` run `npm run refresh:mac -- status`. The installed agent needs a logged-in user and the original checkout. It does not refresh a remote deployment. |
+| `80a66130` | Removed explicitly inactive Simplify and Vansh roles from feed pages, counts and digests. `listing-status.ts` checks source-specific IDs and gives an active duplicate precedence. | Run `npm run index:postings -- --status-only` and compare degree counts. Saved applications remain in the tracker. Status files expire after 48 hours. |
+| `d7747090` | Added indexed pay and sponsorship filters. `site/scripts/index-postings.mjs` groups public board requests. `feed.ts` intersects matches with the existing filters before pagination. | Test `/?pay=1&sponsor=welcome` and Load more. Coverage is partial. A sponsorship mention can be a refusal. |
+| `f370c632` | Added pay, authorization and education excerpts. `role-highlights.ts` retains text offsets and `posting-highlights.tsx` uses them for navigation. | Open a supported role, jump to an excerpt and return using the keyboard. Missing evidence leaves eligibility unknown. |
+| `aa08c213` | Added the role dialog in `job-details.tsx` with previous and next navigation and shared tracker actions. | Navigate with arrows and Escape on a loaded list. Verify saving in the panel updates its feed row. |
+| `5e678156` | Added on-demand text in `site/src/app/api/job-description/route.ts`. The route looks up a public feed role before fetching from a recognized board. | Test Greenhouse, Ashby and Lever links plus an unsupported posting. The original link must remain available. |
+| `38585b59` | Preserved tracker state across changes of job source. `feed-tracking.ts` resolves applications by shared identity and writes target the tracked job. | Check a saved role after its source changes. Test conflicting edits in two tabs. |
+| `00ef1229` | Updated login and the auth callback to reflect provider availability and preserve the originating host and return path. | Sign in from a filtered feed and confirm the callback returns there. Provider credentials and redirects still depend on Supabase settings. |
+| `16664876` | Redesigned the app shell and feed, introduced local company icons and cursor pagination. See the [design notes](frontend-redesign.md). | Check mobile and desktop, a missing icon and consecutive pages with tied timestamps. |

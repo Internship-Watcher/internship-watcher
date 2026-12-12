@@ -1,6 +1,8 @@
 # Handoff: Supabase pipeline and website
 
-Last updated 2026-11-29. The design is in `dbplan.md`; this file is the to-do list.
+For changes on `frontend-redesign`, read the [commit handoff](docs/frontend-handoff.md) and [recommendations plan](docs/recommendations.md). Include a handoff entry with each new commit.
+
+The pipeline notes below are from 2026-11-29. See `dbplan.md` for the original design.
 
 ## Where things stand
 
