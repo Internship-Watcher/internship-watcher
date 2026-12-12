@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { CATEGORIES, CATEGORY_RULES, GRAD_TITLE_SQL, isCategory, type Category, type Level } from "@/lib/classify";
+import { fetchTracking, type Tracking } from "./feed-tracking";
 import { afterRow, pageWindow } from "./feed-pagination";
 import { PAGE_SIZE, sanitizeSearch } from "@/lib/utils";
 
@@ -140,13 +141,13 @@ function applyFilters(query: Builder, f: FeedFilters, ctx: FeedContext, opts: { 
 
 export type FeedRow = {
   id: string; company: string; title: string; location: string; url: string; terms: string[]; category: string | null; firstSeen: string;
-  status: string | null; moreCount: number;
+  tracking: Tracking | "unavailable" | null; moreCount: number;
 };
 
 type FeedJob = Database["public"]["Views"]["feed_jobs"]["Row"];
 
 export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedContext & { userId: string | null; after?: FeedRow }) {
-  const query = applyFilters(supabase.from("feed_jobs").select("id,company,title,location,url,terms,category,first_seen"), f, ctx, { level: f.level });
+  const query = applyFilters(supabase.from("feed_jobs").select("id,identity,company,title,location,url,terms,category,first_seen"), f, ctx, { level: f.level });
   if (ctx.after) query.or(afterRow(ctx.after));
   const result = await query
     .order("first_seen", { ascending: false }).order("id", { ascending: true })
@@ -156,25 +157,20 @@ export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedConte
     return { rows: [] as FeedRow[], hasMore: false, error: "We couldn’t load the job feed. Please try again." };
   }
   const { items: jobs, hasMore } = pageWindow(result.data as FeedJob[], PAGE_SIZE);
-  const ids = jobs.map((job) => job.id);
   const companies = [...new Set(jobs.map((job) => job.company))];
   const [statusResult, moreResult] = await Promise.all([
-    ctx.userId && ids.length ? supabase.from("user_jobs").select("job_id,status").eq("user_id", ctx.userId).in("job_id", ids) : Promise.resolve(null),
+    fetchTracking(supabase, ctx.userId, jobs.map((job) => job.identity)),
     companies.length
       ? applyFilters(supabase.from("feed_jobs").select("company"), DEFAULT_FILTERS, ctx, { level: f.level }).filter("company", "ilike(any)", likeArray(companies)).limit(5000)
       : Promise.resolve(null),
   ]);
-  if (statusResult?.error) {
-    console.error("status query failed", statusResult.error);
-    return { rows: [] as FeedRow[], hasMore: false, error: "We couldn’t load your saved roles. Refresh the page and try again." };
-  }
-  const statuses = new Map((statusResult?.data ?? []).map((row) => [row.job_id, row.status as string]));
+  if (statusResult.error) console.error("status query failed", statusResult.error);
   const perCompany = new Map<string, number>();
   if (moreResult?.error) console.error("company count query failed", moreResult.error);
   else if (moreResult) for (const row of moreResult.data as { company: string }[]) perCompany.set(row.company.toLowerCase(), (perCompany.get(row.company.toLowerCase()) ?? 0) + 1);
   const rows: FeedRow[] = jobs.map((job) => ({
     id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, terms: job.terms ?? [], category: job.category, firstSeen: job.first_seen,
-    status: statuses.get(job.id) ?? null,
+    tracking: statusResult.error ? "unavailable" : statusResult.tracked.get(job.identity) ?? null,
     moreCount: Math.max(0, (perCompany.get(job.company.toLowerCase()) ?? 1) - 1),
   }));
   return { rows, hasMore, error: null as string | null };

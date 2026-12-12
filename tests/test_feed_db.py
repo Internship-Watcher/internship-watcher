@@ -25,7 +25,8 @@ BOARD_URL = "https://boards.greenhouse.io/acme/jobs/123"
 def main_feed_relation():
     """The table or view the site's main feed reads (fetchFeedPage in site/src/lib/feed.ts)."""
     feed = (ROOT / "site/src/lib/feed.ts").read_text(encoding="utf-8")
-    match = re.search(r'supabase\.from\("(\w+)"\)\.select\("id,company,title', feed)
+    query = feed.partition("export async function fetchFeedPage(")[2]
+    match = re.search(r'supabase\.from\("(\w+)"\)\.select\(', query)
     if not match:
         raise AssertionError("could not find the main feed query in site/src/lib/feed.ts")
     return match.group(1)
@@ -72,6 +73,32 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
+
+    def test_tracker_history_survives_switch_to_direct_board(self):
+        viewer = "00000000-0000-0000-0000-00000000000a"
+        other = "00000000-0000-0000-0000-00000000000b"
+        original = self.feed_copy["id"]
+        with psycopg.connect(TEST_URL) as conn:
+            conn.execute("insert into auth.users (id, email) values (%s, 'a@example.test'), (%s, 'b@example.test')",
+                         (viewer, other))
+            conn.execute("insert into public.user_jobs (user_id, job_id, notes) values (%s, %s, 'follow up'), (%s, %s, 'private')",
+                         (viewer, original, other, self.board_copy["id"]))
+            conn.execute("set role authenticated")
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (viewer,))
+            matches = conn.execute("""
+                select f.id, u.job_id from public.feed_jobs f
+                join public.jobs j on j.identity = f.identity
+                join public.user_jobs u on u.job_id = j.id
+                where f.id = %s
+            """, (self.board_copy["id"],)).fetchall()
+            self.assertEqual(matches, [(self.board_copy["id"], original)])
+            conn.execute("update public.user_jobs set status = 'applied' where job_id = %s and status = 'saved'",
+                         (matches[0][1],))
+            self.assertEqual(conn.execute("select job_id, status, notes from public.user_jobs").fetchall(),
+                             [(original, "applied", "follow up")])
+            events = conn.execute("select status from public.user_job_events where job_id = %s order by id",
+                                  (original,)).fetchall()
+            self.assertEqual(events, [("saved",), ("applied",)])
 
     def test_main_feed_shows_each_job_once_and_hides_closed(self):
         relation = main_feed_relation()
