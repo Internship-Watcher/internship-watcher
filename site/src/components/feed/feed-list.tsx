@@ -6,7 +6,7 @@ import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
 import { DEFAULT_FILTERS, feedHref, fetchFeedPage, type FeedContext, type FeedFilters, type FeedRow } from "@/lib/feed";
 import { JobRow } from "./job-row";
 
-type Props = Pick<FeedContext, "listings" | "matchIds"> & {
+type Props = Pick<FeedContext, "listings" | "matchIds" | "closed"> & {
   initialRows: FeedRow[]; filters: FeedFilters; initialHasMore: boolean; total: number | null; userId: string | null; topCompanies: string[];
   now: number; tz: string; lastVisit: number | null; newCount: number | null; loginHref: string;
 };
@@ -15,7 +15,7 @@ type Section = { label: TimeGroup; rows: FeedRow[]; split: number | null };
 
 function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
 
-export function FeedList({ listings, matchIds, initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
+export function FeedList({ closed, listings, matchIds, initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState(initialRows);
   const [top, setTop] = useState(() => new Set(topCompanies.map((name) => name.toLowerCase())));
@@ -44,7 +44,7 @@ export function FeedList({ listings, matchIds, initialRows, initialHasMore, filt
   async function loadMore() {
     setLoading(true); setLoadError("");
     try {
-      const result = await fetchFeedPage(createClient(), filters, { now, topCompanies, listings, matchIds, userId, after });
+      const result = await fetchFeedPage(createClient(), filters, { now, topCompanies, closed, listings, matchIds, userId, after });
       if (result.error) { setLoadError(result.error); return; }
       setAfter(result.rows.at(-1));
       setHasMore(result.hasMore);

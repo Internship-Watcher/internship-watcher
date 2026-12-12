@@ -45,7 +45,7 @@ export function payPreview(quotes: Excerpt[]) {
   return quotes[0].text.replace(/^[•-]\s*/, "");
 }
 
-export type ListingSignals = { pay?: string; sponsorship?: "mentioned" | "welcome" };
+export type ListingSignals = { viaFeed?: boolean; pay?: string; sponsorship?: "mentioned" | "welcome" };
 
 export function listingSignals(text: string): ListingSignals {
   const highlights = roleHighlights(text);

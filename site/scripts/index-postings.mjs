@@ -1,4 +1,5 @@
 // Run from site/ with Node 22.18+ and the public Supabase environment.
+import { refreshStatus } from "./refresh-status.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { writeFile, rename } from "node:fs/promises";
 import { boardReference } from "../src/lib/job-link.ts";
@@ -7,6 +8,7 @@ import { listingSignals } from "../src/lib/role-highlights.ts";
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 const since = new Date(Date.now() - 45 * 86400000).toISOString();
+const feedIds = new Set();
 const boards = new Map();
 let total = 0;
 for (;;) {
@@ -16,6 +18,7 @@ for (;;) {
   if (!data.length) break;
   total += data.length;
   for (const row of data) {
+    feedIds.add(row.id);
     const ref = boardReference(row.id, row.url);
     if (!ref) continue;
     const { source, board, job } = ref;
@@ -25,6 +28,8 @@ for (;;) {
     ids.set(job, [...(ids.get(job) ?? []), row.id]);
   }
 }
+await refreshStatus(feedIds);
+if (process.argv.includes("--status-only")) process.exit(process.exitCode ?? 0);
 const queue = [...boards.values()];
 console.log(total, "roles across", queue.length, "supported boards");
 const matches = new Map();

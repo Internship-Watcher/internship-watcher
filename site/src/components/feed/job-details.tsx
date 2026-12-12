@@ -114,6 +114,7 @@ export function JobDetails({ row, url, category, seasons, moreHref, actions, err
           <div><dt>First seen</dt><dd><time dateTime={found.toISOString()}>{found.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</time></dd></div>
           <div><dt>Source</dt><dd>{sources.get(row.source) ?? row.source}</dd></div>
         </dl>
+        {row.signals?.viaFeed && <p className="detail-message">The listing feed reports sponsorship is available. Check the employer’s requirements before applying.</p>}
         {ref ? <Description row={row} onPay={onPay} /> : <p className="detail-message">{url
           ? "The full description and requirements are available on the original posting."
           : "No description or application link is available for this role."}</p>}

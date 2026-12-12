@@ -114,7 +114,7 @@ function categoryFilter(cats: Category[]) {
   return parts.join(",");
 }
 
-export type FeedContext = { matchIds?: string[]; listings?: Record<string, ListingSignals>; now: number; topCompanies: string[] };
+export type FeedContext = { matchIds?: string[]; listings?: Record<string, ListingSignals>; closed?: string[]; now: number; topCompanies: string[] };
 
 // The query builder's generic types don't survive being passed around; the filters below only use
 // methods every PostgREST filter builder has.
@@ -154,33 +154,53 @@ export type FeedRow = {
 type FeedJob = Database["public"]["Views"]["feed_jobs"]["Row"];
 
 export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedContext & { userId: string | null; after?: FeedRow }) {
-  const query = applyFilters(supabase.from("feed_jobs").select("id,identity,company,title,location,url,source,terms,category,first_seen"), f, ctx, { level: f.level });
+  const closed = new Set(ctx.closed ?? []);
+  const makeQuery = () => applyFilters(supabase.from("feed_jobs").select("id,identity,company,title,location,url,source,terms,category,first_seen"), f, ctx, { level: f.level });
+  let jobs: FeedJob[] = [];
+  let hasMore = false;
   if (f.pay || f.sponsor) {
     // Only send one ordered window to PostgREST, even for thousands of matches.
-    const ids = ctx.matchIds ?? [];
+    const ids = (ctx.matchIds ?? []).filter((id) => !closed.has(id));
     const offset = ctx.after ? ids.indexOf(ctx.after.id) + 1 : 0;
     if (!ids.length || (ctx.after && !offset)) return { rows: [], hasMore: false, error: null };
-    query.in("id", ids.slice(offset, offset + PAGE_SIZE + 1));
-  } else if (ctx.after) query.or(afterRow(ctx.after));
-  const result = await query
-    .order("first_seen", { ascending: false }).order("id", { ascending: true })
-    .limit(PAGE_SIZE + 1);
-  if (result.error) {
-    console.error("feed query failed", result.error);
-    return { rows: [] as FeedRow[], hasMore: false, error: "We couldn’t load the job feed. Please try again." };
+    const selected = ids.slice(offset, offset + PAGE_SIZE + 1);
+    const result = await makeQuery().in("id", selected).order("first_seen", { ascending: false }).order("id", { ascending: true }).limit(PAGE_SIZE + 1);
+    if (result.error) {
+      console.error("feed query failed", result.error);
+      return { rows: [] as FeedRow[], hasMore: false, error: "We couldn’t load the job feed. Please try again." };
+    }
+    ({ items: jobs, hasMore } = pageWindow(result.data as FeedJob[], PAGE_SIZE));
+  } else {
+    let cursor: { id: string; firstSeen: string } | undefined = ctx.after;
+    const batchSize = Math.min(100, PAGE_SIZE + 1 + closed.size);
+    for (;;) {
+      let pageQuery = makeQuery();
+      if (cursor) pageQuery = pageQuery.or(afterRow(cursor));
+      const result = await pageQuery.order("first_seen", { ascending: false }).order("id", { ascending: true }).limit(batchSize);
+      if (result.error) {
+        console.error("feed query failed", result.error);
+        return { rows: [] as FeedRow[], hasMore: false, error: "We couldn’t load the job feed. Please try again." };
+      }
+      const batch = result.data as FeedJob[];
+      jobs.push(...batch.filter((job) => !closed.has(job.id)));
+      if (jobs.length > PAGE_SIZE) { jobs = jobs.slice(0, PAGE_SIZE + 1); hasMore = true; break; }
+      if (batch.length < batchSize) break;
+      const last = batch.at(-1)!;
+      cursor = { id: last.id, firstSeen: last.first_seen };
+    }
+    ({ items: jobs, hasMore } = pageWindow(jobs, PAGE_SIZE));
   }
-  const { items: jobs, hasMore } = pageWindow(result.data as FeedJob[], PAGE_SIZE);
   const companies = [...new Set(jobs.map((job) => job.company))];
   const [statusResult, moreResult] = await Promise.all([
     fetchTracking(supabase, ctx.userId, jobs.map((job) => job.identity)),
     companies.length
-      ? applyFilters(supabase.from("feed_jobs").select("company"), DEFAULT_FILTERS, ctx, { level: f.level }).filter("company", "ilike(any)", likeArray(companies)).limit(5000)
+      ? applyFilters(supabase.from("feed_jobs").select("id,company"), DEFAULT_FILTERS, ctx, { level: f.level }).filter("company", "ilike(any)", likeArray(companies)).limit(5000)
       : Promise.resolve(null),
   ]);
   if (statusResult.error) console.error("status query failed", statusResult.error);
   const perCompany = new Map<string, number>();
   if (moreResult?.error) console.error("company count query failed", moreResult.error);
-  else if (moreResult) for (const row of moreResult.data as { company: string }[]) perCompany.set(row.company.toLowerCase(), (perCompany.get(row.company.toLowerCase()) ?? 0) + 1);
+  else if (moreResult) for (const row of moreResult.data as { id: string; company: string }[]) if (!closed.has(row.id)) perCompany.set(row.company.toLowerCase(), (perCompany.get(row.company.toLowerCase()) ?? 0) + 1);
   const rows: FeedRow[] = jobs.map((job) => ({
     signals: ctx.listings?.[job.id],
     id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, source: job.source, terms: job.terms ?? [], category: job.category, firstSeen: job.first_seen,
@@ -198,6 +218,43 @@ async function count(query: Builder) {
 
 export async function fetchCounts(supabase: DB, f: FeedFilters, ctx: FeedContext & { lastVisit: number | null }) {
   const head = () => supabase.from("feed_jobs").select("id", { count: "exact", head: true });
+  if (ctx.closed?.length) {
+    // Only scan IDs for the two sources that publish explicit status flags.
+    // Counts for all other sources stay on the database.
+    const closed = new Set(ctx.closed);
+    const sources = ["simplify", "vanshb03"];
+    async function scan(level: Level) {
+      let total = 0, fresh = 0;
+      let cursor: { id: string; firstSeen: string } | undefined;
+      for (;;) {
+        const query = applyFilters(supabase.from("feed_jobs").select("id,first_seen"), f, ctx, { level })
+          .in("source", sources);
+        if (cursor) query.or(afterRow(cursor));
+        const result = await query.order("first_seen", { ascending: false }).order("id").limit(1000);
+        if (result.error) { console.error("count scan failed", result.error); return null; }
+        for (const row of result.data) {
+          if (closed.has(row.id)) continue;
+          total++;
+          if (ctx.lastVisit && Date.parse(row.first_seen) > ctx.lastVisit) fresh++;
+        }
+        if (result.data.length < 1000) return { total, fresh };
+        const last = result.data.at(-1)!;
+        cursor = { id: last.id, firstSeen: last.first_seen };
+      }
+    }
+    const other = (level: Level, since?: number) =>
+      count(applyFilters(head(), f, ctx, { level, since }).not("source", "in", "(" + sources.join(",") + ")"));
+    const [bs, grad, fresh, bsScan, gradScan] = await Promise.all([
+      other("bs"), other("grad"), ctx.lastVisit ? other(f.level, ctx.lastVisit) : null,
+      scan("bs"), scan("grad"),
+    ]);
+    const selected = f.level === "bs" ? bsScan : gradScan;
+    return {
+      bs: bsScan && bs !== null ? bs + bsScan.total : null,
+      grad: gradScan && grad !== null ? grad + gradScan.total : null,
+      newSince: selected && fresh !== null ? fresh + selected.fresh : null,
+    };
+  }
   const [bs, grad, fresh] = await Promise.all([
     count(applyFilters(head(), f, ctx, { level: "bs" })),
     count(applyFilters(head(), f, ctx, { level: "grad" })),
@@ -211,18 +268,20 @@ export type DigestEntry = { name: string; count: number };
 /** New roles at the viewer's companies since their last visit (or the last 24 hours). */
 export async function fetchDigest(supabase: DB, ctx: FeedContext & { since: number; level: Level }) {
   if (!ctx.topCompanies.length) return { total: 0, companies: [] as DigestEntry[] };
-  const result = await applyFilters(supabase.from("feed_jobs").select("company"), DEFAULT_FILTERS, ctx, { level: ctx.level, since: ctx.since })
+  const result = await applyFilters(supabase.from("feed_jobs").select("id,company"), DEFAULT_FILTERS, ctx, { level: ctx.level, since: ctx.since })
     .filter("company", "ilike(any)", likeArray(ctx.topCompanies)).limit(2000);
   if (result.error) { console.error("digest query failed", result.error); return { total: 0, companies: [] as DigestEntry[] }; }
   const byName = new Map<string, DigestEntry>();
+  const closed = new Set(ctx.closed ?? []);
   for (const row of result.data) {
+    if (closed.has(row.id)) continue;
     const key = row.company.toLowerCase();
     const entry = byName.get(key) ?? { name: row.company, count: 0 };
     entry.count += 1;
     byName.set(key, entry);
   }
   const companies = [...byName.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  return { total: result.data.length, companies };
+  return { total: companies.reduce((sum, company) => sum + company.count, 0), companies };
 }
 
 /** Prefer a capitalised spelling when the same company appears in several cases ("airbnb" / "Airbnb"). */
@@ -254,8 +313,9 @@ export async function fetchTopCompanies(supabase: DB, userId: string | null) {
 export async function indexedFeed(db: DB, f: FeedFilters, ctx: FeedContext & { lastVisit: number | null }) {
   // Small matches fit in one URL. For larger sets use ordered keyset scans
   // instead of sending an unbounded IN expression to PostgREST.
+  const closed = new Set(ctx.closed ?? []);
   const candidates = Object.entries(ctx.listings ?? {})
-    .filter(([, signals]) => matchesSignals(signals, f)).map(([id]) => id);
+    .filter(([id, signals]) => !closed.has(id) && matchesSignals(signals, f)).map(([id]) => id);
   const small = encodeURIComponent(candidates.join(",")).length <= 4500;
   async function scan(level: Level) {
     const ids: string[] = [];
@@ -269,7 +329,7 @@ export async function indexedFeed(db: DB, f: FeedFilters, ctx: FeedContext & { l
       const { data, error } = await query.order("first_seen", { ascending: false }).order("id").limit(1000);
       if (error) throw error;
       for (const row of data) {
-        if (!matchesSignals(ctx.listings?.[row.id], f)) continue;
+        if (closed.has(row.id) || !matchesSignals(ctx.listings?.[row.id], f)) continue;
         ids.push(row.id);
         if (ctx.lastVisit && Date.parse(row.first_seen) > ctx.lastVisit) fresh++;
       }

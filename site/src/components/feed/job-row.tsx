@@ -86,7 +86,7 @@ export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, more
       </div>
       <div className="job-meta">
         {row.location && <span className="location"><PinIcon />{row.location}</span>}
-        {row.signals?.sponsorship && <span className="job-snippet">{row.signals.sponsorship === "welcome" ? "Sponsorship possible" : "Sponsorship mentioned"}</span>}
+        {row.signals?.sponsorship && <span className="job-snippet">{row.signals.viaFeed ? "Sponsorship reported by feed" : row.signals.sponsorship === "welcome" ? "Sponsorship possible" : "Sponsorship mentioned"}</span>}
         {pay && <span className="role-pay">{pay}</span>}
         {term && <span className="tag">{term}</span>}
         {category && <span className="tag">{category}</span>}

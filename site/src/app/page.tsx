@@ -1,4 +1,4 @@
-import { readPostingIndex } from "@/lib/posting-index";
+import { readFeedIndex } from "@/lib/posting-index";
 import { Horizon } from "@/components/shell/horizon";
 import Link from "next/link";
 import { cookies } from "next/headers";
@@ -38,8 +38,8 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   const sessionError = authError && authError.name !== "AuthSessionMissingError";
   const userId = user?.id ?? null;
   const topCompanies = await fetchTopCompanies(supabase, userId);
-  const index = await readPostingIndex(now);
-  const base = { now, topCompanies, listings: index?.jobs };
+  const { index, closed } = await readFeedIndex(now);
+  const base = { closed, now, topCompanies, listings: index?.jobs };
   const filtered = Boolean(filters.pay || filters.sponsor);
   const matches = filtered && index ? await indexedFeed(supabase, filters, { ...base, lastVisit })
     .catch(error => { console.error("Posting filter query failed", error); return null; }) : null;
@@ -62,7 +62,7 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
     <DegreeTabs filters={filters} bs={counts.bs} grad={counts.grad} />
     <FilterBar indexed={Boolean(index)} key={`${filters.q}|${filters.loc}`} filters={filters} signedIn={Boolean(user)} openSearch={params.search === "1"} />
     {filtered && index && <p className="posting-coverage">
-      Checked {index.checked.toLocaleString("en-US")} of {index.total.toLocaleString("en-US")} postings across the feed. Only matches in checked postings appear.
+      Checked descriptions for {index.checked.toLocaleString("en-US")} of {index.total.toLocaleString("en-US")} postings across the feed. Matches may also include sponsorship reported by listing feeds.
       {filters.sponsor === "mentioned" && " Includes employers that decline sponsorship."}
       {filters.sponsor === "welcome" && " Check the posting for conditions. Sponsorship is not guaranteed."}
     </p>}
@@ -75,7 +75,7 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
         : <Link className="btn btn-primary" href={feedHref(filters)}>Try again</Link>}</section>
       : page.rows.length === 0
         ? <section className="panel feed-empty"><h2>No roles match these filters</h2><p>Try a longer posted window or fewer categories.</p>{hasActiveFilters(filters) && <Link className="btn" href={feedHref(DEFAULT_FILTERS, { level: filters.level })}>Clear filters</Link>}</section>
-        : <FeedList listings={ctx.listings} matchIds={ctx.matchIds} key={`${feedHref(filters)}|${now}`} initialRows={page.rows} initialHasMore={page.hasMore} filters={filters} total={total} userId={userId} topCompanies={topCompanies} now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
+        : <FeedList closed={closed} listings={ctx.listings} matchIds={ctx.matchIds} key={`${feedHref(filters)}|${now}`} initialRows={page.rows} initialHasMore={page.hasMore} filters={filters} total={total} userId={userId} topCompanies={topCompanies} now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
     </div>
     </div>
     <VisitTracker serverTz={tz} />
