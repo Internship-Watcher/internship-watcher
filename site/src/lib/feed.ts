@@ -5,6 +5,7 @@ import type { Database } from "@/lib/database.types";
 import { CATEGORIES, CATEGORY_RULES, GRAD_TITLE_SQL, isCategory, type Category, type Level } from "@/lib/classify";
 import { fetchTracking, type Tracking } from "./feed-tracking";
 import { afterRow, pageWindow } from "./feed-pagination";
+import { matchesSignals, type SignalFilters, type ListingSignals } from "./role-highlights";
 import { PAGE_SIZE, sanitizeSearch } from "@/lib/utils";
 
 export type DB = SupabaseClient<Database>;
@@ -16,8 +17,8 @@ export const POSTED_LABEL: Record<Posted, string> = { "1h": "last hour", "24h": 
 export const TERM_OPTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027"];
 
 
-export type FeedFilters = { q: string; level: Level; cats: Category[]; posted: Posted; term: string; loc: string; remote: boolean; top: boolean; company: string };
-export const DEFAULT_FILTERS: FeedFilters = { q: "", level: "bs", cats: [], posted: "45d", term: "", loc: "", remote: false, top: false, company: "" };
+export type FeedFilters = SignalFilters & { q: string; level: Level; cats: Category[]; posted: Posted; term: string; loc: string; remote: boolean; top: boolean; company: string };
+export const DEFAULT_FILTERS: FeedFilters = { pay: false, sponsor: "", q: "", level: "bs", cats: [], posted: "45d", term: "", loc: "", remote: false, top: false, company: "" };
 
 type Params = Record<string, string | string[] | undefined>;
 function one(params: Params, key: string) {
@@ -32,9 +33,12 @@ function cleanText(value: string) {
 }
 
 export function parseFilters(params: Params): FeedFilters {
+  const sponsor = one(params, "sponsor");
   const posted = one(params, "posted");
   const term = one(params, "term").trim();
   return {
+    pay: one(params, "pay") === "1",
+    sponsor: sponsor === "mentioned" || sponsor === "welcome" ? sponsor : "",
     q: sanitizeSearch(one(params, "q")).slice(0, 120),
     level: one(params, "level") === "grad" ? "grad" : "bs",
     cats: [...new Set(one(params, "cat").split(",").map((value) => value.trim()).filter(isCategory))],
@@ -50,6 +54,8 @@ export function parseFilters(params: Params): FeedFilters {
 export function feedHref(filters: FeedFilters, patch: Partial<FeedFilters> = {}) {
   const f = { ...filters, ...patch };
   const params = new URLSearchParams();
+  if (f.pay) params.set("pay", "1");
+  if (f.sponsor) params.set("sponsor", f.sponsor);
   if (f.q) params.set("q", f.q);
   if (f.level === "grad") params.set("level", "grad");
   if (f.cats.length) params.set("cat", CATEGORIES.filter((c) => f.cats.includes(c)).join(","));
@@ -64,7 +70,7 @@ export function feedHref(filters: FeedFilters, patch: Partial<FeedFilters> = {})
 }
 
 export function hasActiveFilters(f: FeedFilters) {
-  return Boolean(f.q || f.cats.length || f.posted !== "45d" || f.term || f.loc || f.remote || f.top || f.company);
+  return Boolean(f.pay || f.sponsor || f.q || f.cats.length || f.posted !== "45d" || f.term || f.loc || f.remote || f.top || f.company);
 }
 
 // ---------- Search parsing ----------
@@ -108,7 +114,7 @@ function categoryFilter(cats: Category[]) {
   return parts.join(",");
 }
 
-export type FeedContext = { now: number; topCompanies: string[] };
+export type FeedContext = { matchIds?: string[]; listings?: Record<string, ListingSignals>; now: number; topCompanies: string[] };
 
 // The query builder's generic types don't survive being passed around; the filters below only use
 // methods every PostgREST filter builder has.
@@ -141,6 +147,7 @@ function applyFilters(query: Builder, f: FeedFilters, ctx: FeedContext, opts: { 
 
 export type FeedRow = {
   id: string; company: string; title: string; location: string; url: string; source: string; terms: string[]; category: string | null; firstSeen: string;
+  signals?: ListingSignals;
   tracking: Tracking | "unavailable" | null; moreCount: number;
 };
 
@@ -148,7 +155,13 @@ type FeedJob = Database["public"]["Views"]["feed_jobs"]["Row"];
 
 export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedContext & { userId: string | null; after?: FeedRow }) {
   const query = applyFilters(supabase.from("feed_jobs").select("id,identity,company,title,location,url,source,terms,category,first_seen"), f, ctx, { level: f.level });
-  if (ctx.after) query.or(afterRow(ctx.after));
+  if (f.pay || f.sponsor) {
+    // Only send one ordered window to PostgREST, even for thousands of matches.
+    const ids = ctx.matchIds ?? [];
+    const offset = ctx.after ? ids.indexOf(ctx.after.id) + 1 : 0;
+    if (!ids.length || (ctx.after && !offset)) return { rows: [], hasMore: false, error: null };
+    query.in("id", ids.slice(offset, offset + PAGE_SIZE + 1));
+  } else if (ctx.after) query.or(afterRow(ctx.after));
   const result = await query
     .order("first_seen", { ascending: false }).order("id", { ascending: true })
     .limit(PAGE_SIZE + 1);
@@ -169,6 +182,7 @@ export async function fetchFeedPage(supabase: DB, f: FeedFilters, ctx: FeedConte
   if (moreResult?.error) console.error("company count query failed", moreResult.error);
   else if (moreResult) for (const row of moreResult.data as { company: string }[]) perCompany.set(row.company.toLowerCase(), (perCompany.get(row.company.toLowerCase()) ?? 0) + 1);
   const rows: FeedRow[] = jobs.map((job) => ({
+    signals: ctx.listings?.[job.id],
     id: job.id, company: job.company, title: job.title, location: job.location, url: job.url, source: job.source, terms: job.terms ?? [], category: job.category, firstSeen: job.first_seen,
     tracking: statusResult.error ? "unavailable" : statusResult.tracked.get(job.identity) ?? null,
     moreCount: Math.max(0, (perCompany.get(job.company.toLowerCase()) ?? 1) - 1),
@@ -233,4 +247,41 @@ export async function fetchTopCompanies(supabase: DB, userId: string | null) {
   const result = await supabase.from("default_top_companies").select("name").limit(2000);
   if (result.error) { console.error("default companies query failed", result.error); return []; }
   return dedupeCompanies(result.data.map((row) => row.name));
+}
+
+// Intersect on the server before paging. Keep the database's order, degree
+// rules and search predicates, and transfer only IDs and timestamps here.
+export async function indexedFeed(db: DB, f: FeedFilters, ctx: FeedContext & { lastVisit: number | null }) {
+  // Small matches fit in one URL. For larger sets use ordered keyset scans
+  // instead of sending an unbounded IN expression to PostgREST.
+  const candidates = Object.entries(ctx.listings ?? {})
+    .filter(([, signals]) => matchesSignals(signals, f)).map(([id]) => id);
+  const small = encodeURIComponent(candidates.join(",")).length <= 4500;
+  async function scan(level: Level) {
+    const ids: string[] = [];
+    let fresh = 0;
+    if (!candidates.length) return { ids, fresh };
+    let cursor: { id: string; firstSeen: string } | undefined;
+    for (;;) {
+      const query = applyFilters(db.from("feed_jobs").select("id,first_seen"), f, ctx, { level });
+      if (small) query.in("id", candidates);
+      if (cursor) query.or(afterRow(cursor));
+      const { data, error } = await query.order("first_seen", { ascending: false }).order("id").limit(1000);
+      if (error) throw error;
+      for (const row of data) {
+        if (!matchesSignals(ctx.listings?.[row.id], f)) continue;
+        ids.push(row.id);
+        if (ctx.lastVisit && Date.parse(row.first_seen) > ctx.lastVisit) fresh++;
+      }
+      if (data.length < 1000) return { ids, fresh };
+      const last = data.at(-1);
+      cursor = { id: last.id, firstSeen: last.first_seen };
+    }
+  }
+  const [bs, grad] = await Promise.all([scan("bs"), scan("grad")]);
+  const selected = f.level === "bs" ? bs : grad;
+  return {
+    matchIds: selected.ids,
+    counts: { bs: bs.ids.length, grad: grad.ids.length, newSince: ctx.lastVisit ? selected.fresh : null },
+  };
 }

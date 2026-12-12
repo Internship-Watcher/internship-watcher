@@ -47,12 +47,18 @@ export async function loadDescription({ source, board, job }: { source: string; 
   if (res.status === 404) return "";
   if (!res.ok) throw new Error("Job board unavailable");
   const data = await res.json();
+  const posting = source === "ashby" ? data.jobs?.find((item: { id: string }) => item.id === job) : data;
+  return posting && String(posting.id) === job ? postingText(source, posting) : "";
+}
+
+// Both individual postings and board-wide responses use the same fields.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function postingText(source: string, data: any) {
   if (source === "ashby") {
-    const posting = data.jobs?.find((item: { id: string }) => item.id === job);
+    const posting = data;
     const text = descriptionText(posting?.descriptionPlain) || descriptionText(posting?.descriptionHtml, true);
     return withPay(text, [descriptionText(posting?.compensation?.compensationTierSummary)]);
   }
-  if (String(data.id) !== job) return "";
   if (source === "greenhouse") {
     const ranges = [];
     for (const range of Array.isArray(data.pay_input_ranges) ? data.pay_input_ranges : []) {

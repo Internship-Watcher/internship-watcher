@@ -78,3 +78,11 @@ Click a role title to open its details, or use the adjacent arrow to open the or
 The feed loads descriptions only when requested. The server checks the role against `feed_jobs`, then requests a public Greenhouse, Lever or Ashby board using its source ID or a recognized board link. Ashby returns the board as a whole. Only the selected job's text is returned to the browser. Unsupported sources and removed descriptions fall back to the posting link. First seen records when the pipeline discovered the role.
 
 The details panel highlights pay, work authorization and education using sentence patterns. It includes structured compensation from supported boards when available. Selecting an excerpt jumps to the matching text. A missing match says nothing about eligibility or pay. After opening a role, its feed row can show one short pay statement or “Pay details” for longer or multiple statements. This preview lasts only while the row stays mounted.
+
+## Pay and sponsorship filters
+
+From `site/`, run `npm run index:postings` with Node 22.18+ and the usual public Supabase variables. The command reads the last 45 days of feed IDs and URLs, groups supported links by board and checks each board once with four workers. The generated `.posting-index.json` contains matching IDs, short pay previews and sponsorship flags. It is ignored by Git. No database writes or service key are needed.
+
+Refresh daily on the same filesystem as the Next.js server. For an immutable deployment, generate the file before building and refresh with each daily build. This repository does not schedule a refresh. A failed scan with no descriptions or over 25% board failures leaves the previous file intact. After 48 hours or without a file the new controls disappear. Existing filtered links offer to remove those filters.
+
+The pay filter requires a recognized monetary amount. Sponsorship mentions include refusals. The narrower option looks for explicit welcoming language and excludes common restrictions. These are text matches with partial coverage. Check the original posting before relying on any match.

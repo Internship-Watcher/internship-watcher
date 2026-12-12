@@ -1,8 +1,9 @@
+import { readPostingIndex } from "@/lib/posting-index";
 import { Horizon } from "@/components/shell/horizon";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
-import { DEFAULT_FILTERS, feedHref, fetchCounts, fetchDigest, fetchFeedPage, fetchTopCompanies, hasActiveFilters, parseFilters } from "@/lib/feed";
+import { DEFAULT_FILTERS, feedHref, indexedFeed, fetchCounts, fetchDigest, fetchFeedPage, fetchTopCompanies, hasActiveFilters, parseFilters } from "@/lib/feed";
 import { DegreeTabs } from "@/components/feed/degree-tabs";
 import { FilterBar } from "@/components/feed/filter-bar";
 import { Digest } from "@/components/feed/digest";
@@ -37,13 +38,19 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   const sessionError = authError && authError.name !== "AuthSessionMissingError";
   const userId = user?.id ?? null;
   const topCompanies = await fetchTopCompanies(supabase, userId);
-  const ctx = { now, topCompanies };
+  const index = await readPostingIndex(now);
+  const base = { now, topCompanies, listings: index?.jobs };
+  const filtered = Boolean(filters.pay || filters.sponsor);
+  const matches = filtered && index ? await indexedFeed(supabase, filters, { ...base, lastVisit })
+    .catch(error => { console.error("Posting filter query failed", error); return null; }) : null;
+  const ctx = { ...base, matchIds: matches?.matchIds };
   const [page, counts, digest] = await Promise.all([
     fetchFeedPage(supabase, filters, { ...ctx, userId }),
-    fetchCounts(supabase, filters, { ...ctx, lastVisit }),
+    filtered ? matches?.counts ?? { bs: null, grad: null, newSince: null } : fetchCounts(supabase, filters, { ...ctx, lastVisit }),
     hasActiveFilters(filters) ? null : fetchDigest(supabase, { ...ctx, level: filters.level, since: lastVisit ?? now - 86_400_000 }),
   ]);
-  const error = sessionError ? "We couldn’t verify your session. Refresh the page and try again." : page.error;
+  const error = sessionError ? "We couldn’t verify your session. Refresh the page and try again." : filtered && !matches
+    ? "Posting filters are unavailable. Clear filters to browse all roles." : page.error;
   const loginHref = `/login?next=${encodeURIComponent(feedHref(filters))}`;
   const total = counts[filters.level];
 
@@ -53,15 +60,22 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
       <Horizon />
     </header>
     <DegreeTabs filters={filters} bs={counts.bs} grad={counts.grad} />
-    <FilterBar key={`${filters.q}|${filters.loc}`} filters={filters} signedIn={Boolean(user)} openSearch={params.search === "1"} />
+    <FilterBar indexed={Boolean(index)} key={`${filters.q}|${filters.loc}`} filters={filters} signedIn={Boolean(user)} openSearch={params.search === "1"} />
+    {filtered && index && <p className="posting-coverage">
+      Checked {index.checked.toLocaleString("en-US")} of {index.total.toLocaleString("en-US")} postings across the feed. Only matches in checked postings appear.
+      {filters.sponsor === "mentioned" && " Includes employers that decline sponsorship."}
+      {filters.sponsor === "welcome" && " Check the posting for conditions. Sponsorship is not guaranteed."}
+    </p>}
     <div className="feed-layout">
     {digest && <Digest entries={digest.companies} total={digest.total} filters={filters} signedIn={Boolean(user)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}
     <div className="results">
     {error
-      ? <section className="panel feed-empty" role="alert"><h2>Something went wrong</h2><p>{error}</p><Link className="btn btn-primary" href={feedHref(filters)}>Try again</Link></section>
+      ? <section className="panel feed-empty" role="alert"><h2>Something went wrong</h2><p>{error}</p>{filtered && !matches
+        ? <Link className="btn btn-primary" href={feedHref(filters, { pay: false, sponsor: "" })}>Remove posting filters</Link>
+        : <Link className="btn btn-primary" href={feedHref(filters)}>Try again</Link>}</section>
       : page.rows.length === 0
         ? <section className="panel feed-empty"><h2>No roles match these filters</h2><p>Try a longer posted window or fewer categories.</p>{hasActiveFilters(filters) && <Link className="btn" href={feedHref(DEFAULT_FILTERS, { level: filters.level })}>Clear filters</Link>}</section>
-        : <FeedList key={`${feedHref(filters)}|${now}`} initialRows={page.rows} initialHasMore={page.hasMore} filters={filters} total={total} userId={userId} topCompanies={topCompanies} now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
+        : <FeedList listings={ctx.listings} matchIds={ctx.matchIds} key={`${feedHref(filters)}|${now}`} initialRows={page.rows} initialHasMore={page.hasMore} filters={filters} total={total} userId={userId} topCompanies={topCompanies} now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
     </div>
     </div>
     <VisitTracker serverTz={tz} />

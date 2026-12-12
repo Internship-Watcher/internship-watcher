@@ -44,3 +44,28 @@ export function payPreview(quotes: Excerpt[]) {
   if (quotes.length !== 1 || quotes[0].text.length > 65) return "Pay details";
   return quotes[0].text.replace(/^[•-]\s*/, "");
 }
+
+export type ListingSignals = { pay?: string; sponsorship?: "mentioned" | "welcome" };
+
+export function listingSignals(text: string): ListingSignals {
+  const highlights = roleHighlights(text);
+  const result: ListingSignals = {};
+  const pay = payPreview(highlights.Pay.filter(q => amount.test(q.text) && !/\bunpaid\b/i.test(q.text)));
+  if (pay) result.pay = pay;
+  const mentions = highlights["Work authorization"].filter(q => /\bsponsor(?:ship|ing)?\b/i.test(q.text));
+  if (mentions.length) {
+    const positive = mentions.every(({ text }) =>
+      /\b(?:visa sponsorship is available|(?:we|the company) (?:offer|provide)s? visa sponsorship|(?:candidates|applicants) (?:who (?:need|require)|requiring) visa sponsorship are welcome to apply)\b/i.test(text)
+      && !/\b(?:not|no|except|only|unless|without|unable|cannot|but|however|limited|if)\b/i.test(text));
+    result.sponsorship = positive ? "welcome" : "mentioned";
+  }
+  return result;
+}
+
+export type SignalFilters = { pay: boolean; sponsor: "" | "mentioned" | "welcome" };
+
+export function matchesSignals(signals: ListingSignals | undefined, filters: SignalFilters) {
+  if (filters.pay && !signals?.pay) return false;
+  if (filters.sponsor === "welcome") return signals?.sponsorship === "welcome";
+  return !filters.sponsor || Boolean(signals?.sponsorship);
+}

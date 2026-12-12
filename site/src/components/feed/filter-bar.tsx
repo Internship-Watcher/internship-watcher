@@ -12,7 +12,7 @@ function categoryValue(cats: Category[]) {
   return cats.length > 2 ? `${cats.slice(0, 2).join(", ")} +${cats.length - 2}` : cats.join(", ");
 }
 
-export function FilterBar({ filters, openSearch, signedIn }: { signedIn: boolean; filters: FeedFilters; openSearch: boolean }) {
+export function FilterBar({ indexed, filters, openSearch, signedIn }: { indexed: boolean; signedIn: boolean; filters: FeedFilters; openSearch: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [q, setQ] = useState(filters.q);
@@ -52,6 +52,15 @@ export function FilterBar({ filters, openSearch, signedIn }: { signedIn: boolean
           {filters.cats.length > 0 && <div className="popover-actions"><button type="button" className="link-btn" onClick={() => go({ cats: [] })}>Clear</button></div>}
         </>}
       </FilterChip>
+      {(indexed || filters.pay || filters.sponsor) && <>
+        <button type="button" className="chip" aria-pressed={filters.pay} onClick={() => go({ pay: !filters.pay })}>Pay listed</button>
+        <FilterChip label="Sponsorship" value={filters.sponsor === "welcome" ? "Possible" : filters.sponsor ? "Mentioned" : "Any"} active={Boolean(filters.sponsor)}>
+          {close => <>
+            {([["", "Any"], ["welcome", "Sponsorship possible"], ["mentioned", "Any mention, including refusals"]] as const).map(([sponsor, label]) =>
+              <button type="button" className="option option-btn" key={sponsor} aria-pressed={filters.sponsor === sponsor} onClick={() => { go({ sponsor }); close(); }}>{label}</button>)}
+          </>}
+        </FilterChip>
+      </>}
       <FilterChip label="Posted" value={filters.posted} active={filters.posted !== "45d"}>
         {(close) => <div role="group" aria-label="Posted within">
           <div className="popover-title" aria-hidden="true">Posted within</div>

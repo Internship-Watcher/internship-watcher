@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node --test src/lib/*.test.ts"
+    "test": "node --test src/lib/*.test.ts",
+    "index:postings": "node --env-file-if-exists=.env.local scripts/index-postings.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
