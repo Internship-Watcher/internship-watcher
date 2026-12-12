@@ -83,8 +83,19 @@ The details panel highlights pay, work authorization and education using sentenc
 
 From `site/`, run `npm run index:postings` with Node 22.18+ and the usual public Supabase variables. The command reads the last 45 days of feed IDs and URLs, groups supported links by board and checks each board once with four workers. The generated `.posting-index.json` contains matching IDs, short pay previews and sponsorship flags. It is ignored by Git. No database writes or service key are needed.
 
-Refresh daily on the same filesystem as the Next.js server. For an immutable deployment, generate the file before building and refresh with each daily build. This repository does not schedule a refresh. A failed scan with no descriptions or over 25% board failures leaves the previous file intact. After 48 hours or without a file the new controls disappear. Existing filtered links offer to remove those filters.
+Refresh daily on the same filesystem as the Next.js server. For an immutable deployment, generate the file before building and refresh with each daily build. For a local Mac, use the optional daily scheduler below. A failed scan with no descriptions or over 25% board failures leaves the previous file intact. After 48 hours or without a file the new controls disappear. Existing filtered links offer to remove those filters.
 
 The pay filter requires a recognized monetary amount. Sponsorship mentions include refusals. The narrower option looks for explicit welcoming language and excludes common restrictions. These are text matches with partial coverage. Check the original posting before relying on any match.
 
 The same command refreshes Simplify and Vansh status files. To refresh just those two sources without scanning employer boards, run `npm run index:postings -- --status-only`. Only an explicit inactive flag on an exact, source-specific listing ID hides a role. Active duplicates win. Missing IDs, age limits and a listing leaving a rolling feed do not establish closure. Failed sources keep their previous file until its 48-hour expiry. This affects website feed results, counts and digests only. No database records or application history are deleted. Explicit sponsorship offers from active aggregate listings are labeled separately from employer text matches.
+
+### Daily refresh on macOS
+
+In the permanent serving checkout, install dependencies, configure `site/.env.local` with the public Supabase settings and run these commands from `site/`.
+
+- `npm run refresh:mac -- install` installs the signed-in user's LaunchAgent. Run again after changing Node paths.
+- `npm run refresh:mac -- status` shows the last exit code and log path.
+- `npm run refresh:due` checks freshness immediately.
+- `npm run refresh:mac -- remove` unloads and removes this checkout's agent. Do this before moving the checkout.
+
+The agent runs at login and at minute 17 each hour, including a catch-up after sleep. It skips network access while all three files are younger than 24 hours. It refreshes just the two status feeds when only those files need attention. Failed runs retry at the next check using the existing file timestamps. Jobs are local to this Mac and require a logged-in user. The agent uses the Node executable and checkout path captured at install time, reads the environment file at runtime and writes output to `~/Library/Logs/local.intrn.refresh-postings.log`. The log stays after removal.
