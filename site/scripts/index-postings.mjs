@@ -20,7 +20,8 @@ for (;;) {
   for (const row of data) {
     feedIds.add(row.id);
     const ref = boardReference(row.id, row.url);
-    if (!ref) continue;
+    // Detail-only sources have no bulk endpoint. Never crawl individual pages here.
+    if (!ref || !["greenhouse", "lever", "ashby"].includes(ref.source)) continue;
     const { source, board, job } = ref;
     const key = source + ":" + board;
     if (!boards.has(key)) boards.set(key, { source, board, ids: new Map() });

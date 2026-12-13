@@ -19,8 +19,16 @@ export function boardReference(id: string, href: string) {
     const match = /^\/([\w-]{1,100})\/jobs\/(\d+)\/?$/.exec(pathname);
     if (match) return { source: "greenhouse", board: match[1], job: match[2] };
   }
-  const match = /^\/([\w-]{1,100})\/([\da-f-]{36})(?:\/(?:application|apply))?\/?$/i.exec(pathname);
-  if (!match) return null;
+  if (hostname === "jobright.ai") {
+    const ref = /^\/jobs\/info\/([a-f0-9]{24})\/?$/.exec(pathname);
+    if (ref && id === `jobright:${ref[1]}`) return { source: "jobright", board: "jobright", job: ref[1] };
+  }
+  if (hostname === "jobs.smartrecruiters.com") {
+    const ref = /^\/([\w-]{1,100})\/(\d{1,24})(?:-[^/]*)?\/?$/.exec(pathname);
+    if (ref) return { source: "smartrecruiters", board: ref[1], job: ref[2] };
+  }
+  const match = /^\/([\w-]+(?:\.[\w-]+)*)\/([\da-f-]{36})(?:\/(?:application|apply))?\/?$/i.exec(pathname);
+  if (!match || match[1].length > 100) return null;
   if (hostname === "jobs.ashbyhq.com") return { source: "ashby", board: match[1], job: match[2] };
   if (hostname === "jobs.lever.co") return { source: "lever", board: match[1], job: match[2] };
   return null;

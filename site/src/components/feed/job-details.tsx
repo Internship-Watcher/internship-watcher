@@ -37,7 +37,10 @@ function Description({ row, onPay }: { row: FeedRow; onPay: Props["onPay"] }) {
   if (failed) return <div role="status" className="detail-message">Couldn’t load the description.{" "}
     <button className="link-btn" type="button" onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Retry</button></div>;
   if (text === null) return <div role="status" className="detail-message">Loading description…</div>;
-  return text ? <PostingHighlights text={text} onPay={onPay} />
+  return text ? <>
+    {row.source === "jobright" && <p className="detail-message">Jobright summary. Employer sponsorship history doesn’t confirm eligibility for this role. Check the original posting.</p>}
+    <PostingHighlights text={text} onPay={onPay} />
+  </>
     : <p className="detail-message">Open the original posting for the full description.</p>;
 }
 

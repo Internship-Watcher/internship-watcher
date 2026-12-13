@@ -69,3 +69,22 @@ test("board compensation retains currency, period and location without guessing 
   assert.equal(await loadDescription({ ...ref, source: "lever" }), "Compensation: CAD 33 per hour");
   assert.equal(await loadDescription({ ...ref, source: "ashby" }), "Compensation: $27 – $32 per hour");
 });
+
+test("individual detail endpoints use only verified IDs and return plain text", async t => {
+  const job = "a".repeat(24);
+  const href = `https://jobright.ai/jobs/info/${job}?tracking=123`;
+  assert.equal(boardReference("jobright:other", href), null);
+  const ref = boardReference(`jobright:${job}`, href)!;
+  const mock = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, `https://jobright.ai/jobs/info/${job}`);
+    return new Response(`<script type="application/ld+json">{"@type":"JobPosting","identifier":{"value":"${job}"},"description":"<p>Role</p>"}</script>`);
+  });
+  assert.equal(await loadDescription(ref), "Role");
+  mock.mock.mockImplementation(async () => Response.json({ id: "123", jobAd: { sections: {
+    qualifications: { text: "<p>SQL</p>" }, jobDescription: { text: "<p>Data</p>" },
+  } } }));
+  const smart = boardReference("simplify:1", "https://jobs.smartrecruiters.com/Example/123-role")!;
+  assert.equal(await loadDescription(smart), "Data\n\nSQL");
+  assert.equal(await loadDescription({ ...smart, job: "124" }), "");
+  assert.equal(boardReference("simplify:1", `https://jobs.ashbyhq.com/persona.ai/${uuid}`)?.board, "persona.ai");
+});

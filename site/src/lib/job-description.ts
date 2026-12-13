@@ -1,3 +1,4 @@
+import { jobrightPosting } from "./jobright.ts";
 import { decodeHTML } from "entities";
 
 function clean(text: string) {
@@ -39,13 +40,19 @@ function withPay(text: string, ranges: string[]) {
 export async function loadDescription({ source, board, job }: { source: string; board: string; job: string }) {
   const endpoint = source === "greenhouse" ? `https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${job}?pay_transparency=true`
     : source === "lever" ? `https://api.lever.co/v0/postings/${board}/${job}?mode=json`
-    : source === "ashby" ? `https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true` : null;
+    : source === "ashby" ? `https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`
+    : source === "jobright" ? `https://jobright.ai/jobs/info/${job}`
+    : source === "smartrecruiters" ? `https://api.smartrecruiters.com/v1/companies/${board}/postings/${job}` : null;
   if (!endpoint) return "";
   const res = await fetch(endpoint, {
     redirect: "error", signal: AbortSignal.timeout(6000), next: { revalidate: 900 },
   });
   if (res.status === 404) return "";
   if (!res.ok) throw new Error("Job board unavailable");
+  if (source === "jobright") {
+    const posting = jobrightPosting(await res.text(), job);
+    return posting ? withPay(descriptionText(posting.description, true), [formatPay(posting.salaryRange ?? {})]) : "";
+  }
   const data = await res.json();
   const posting = source === "ashby" ? data.jobs?.find((item: { id: string }) => item.id === job) : data;
   return posting && String(posting.id) === job ? postingText(source, posting) : "";
@@ -54,6 +61,11 @@ export async function loadDescription({ source, board, job }: { source: string; 
 // Both individual postings and board-wide responses use the same fields.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function postingText(source: string, data: any) {
+  if (source === "smartrecruiters") {
+    const sections = data.jobAd?.sections;
+    return ["companyDescription", "jobDescription", "qualifications", "additionalInformation"].map(key =>
+      descriptionText(sections?.[key]?.text, true)).filter(Boolean).join("\n\n");
+  }
   if (source === "ashby") {
     const posting = data;
     const text = descriptionText(posting?.descriptionPlain) || descriptionText(posting?.descriptionHtml, true);
