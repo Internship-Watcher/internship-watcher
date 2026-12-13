@@ -96,6 +96,7 @@ export type FeedContext = { listings?: Record<string, ListingSignals>; closed?: 
 export type FeedRow = {
   id: string; company: string; title: string; location: string; url: string; source: string; terms: string[]; category: string | null; firstSeen: string;
   reasons?: string[];
+  dismissalKey?: string;
   signals?: ListingSignals;
   tracking: Tracking | "unavailable" | null; moreCount: number;
 };

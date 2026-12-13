@@ -6,6 +6,7 @@ export type Preferences = Pick<Database["public"]["Tables"]["user_preferences"][
 export type Profile = {
   preferences: Preferences;
   topCompanies: string[];
+  dismissed?: Set<string>;
   tracked: Set<string>;
   saved: { title: string; category: string | null }[];
 };

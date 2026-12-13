@@ -1,3 +1,4 @@
+import { loadDismissals } from "./dismissals";
 import { loadProfile } from "./recommendation-profile";
 import { hasPreferences } from "./recommendations";
 import { shortlist } from "./recommendation-feed";
@@ -52,9 +53,10 @@ export async function feedPage(db: DB, filters: FeedFilters, userId: string | nu
     counts: { bs: null, grad: null, newSince: null }, digest: null, coverage: null, topOnly: false,
   };
   if (!userId) return { ...empty, state: "signed-out" as const };
-  const [topCompanies, { index, closed }, profile] = await Promise.all([
-    userCompanies(db, userId), readFeedIndex(now), loadProfile(db, userId, []),
+  const [topCompanies, { index, closed }, profile, dismissed] = await Promise.all([
+    userCompanies(db, userId), readFeedIndex(now), loadProfile(db, userId, []), loadDismissals(db, userId),
   ]);
+  if (dismissed) profile.dismissed = dismissed;
   profile.topCompanies = topCompanies;
   if (!hasPreferences(profile)) return { ...empty, state: "setup" as const };
   const rows = await shortlist(filters, { now, closed, topCompanies, listings: index?.jobs }, profile);

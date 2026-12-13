@@ -8,6 +8,10 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Job details support Jobright summaries, SmartRecruiters and dotted Ashby board names. Individual Jobright and SmartRecruiters pages are requested only when opened, not indexed in bulk.
+- For you now supports account-specific “Not interested” and undo without changing tracker history. Apply `20261213000100_recommendation_dismissals.sql` to enable it.
+- The site bundles Inter and JetBrains Mono from npm instead of requesting Google Fonts during production builds.
+
 - Website CI now checks tests, lint, TypeScript and production builds without account credentials. A separate best-effort scheduled workflow publishes public posting metadata to Supabase for immutable deployments. Apply `20261213000000_posting_snapshot.sql`, seed on `main`, then enable `POSTING_INDEX_SOURCE=supabase`. Local files remain the default.
 
 - Tracker filters and sorting now apply before pagination. CSV exports include all matching applications, not just loaded rows. Status and note edits reject stale versions instead of overwriting newer changes.

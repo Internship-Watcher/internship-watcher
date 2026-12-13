@@ -150,3 +150,17 @@ test("a conflicting season is excluded even when the role matches", () => {
   const p = profile({ preferences: preferences({ roles: ["software"], terms: ["Summer 2027"], keep_unknown_terms: true }) });
   assert.deepEqual(rankRecommendations([candidate({ terms: ["Fall 2027"] })], p, now), []);
 });
+
+test("dismissal hides all copies for one viewer and refills the shortlist until undo", () => {
+  const jobs = Array.from({ length: 11 }, (_, i) => candidate({ id: `role-${i}` }));
+  jobs.push({ ...jobs[0], id: "other-source" });
+  const dismissed = new Set([jobs[0].identity]);
+  const viewer = profile({ preferences: preferences({ roles: ["software"] }), dismissed });
+  const results = rankRecommendations(jobs, viewer, now);
+  assert.equal(results.length, 10);
+  assert.ok(results.every(row => !dismissed.has(row.job.identity)));
+  assert.equal(rankRecommendations([jobs[0]], { ...viewer, dismissed: new Set() }, now).length, 1);
+  dismissed.clear();
+  assert.equal(rankRecommendations([jobs[0]], viewer, now).length, 1);
+  assert.equal(viewer.tracked.size, 0);
+});

@@ -5,6 +5,11 @@ export type ApplicationStatus = "saved" | "applied" | "interviewing" | "offer" |
 export type Database = {
   public: {
     Tables: {
+      recommendation_dismissals: {
+        Row: { user_id: string; identity: string };
+        Insert: { user_id: string; identity: string };
+        Update: never; Relationships: [];
+      };
       posting_snapshot: {
         Row: { id: boolean; generated_ms: number; payload: Json };
         Insert: never; Update: never; Relationships: [];

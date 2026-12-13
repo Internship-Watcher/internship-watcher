@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, type FeedFilters } from "@/lib/feed";
 import type { FeedPage } from "@/lib/feed-server";
+import { setDismissed } from "@/lib/dismissals";
+import { createClient } from "@/lib/supabase/client";
 import { Digest } from "./digest";
 import { FeedControls } from "./feed-controls";
 import { FeedList } from "./feed-list";
@@ -68,6 +70,24 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   }
 
   const { counts, coverage, topCompanies, userId, rows, digest, now, lastVisit, state } = page;
+  const [undo, setUndo] = useState<{ user: string; key: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  async function dismiss(key: string, hide = true) {
+    if (!userId || pending || saving) return;
+    const request = active.current;
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      await setDismissed(createClient(), userId, key, hide);
+      setUndo(hide ? { user: userId, key } : null);
+      if (request === active.current) await navigate(page.filters, false);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
   const current = page.filters;
   const loginHref = "/login?next=" + encodeURIComponent(feedHref(current));
   const showControls = state !== "signed-out" && state !== "setup";
@@ -88,7 +108,10 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
           : !rows.length && <section className="panel feed-empty"><h2>No roles match these filters</h2>
             <p>Try a longer posted window or fewer categories.</p>
             {hasActiveFilters(current) && <a className="btn" href={feedHref(DEFAULT_FILTERS, { level: current.level })}>Clear filters</a>}</section>}
-        {rows.length > 0 && <FeedList key={now} initialRows={rows} initialHasMore={page.hasMore}
+        {current.forYou && saveFailed && <p role="alert">Couldn’t update recommendations. Please try again.</p>}
+        {current.forYou && undo && undo.user === userId && <p role="status">Hidden from For you. {" "}
+          <button className="link-btn" disabled={saving || pending} onClick={() => dismiss(undo.key, false)}>Undo</button></p>}
+        {rows.length > 0 && <FeedList key={now} onDismiss={dismiss} dismissBusy={saving || pending} initialRows={rows} initialHasMore={page.hasMore}
           filters={current} total={counts[current.level]} userId={userId} topCompanies={topCompanies}
           now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
       </div>

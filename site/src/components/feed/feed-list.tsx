@@ -7,6 +7,7 @@ import { DEFAULT_FILTERS, feedHref, type FeedFilters, type FeedRow } from "@/lib
 import { JobRow } from "./job-row";
 
 type Props = {
+  onDismiss?: (key: string) => void; dismissBusy?: boolean;
   initialRows: FeedRow[]; filters: FeedFilters; initialHasMore: boolean; total: number | null; userId: string | null; topCompanies: string[];
   now: number; tz: string; lastVisit: number | null; newCount: number | null; loginHref: string;
 };
@@ -15,7 +16,7 @@ type Section = { label: TimeGroup; rows: FeedRow[]; split: number | null };
 
 function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
 
-export function FeedList({ initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
+export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState(initialRows);
   const [top, setTop] = useState(() => new Set(topCompanies.map((name) => name.toLowerCase())));
@@ -91,6 +92,7 @@ export function FeedList({ initialRows, initialHasMore, filters, total, userId, 
 
   const selectedIndex = rows.findIndex(row => row.id === selectedId);
   const rowProps = (row: FeedRow) => ({
+    onDismiss, dismissBusy,
     onOpen: () => setSelectedId(row.id),
     navigation: selectedId === row.id ? {
       position: selectedIndex + 1, count: rows.length,

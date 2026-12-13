@@ -13,12 +13,13 @@ import { CompanyMark } from "./company-mark";
 import type { FeedRow } from "@/lib/feed";
 
 type Props = {
+  onDismiss?: (key: string) => void; dismissBusy?: boolean;
   row: FeedRow; now: number; preferredTerm: string; isTop: boolean; userId: string | null; loginHref: string; moreHref: string;
   onOpen: () => void; navigation: DetailNavigation | null;
   onToggleStar: ((company: string) => void) | null;
 };
 
-export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, moreHref, onToggleStar, onOpen, navigation }: Props) {
+export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop, userId, loginHref, moreHref, onToggleStar, onOpen, navigation }: Props) {
   const router = useRouter();
   const tracking = typeof row.tracking === "string" ? null : row.tracking;
   const trackerId = tracking?.jobId ?? row.id;
@@ -87,6 +88,8 @@ export function JobRow({ row, now, preferredTerm, isTop, userId, loginHref, more
       {row.reasons && <div className="recommendation-reasons">
         <span className="sr-only">Why this role matches</span>
         {row.reasons.map((reason, i) => <span key={i}>{reason}</span>)}
+        {row.dismissalKey && onDismiss && !tracked && <button className="link-btn" type="button"
+          disabled={busy || dismissBusy} onClick={() => onDismiss(row.dismissalKey!)}>Not interested</button>}
       </div>}
       <div className="job-meta">
         {row.location && <span className="location"><PinIcon />{row.location}</span>}

@@ -10,6 +10,7 @@ export async function shortlist(filters: FeedFilters, ctx: FeedContext, profile:
   return rankRecommendations(candidates, profile, ctx.now).map(({ job, reasons }) => ({
     id: job.id, company: job.company, title: job.title, location: job.location, url: job.url,
     source: job.source, terms: job.terms ?? [], category: job.category, firstSeen: job.first_seen,
+    dismissalKey: profile.dismissed ? job.identity : undefined,
     signals: ctx.listings?.[job.id], reasons, tracking: null, moreCount: 0,
   }));
 }
