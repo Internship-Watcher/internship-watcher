@@ -88,6 +88,8 @@
 
 /* Compact preference context displayed below a recommended role title. */
 .recommendation-reasons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+/* Keep dismissal above the job title's full-row click target. */
+.recommendation-reasons > button { position: relative; z-index: 1; min-height: 32px; }
 .recommendation-reasons > span:not(.sr-only) {
   max-width: 100%;
   display: inline-flex;

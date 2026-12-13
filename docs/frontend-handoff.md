@@ -6,6 +6,12 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## fix(site): restore dismissal clicks and verify production snapshot readback
+
+The full-row title intercepted dismissal clicks. `recommendations.css` elevates the button and `check-feed.mjs` exercises real clicks with mocked account requests on mobile and desktop. Preferences no longer prefetches an authenticated route. `postings.yml` now checks that the anonymous API returns exactly the published files; `npm run verify:postings` independently checks freshness. Database CI covers dismissal isolation, undo and account deletion; `scripts/db_test.sh` runs the full suite.
+
+Passed: all 196 Python tests on disposable PostgreSQL with RLS checks, 11 Worker tests, 97 website tests, lint, TypeScript, production build, Chrome navigation and simulated feedback. A simulated public endpoint accepted matching data and rejected an older snapshot. Production readback returned PGRST205 before migration. Production migration, live OAuth, publication and deployment not run. See the [release handoff](../HANDOFF.md).
+
 ## feat(site): verify website PRs and publish shared posting snapshots
 
 The website lacked CI and production indexes depended on local files. `.github/workflows/website.yml` checks the site without credentials. `postings.yml` refreshes public inputs separately on main; `publish_postings.py` replaces a single Supabase snapshot only after all sources succeed. `site/src/lib/posting-index.ts` keeps local mode by default. See the [production runbook](../site/README.md#production-refresh-for-vercel-and-other-immutable-deployments) for migration, initial manual run, verification and `POSTING_INDEX_SOURCE=supabase`.

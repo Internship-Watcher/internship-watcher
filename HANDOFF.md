@@ -15,7 +15,7 @@
 ### Rollout and verification
 
 1. Follow [site setup](site/README.md) for Node, Supabase and OAuth return URLs. Run `npm ci` from `site/`. Generate the posting and status files with `npm run index:postings`. These generated files and credentials stay out of Git.
-2. For production follow [shared refresh setup](site/README.md#production-refresh-for-vercel-and-other-immutable-deployments): migrate, run Refresh website postings on main, verify the timestamp, then set `POSTING_INDEX_SOURCE=supabase` and deploy. The installed macOS LaunchAgent runs only on the development Mac. After 48 hours without a refresh, posting filters disappear and aggregate status files expire.
+2. For production follow [shared refresh setup](site/README.md#production-refresh-for-vercel-and-other-immutable-deployments): migrate, run Refresh website postings on main, verify the public snapshot with `npm run verify:postings`, then set `POSTING_INDEX_SOURCE=supabase` and deploy. The installed macOS LaunchAgent runs only on the development Mac. After 48 hours without a refresh, posting filters disappear and aggregate status files expire.
 3. Run `npm test`, `npm run lint`, `npx tsc --noEmit` and `npm run build` in `site/`. With a production preview running, run `npm run test:feed` against it. Check Google sign-in from a filtered URL, a save and reload, and For you with a test account before a public rollout.
 4. Review the next pipeline run after merge. The alert change takes effect when the Cloudflare Worker is deployed. Confirm the alert destination before deployment. No Worker deployment or production account writes were part of PR preparation.
 
@@ -31,7 +31,7 @@ The pipeline notes below are from 2026-11-29. See `dbplan.md` for the original d
 - **`pipeline.yml`** runs on schedule and succeeds. The `*/10` cron is best effort, and GitHub has been spacing runs about 7 hours apart (see step 1 below).
 - The first run after #19 found 1,312 matching postings, 614 of them new. That's backlog from the wider filters, now shown on the site as first seen 2026-11-29. Nobody is alerted, because the pipeline has no alerts yet.
 - **Supabase project `internship-watcher`:** ref `mkphndqkihjanumsyrli`, URL https://mkphndqkihjanumsyrli.supabase.co, free plan, us-east-1.
-  - All migrations in `supabase/migrations/` are applied, including `20261129000000_workday_results`.
+  - As of the December 13 preflight, `feed_jobs` was readable but the public API did not report the two new tables. Confirm `20261213000000_posting_snapshot.sql` and `20261213000100_recommendation_dismissals.sql` in the target project before enabling the features.
 - **`workday_laptop` role:** it exists, but its password isn't set yet. Until Sai sets it and the laptop writes its first row, the pipeline skips Workday ("laptop results stale"). Sai was emailed the steps on 2026-11-29.
 - **GitHub `production` environment secret:** `DATABASE_URL` (session pooler, host `aws-1-us-east-1.pooler.supabase.com`). The password is also in Pane as `internship-watcher/DB_PASSWORD`.
 - **The Discord bot** runs from the public legacy repo `avyukthNarra/internship-watcher-discord`, on the old code, so it does not get #19's changes. `watch.yml` is disabled in this repo.

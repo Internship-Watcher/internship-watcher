@@ -37,3 +37,6 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python publish_postings.py
+      - name: Confirm the site can read the exact published snapshot
+        working-directory: site
+        run: node --env-file=.env.example scripts/verify-postings.mjs --match-local

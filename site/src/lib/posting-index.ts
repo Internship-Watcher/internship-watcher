@@ -6,14 +6,14 @@ import { createSnapshotCache } from "./snapshot-cache.ts";
 
 type PostingIndex = { updated: number; checked: number; total: number; jobs: Record<string, ListingSignals> };
 type Status = { updated: number; closed: string[]; offers: string[] };
-type Snapshot = { posting: PostingIndex | null; simplify: Status | null; vanshb03: Status | null };
+export type Snapshot = { posting: PostingIndex | null; simplify: Status | null; vanshb03: Status | null };
 const maxAge = 48 * 3600_000;
 
 function fresh<T extends { updated: number }>(value: T | null | undefined, now: number) {
   return value && Number.isFinite(value.updated) && value.updated <= now && now - value.updated < maxAge ? value : null;
 }
 
-function status(data: Status | null | undefined, source: string, now: number) {
+export function status(data: Status | null | undefined, source: string, now: number) {
   const valid = (ids: unknown) => Array.isArray(ids) && ids.every(id => typeof id === "string" && id.startsWith(source + ":"));
   return data && valid(data.closed) && valid(data.offers) ? fresh(data, now) : null;
 }

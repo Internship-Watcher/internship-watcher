@@ -44,6 +44,17 @@ do $$ begin
   assert (select count(*) from public.jobs) = 2, 'jobs readable';
 end $$;
 
+-- A can dismiss, repeat the same request and undo without creating tracker events.
+insert into public.recommendation_dismissals values (auth.uid(), 'beta|ml intern');
+insert into public.recommendation_dismissals values (auth.uid(), 'beta|ml intern') on conflict do nothing;
+do $$ begin
+  assert (select count(*) from public.recommendation_dismissals) = 1, 'dismissal visible to owner';
+  delete from public.recommendation_dismissals where user_id = auth.uid() and identity = 'beta|ml intern';
+  assert found, 'owner can undo';
+  assert (select count(*) from public.user_job_events) = 2, 'undo does not change tracker';
+end $$;
+insert into public.recommendation_dismissals values (auth.uid(), 'beta|ml intern');
+
 -- A cannot write rows for B, set its own Discord ID, or touch pipeline tables.
 do $$ begin
   begin
@@ -67,6 +78,13 @@ end $$;
 -- ---------------------------------------------------------------- act as user B
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$ begin
+  assert not exists (select from public.recommendation_dismissals), 'B cannot read A dismissals';
+  delete from public.recommendation_dismissals;
+  assert not found, 'B cannot undo A dismissals';
+  begin
+    insert into public.recommendation_dismissals values ('00000000-0000-0000-0000-00000000000a', 'other');
+    raise exception 'FAIL: dismissed a role for another user';
+  exception when insufficient_privilege then null; end;
   assert (select count(*) from public.user_jobs) = 0, 'B cannot see A''s tracker';
   assert (select count(*) from public.user_job_events) = 0, 'B cannot see A''s history';
   assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Gamma}',
@@ -79,6 +97,10 @@ set role anon;
 select set_config('request.jwt.claim.sub', '', false);
 do $$ begin
   assert (select count(*) from public.jobs) = 2, 'anon can read jobs';
+  begin
+    perform 1 from public.recommendation_dismissals;
+    raise exception 'FAIL: anon read dismissals';
+  exception when insufficient_privilege then null; end;
   begin
     perform 1 from public.user_jobs;
     raise exception 'FAIL: anon read trackers';
@@ -93,6 +115,7 @@ end $$;
 -- Deleting an account cascades through all of its data.
 delete from auth.users where id = '00000000-0000-0000-0000-00000000000a';
 do $$ begin
+  assert not exists (select from public.recommendation_dismissals), 'dismissals deleted with account';
   assert (select count(*) from public.user_jobs) = 0, 'tracker deleted with account';
   assert (select count(*) from public.user_top_company_overrides) = 0, 'overrides deleted with account';
   assert (select count(*) from public.user_job_events) = 0, 'history deleted with account';

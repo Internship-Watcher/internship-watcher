@@ -28,7 +28,7 @@ export function RecommendationHeader({ filters, state, count, topOnly }: { filte
           <p className="recommendation-eyebrow">{topOnly ? "From your companies" : "Your shortlist"}</p>
           <h2>{count} {count === 1 ? "match" : "matches"} for you</h2>
         </div>
-        <Link className="recommendation-secondary" href="/settings#st-prefs-heading">Preferences</Link>
+        <Link prefetch={false} className="recommendation-secondary" href="/settings#st-prefs-heading">Preferences</Link>
       </section>
     );
   }

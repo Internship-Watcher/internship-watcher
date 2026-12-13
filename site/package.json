@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "test": "node --test src/lib/*.test.ts",
+    "verify:postings": "node --env-file-if-exists=.env.local scripts/verify-postings.mjs",
     "index:postings": "node --env-file-if-exists=.env.local scripts/index-postings.mjs",
     "refresh:due": "node --env-file-if-exists=.env.local scripts/refresh-due.mjs",
     "refresh:mac": "node scripts/schedule-macos.mjs",

@@ -125,6 +125,38 @@ try {
     transitions.push({ control: step, latencyMs: Math.round(performance.now() - started), url: page.url() });
   }
 
+  // Synthetic account, real UI. Never send feedback to the live database.
+  step = "dismissal setup";
+  const base = await (await page.request.get(new URL("/api/feed", origin).href)).json();
+  const writes = [];
+  let hidden = false;
+  await page.route("**/rest/v1/recommendation_dismissals*", async route => {
+    const method = route.request().method();
+    writes.push(method);
+    hidden = method === "POST";
+    await route.fulfill({ status: 204, headers: { "Access-Control-Allow-Origin": "*" } });
+  });
+  await page.route("**/api/feed?*", async route => {
+    const rows = Array.from({ length: 10 }, (_, index) => {
+      const key = `fixture-${index + Number(hidden)}`;
+      return { ...base.rows[0], id: key, title: key, dismissalKey: key, tracking: null, reasons: ["Sample match"] };
+    });
+    await route.fulfill({ json: { ...base, userId: "test-viewer", state: "ready", now: Date.now(),
+      filters: { ...base.filters, forYou: true }, rows, hasMore: false, digest: null } });
+  });
+  await page.getByRole("link", { name: "For you", exact: true }).first().click({ timeout });
+  for (const width of [390, 1365]) {
+    step = `dismiss and undo at ${width}px`;
+    await page.setViewportSize({ width, height: 844 });
+    await page.locator(".job-row").first().getByRole("button", { name: "Not interested" }).click({ timeout });
+    await page.getByText("fixture-10", { exact: true }).waitFor({ timeout });
+    if (await page.locator(".job-row").count() !== 10) throw new Error("Shortlist did not refill");
+    await page.getByRole("button", { name: "Undo", exact: true }).click({ timeout });
+    await page.getByText("fixture-0", { exact: true }).waitFor({ timeout });
+  }
+  if (writes.join() !== "POST,DELETE,POST,DELETE") throw new Error("Unexpected dismissal writes");
+  console.log("Simulated dismissal, refill and undo passed on mobile and desktop");
+
   if (browserErrors.length) throw new Error(`Browser reported errors: ${browserErrors.join("; ")}`);
   console.log(transitions.map(t => t.control + " " + t.latencyMs + "ms").join(", "));
 } catch (error) {
