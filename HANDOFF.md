@@ -7,7 +7,7 @@
 ### What changed
 
 - The [website](site/README.md) has a responsive feed with local company icons, provider-aware login, a tracker that follows jobs across sources, and job details with pay and eligibility excerpts.
-- [For you](docs/recommendations.md) ranks up to ten untracked roles using the signed-in user's preferences and saves. Latest stays chronological. No paid model runs during ranking or refresh.
+- For you ranks up to ten untracked roles using the signed-in user's preferences and saves. Latest stays chronological. No paid model runs during ranking or refresh.
 - Filters update in place. The server shares public listings for 60 seconds and refreshes them in the background, with a five-minute maximum snapshot age. Account data stays request-specific. The first request in a new process can take longer.
 - The index omits explicitly inactive Simplify and Vansh roles. Pay and sponsorship matches have partial coverage. A sponsorship mention can be a refusal. Saved applications remain intact.
 - `ef71223f` retires stale direct boards for xAI, Cursor and Chroma and retains aggregate matching. `40501491` adds an earlier pipeline freshness warning to the [pinger](internship-pinger/README.md).
@@ -19,7 +19,7 @@
 3. Run `npm test`, `npm run lint`, `npx tsc --noEmit` and `npm run build` in `site/`. With a production preview running, run `npm run test:feed` against it. Check Google sign-in from a filtered URL, a save and reload, and For you with a test account before a public rollout.
 4. Review the next pipeline run after merge. The alert change takes effect when the Cloudflare Worker is deployed. Confirm the alert destination before deployment. No Worker deployment or production account writes were part of PR preparation.
 
-The [commit handoff](docs/frontend-handoff.md) records implementation details, checks and limitations. Add an entry there with every new commit.
+See [INTRN next steps](docs/next-steps.md) for the preview status, Discord pilot and release priorities.
 
 ## Historical pipeline notes
 
