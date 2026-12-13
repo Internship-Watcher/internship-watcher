@@ -11,6 +11,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Detect the local time zone without refreshing the feed, so a first-visit filter click is not lost.
 - Empty Latest searches suggest the shortest wider time window or another degree level with matches, preserving other filters and showing counts.
 - State-name searches recognize two-word US states and compact city/state pairs, and no longer mistake “Canada” for a CA suffix.
+- Watch one Latest search on this device for new matches in the open feed tab, with optional desktop notifications.
 - Search matches role abbreviations as whole terms and understands NYC and SF. The result summary explains expansions and lets users clear just the query.
 - `npm run verify:postings` reports the first snapshot expiry and exits with code 2 when 12 hours or less remain.
 

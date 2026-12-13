@@ -10,6 +10,7 @@ import { FeedControls } from "./feed-controls";
 import { FeedList } from "./feed-list";
 import { PostingCoverage } from "./posting-coverage";
 import { RecommendationHeader, ViewSwitch } from "./recommendation-view";
+import { SearchWatch } from "./search-watch";
 import { VisitTracker } from "./visit-tracker";
 
 function SearchSummary({ filters, count, clear }: { filters: FeedFilters; count: number | null; clear: () => void }) {
@@ -114,6 +115,8 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
       indexed={Boolean(coverage)} signedIn={Boolean(userId)} openSearch={openSearch} change={change} pending={pending} />}
     {!showControls && pending && <span className="muted" role="status"> Updating results…</span>}
     {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
+    <SearchWatch account={userId} filters={current} pageNow={now} navigate={(next, push) => void navigate(next, push)}
+      showToggle={showControls && state === "latest" && !missingIndex} />
     {showControls && current.q && !missingIndex && <SearchSummary filters={current}
       count={current.forYou ? rows.length : counts[current.level]} clear={() => change({ q: "" })} />}
     {coverage && <PostingCoverage filters={current} checked={coverage.checked} total={coverage.total} />}

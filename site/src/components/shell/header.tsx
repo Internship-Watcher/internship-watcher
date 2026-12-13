@@ -7,8 +7,9 @@ import { ThemeToggle, type Theme } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
 import { SearchButton } from "./search-button";
 import { MobileTabs } from "./mobile-tabs";
+import { WatchIndicator } from "./watch-indicator";
 
-export function Header({ user, theme }: { user: { name: string; email: string } | null; theme: Theme }) {
+export function Header({ user, theme }: { user: { id: string; name: string; email: string } | null; theme: Theme }) {
   return <>
     <header className="site-header">
       <div className="container">
@@ -16,6 +17,7 @@ export function Header({ user, theme }: { user: { name: string; email: string } 
         <NavLinks signedIn={Boolean(user)} />
         <div className="header-spacer" />
         <div className="header-actions">
+          <WatchIndicator account={user?.id ?? null} />
           <SearchButton />
           <ThemeToggle initial={theme} />
           {user ? <UserMenu name={user.name} email={user.email} /> : <SignInLink className="btn btn-primary desktop-only">Sign in</SignInLink>}

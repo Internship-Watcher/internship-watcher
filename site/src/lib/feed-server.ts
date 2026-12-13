@@ -11,7 +11,7 @@ import { readFeedIndex } from "./posting-index";
 import { publicFeed } from "./public-feed";
 import { PAGE_SIZE } from "./utils";
 
-async function userCompanies(db: DB, userId: string) {
+export async function userCompanies(db: DB, userId: string) {
   const { data, error } = await db.from("user_top_companies").select("company").eq("user_id", userId).limit(2000);
   if (error) throw error;
   return dedupeCompanies(data.map(row => row.company));

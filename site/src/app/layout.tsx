@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { PAGE_TITLE, TAGLINE } from "@/lib/brand";
 import { Header } from "@/components/shell/header";
 import "./globals.css";
+import "@/styles/watch.css";
 
 export const metadata: Metadata = { title: PAGE_TITLE, description: `New CS and engineering internships, ${TAGLINE}.` };
 
@@ -13,7 +14,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const theme = (await cookies()).get("theme")?.value === "light" ? "light" : "dark";
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  const viewer = user ? { name: String(user.user_metadata?.full_name ?? user.user_metadata?.name ?? user.email ?? "Account"), email: user.email ?? "" } : null;
+  const viewer = user ? { id: user.id, name: String(user.user_metadata?.full_name ?? user.user_metadata?.name ?? user.email ?? "Account"), email: user.email ?? "" } : null;
   return <html lang="en" data-theme={theme}>
     <body>
       <Header user={viewer} theme={theme} />
