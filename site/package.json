@@ -14,6 +14,8 @@
     "test:feed": "node scripts/check-feed.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.57.0",
     "entities": "^6.0.1",
