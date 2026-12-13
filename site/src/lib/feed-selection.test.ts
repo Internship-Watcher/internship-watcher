@@ -212,3 +212,19 @@ test("NYC excludes state-only and upstate locations", () => {
   assert.deepEqual(runSearch("nyc", [{ title: "City", location: "New York, New York" },
     { title: "State", location: "New York" }, { title: "Upstate", location: "Buffalo, New York" }]), ["City"]);
 });
+
+test("state names match whole state suffixes only", () => {
+  const rows = [
+    { title: "SF", location: "San Francisco, CA" },
+    { title: "Toronto", location: "Toronto, Canada" },
+    { title: "Austin", location: "Austin,TX" },
+    { title: "Raleigh", location: "Raleigh, NC" },
+    { title: "Buffalo", location: "Buffalo, NY" },
+  ];
+  assert.deepEqual(runSearch("california", rows), ["SF"]);
+  assert.deepEqual(runSearch("texas", rows), ["Austin"]);
+  assert.deepEqual(runSearch("North Carolina", rows), ["Raleigh"]);
+  assert.deepEqual(runSearch("new york", rows), ["Buffalo"]);
+  assert.deepEqual(runSearch("New York City", rows), []);
+  assert.deepEqual(runSearch("tx", [{ title: "Full", location: "Austin, Texas" }]), []);
+});

@@ -29,6 +29,7 @@ function SearchSummary({ filters, count, clear }: { filters: FeedFilters; count:
 
 export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz: string; openSearch: boolean }) {
   const [page, setPage] = useState(initial);
+  const [timeZone, setTimeZone] = useState(tz);
   const [requested, setRequested] = useState<FeedFilters | null>(null);
   const [failed, setFailed] = useState<FeedFilters | null>(null);
   const active = useRef<AbortController | null>(null);
@@ -123,16 +124,21 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
           <a className="btn btn-primary" href={feedHref(current, { pay: false, sponsor: "" })}>Remove posting filters</a></section>
           : state !== "latest" ? <RecommendationHeader filters={current} state={state} count={rows.length} topOnly={page.topOnly} />
           : !rows.length && <section className="panel feed-empty"><h2>No roles match these filters</h2>
-            <p>Try a longer posted window or fewer categories.</p>
-            {hasActiveFilters(current) && <a className="btn" href={feedHref(DEFAULT_FILTERS, { level: current.level })}>Clear filters</a>}</section>}
+            <p>{page.alternatives.length ? "Change one filter and keep the rest of your search." : "Try a different search or remove a filter."}</p>
+            <div className="feed-alternatives">
+              {page.alternatives.map(({ href, label, count }) => <a className="btn" key={href} href={href}>
+                {label} ({count.toLocaleString("en-US")})
+              </a>)}
+              {hasActiveFilters(current) && <a className="btn" href={feedHref(DEFAULT_FILTERS, { level: current.level })}>Clear filters</a>}
+            </div></section>}
         {current.forYou && saveFailed && <p role="alert">Couldn’t update recommendations. Please try again.</p>}
         {current.forYou && undo && undo.user === userId && <p role="status">Hidden from For you. {" "}
           <button className="link-btn" disabled={saving || pending} onClick={() => dismiss(undo.key, false)}>Undo</button></p>}
         {rows.length > 0 && <FeedList key={now} onDismiss={dismiss} dismissBusy={saving || pending} initialRows={rows} initialHasMore={page.hasMore}
           filters={current} total={counts[current.level]} userId={userId} topCompanies={topCompanies}
-          now={now} tz={tz} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
+          now={now} tz={timeZone} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
       </div>
     </div>
-    {!current.forYou && <VisitTracker serverTz={tz} />}
+    {!current.forYou && <VisitTracker onTimeZone={setTimeZone} />}
   </div>;
 }

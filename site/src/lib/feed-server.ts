@@ -3,6 +3,7 @@ import { loadProfile } from "./recommendation-profile";
 import { hasPreferences } from "./recommendations";
 import { shortlist } from "./recommendation-feed";
 import { hasActiveFilters, dedupeCompanies, type DB, type FeedFilters, type FeedRow } from "./feed";
+import { feedAlternatives } from "./feed-alternatives";
 import { selectFeed } from "./feed-selection";
 import { pageWindow, type Cursor } from "./feed-pagination";
 import { fetchTracking } from "./feed-tracking";
@@ -23,9 +24,9 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
     publicFeed(), readFeedIndex(now), userId ? userCompanies(db, userId) : null,
   ]);
   const topCompanies = personal ?? snapshot.companies;
-  const { jobs, counts, companyCounts, digest } = selectFeed(snapshot.jobs, filters, {
-    now, topCompanies, closed, listings: index?.jobs, lastVisit,
-  });
+  const context = { now, topCompanies, closed, listings: index?.jobs, lastVisit };
+  const { jobs, counts, companyCounts, digest } = selectFeed(snapshot.jobs, filters, context);
+  const alternatives = !after && !jobs.length ? feedAlternatives(counts, snapshot.jobs, filters, context) : [];
   const { items, hasMore } = pageWindow(jobs, PAGE_SIZE, after);
   const tracking = await fetchTracking(db, userId, items.map(job => job.identity));
   const rows: FeedRow[] = items.map(job => ({
@@ -35,7 +36,7 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
     tracking: tracking.error ? "unavailable" : tracking.tracked.get(job.identity) ?? null,
     moreCount: Math.max(0, (companyCounts.get(job.company.toLowerCase()) ?? 1) - 1),
   }));
-  return { rows, hasMore, counts, digest: hasActiveFilters(filters) ? null : digest,
+  return { rows, hasMore, counts, alternatives, digest: hasActiveFilters(filters) ? null : digest,
     topCompanies, coverage: coverage(index) };
 }
 

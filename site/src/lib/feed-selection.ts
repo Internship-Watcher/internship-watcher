@@ -32,12 +32,14 @@ export function selectFeed(
   const matchers = searchTerms(search.tokens).map(({ token, titles, city, state }) => {
     const exact = titles.length || city ? new RegExp(`(?<![\\p{L}\\p{N}])${token}(?![\\p{L}\\p{N}])`, "u") : null;
     const matches = (text: string) => exact ? exact.test(text) : text.includes(token);
-    const region = state ? `, ${state.toLowerCase()}` : null;
+    // ", ca" must end there, so it can't match ", Canada".
+    const region = state ? new RegExp(`,\\s*${state.toLowerCase()}(?![\\p{L}\\p{N}])`, "u") : null;
     return (title: string, company: string, location: string) => {
       if (city) return matches(location) || matches(title) || matches(company) || (token === "nyc"
         ? /\bnew york(?: city\b|,\s*ny\b|,\s*new york\b)/.test(location)
         : location.includes(city.toLowerCase()));
-      return matches(title) || matches(company) || matches(location) || titles.some(alias => title.includes(alias)) || (region !== null && location.includes(region));
+      return matches(title) || matches(company) || matches(location)
+        || titles.some(alias => title.includes(alias)) || (region?.test(location) ?? false);
     };
   });
   const term = filters.term || search.term;

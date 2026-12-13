@@ -237,6 +237,7 @@ button:disabled { cursor: default; opacity: .6; }
 .since-divider::before, .since-divider::after { content: ""; flex: 1; height: 1px; background: var(--accent); }
 .load-more { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 24px; }
 .feed-empty { margin-top: 24px; padding: 40px 24px; text-align: center; }
+.feed-alternatives { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .feed-empty h2 { margin: 0 0 6px; font-size: 16px; }
 .feed-empty p { margin: 0 0 16px; color: var(--muted); }
 

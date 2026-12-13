@@ -82,15 +82,22 @@ const cityAliases: Record<string, string> = { nyc: "New York City", sf: "San Fra
 
 // Shared by the results summary and server matcher. Only predefined aliases become regexes.
 export function searchTerms(tokens: string[]) {
-  return tokens.map(token => {
+  const terms = [];
+  for (let i = 0; i < tokens.length; i++) {
+    // Pair up two-word state names, but leave city searches ("New York City") as separate words.
+    const pair = `${tokens[i]} ${tokens[i + 1]}`;
+    const token = Object.hasOwn(STATES, pair) && tokens[i + 2] !== "city" ? pair : tokens[i];
+    if (token === pair) i++;
     const titles = Object.hasOwn(roleAliases, token) ? roleAliases[token] : [];
     const city = Object.hasOwn(cityAliases, token) ? cityAliases[token] : null;
     const state = Object.hasOwn(STATES, token) ? STATES[token] : null;
-    return { token, titles, city, state };
-  });
+    terms.push({ token, titles, city, state });
+  }
+  return terms;
 }
 export const STATES: Record<string, string> = {
   alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR", california: "CA", colorado: "CO", connecticut: "CT", delaware: "DE", florida: "FL", georgia: "GA", hawaii: "HI", idaho: "ID", illinois: "IL", indiana: "IN", iowa: "IA", kansas: "KS", kentucky: "KY", louisiana: "LA", maine: "ME", maryland: "MD", massachusetts: "MA", michigan: "MI", minnesota: "MN", mississippi: "MS", missouri: "MO", montana: "MT", nebraska: "NE", nevada: "NV", ohio: "OH", oklahoma: "OK", oregon: "OR", pennsylvania: "PA", tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT", virginia: "VA", washington: "WA", wisconsin: "WI", wyoming: "WY",
+  "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", "rhode island": "RI", "south carolina": "SC", "south dakota": "SD", "west virginia": "WV",
 };
 
 export function parseSearch(q: string) {
