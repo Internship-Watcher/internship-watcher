@@ -12,13 +12,14 @@ const labels: Record<ApplicationStatus, string> = {
   withdrawn: "Withdrawn",
 };
 
-export function StatusPill({ title, status, onChange }: {
+export function StatusPill({ disabled, title, status, onChange }: {
+  disabled: boolean;
   title: string;
   status: ApplicationStatus;
   onChange: (status: ApplicationStatus) => void;
 }) {
   return <span className={`tr-status tr-status-${status}`}>
-    <select aria-label={`Status for ${title}`} value={status} onChange={(event) => onChange(event.target.value as ApplicationStatus)}>
+    <select disabled={disabled} aria-label={`Status for ${title}`} value={status} onChange={(event) => onChange(event.target.value as ApplicationStatus)}>
       {statuses.map((value) => <option value={value} key={value}>{labels[value]}</option>)}
     </select>
   </span>;

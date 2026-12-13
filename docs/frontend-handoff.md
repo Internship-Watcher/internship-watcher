@@ -6,6 +6,12 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## fix(tracker): filter and export across pages and reject stale edits
+
+The table previously filtered, sorted and exported only loaded applications. `site/src/lib/tracker.ts` now applies status and stable ordering before paging and guards tracker edits by `updated_at`. `tracker-csv.ts` reads every matching page and rejects inconsistent totals or duplicate IDs. No migration.
+
+Passed: 76 website tests including mocked requests for 250 roles, lint, TypeScript, production build, 11 Worker tests and 179 Python tests (14 skipped). Signed-in browser checks not run: sort by company, export a status with over 100 matches and attempt conflicting edits in two tabs using a test account.
+
 ## chore: combine release fixes and document PR #29
 
 The [release handoff](../HANDOFF.md) covers the full branch, including the original redesign (`cc26b2f5`) and its feed test (`8273c02b`). Integrated the standalone board coverage (`ef71223f`) and pipeline alert (`40501491`) fixes. Updated `tests/test_feed_db.py` to find the active public snapshot loader after the feed refactor. The integration test still exercises the real relation as the anonymous database role.
