@@ -1,0 +1,39 @@
+name: Refresh website postings
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3,15 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: production-postings
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: site
+      - name: Read public listings and refresh all three files
+        working-directory: site
+        run: node --env-file=.env.example scripts/index-postings.mjs
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Publish only a successful scan
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python publish_postings.py

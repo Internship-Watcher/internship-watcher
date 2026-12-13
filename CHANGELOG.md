@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Website CI now checks tests, lint, TypeScript and production builds without account credentials. A separate best-effort scheduled workflow publishes public posting metadata to Supabase for immutable deployments. Apply `20261213000000_posting_snapshot.sql`, seed on `main`, then enable `POSTING_INDEX_SOURCE=supabase`. Local files remain the default.
+
 - Tracker filters and sorting now apply before pagination. CSV exports include all matching applications, not just loaded rows. Status and note edits reject stale versions instead of overwriting newer changes.
 
 - Website redesign (INTRN). A dark-first, dense feed: degree tabs (undergrad / grad), a filter bar (search, category, posted-within, term, location, your companies), a "your companies" digest, time-grouped rows with a since-your-last-visit divider, inline Save / Applied and ★, and Load more (50 at a time). Also a restyled tracker (status chips, sortable table, history popover, CSV export), single-page auto-saving settings with chip pickers and company presets, a new login card, a persistent light / dark toggle, and a mobile bottom tab bar. Degree level and category are inferred from titles until the database has columns for them. See `docs/frontend-redesign.md`.

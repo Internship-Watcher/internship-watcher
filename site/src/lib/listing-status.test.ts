@@ -43,3 +43,8 @@ test("malformed rows and missing or wrong-source IDs are ignored", () => {
     { id: "1", active: true, sponsorship: "Offers Sponsorship" },
   ], new Set(["simplify:1"])), { closed: [], offers: ["simplify:1"] });
 });
+
+
+test("a schema change cannot erase the last valid source status", () => {
+  assert.throws(() => aggregateStatus("simplify", [{ id: "1", active: "false" }], new Set()), /No valid/);
+});

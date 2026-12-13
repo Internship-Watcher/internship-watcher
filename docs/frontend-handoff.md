@@ -6,6 +6,12 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## feat(site): verify website PRs and publish shared posting snapshots
+
+The website lacked CI and production indexes depended on local files. `.github/workflows/website.yml` checks the site without credentials. `postings.yml` refreshes public inputs separately on main; `publish_postings.py` replaces a single Supabase snapshot only after all sources succeed. `site/src/lib/posting-index.ts` keeps local mode by default. See the [production runbook](../site/README.md#production-refresh-for-vercel-and-other-immutable-deployments) for migration, initial manual run, verification and `POSTING_INDEX_SOURCE=supabase`.
+
+Passed locally: clean install with placeholder public settings, 83 website tests, lint, TypeScript, production build, 11 Worker tests, 196 Python tests and RLS checks on disposable PostgreSQL. Actual GitHub workflows, production migration, deployment and signed-in browser checks not run.
+
 ## fix(tracker): filter and export across pages and reject stale edits
 
 The table previously filtered, sorted and exported only loaded applications. `site/src/lib/tracker.ts` now applies status and stable ordering before paging and guards tracker edits by `updated_at`. `tracker-csv.ts` reads every matching page and rejects inconsistent totals or duplicate IDs. No migration.

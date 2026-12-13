@@ -58,6 +58,10 @@ Import the GitHub repository into Vercel and configure:
 
 Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel Project Settings → Environment Variables for Preview and Production (and Development if using Vercel CLI). Add the production Vercel callback URL to Supabase Auth Redirect URLs, then redeploy after changing environment values.
 
+## Website CI
+
+`.github/workflows/website.yml` runs for pull requests and site/workflow pushes with dummy public configuration, no production secrets. Reproduce from `site/` with Node 22.18+ and `npm ci`, `npm test`, `npm run lint`, `npx tsc --noEmit`, `npm run build`.
+
 ## Scripts
 
 - `npm run dev` — local development
@@ -83,11 +87,19 @@ The details panel highlights pay, work authorization and education using sentenc
 
 From `site/`, run `npm run index:postings` with Node 22.18+ and the usual public Supabase variables. The command reads the last 45 days of feed IDs and URLs, groups supported links by board and checks each board once with four workers. The generated `.posting-index.json` contains matching IDs, short pay previews and sponsorship flags. It is ignored by Git. No database writes or service key are needed.
 
-Refresh daily on the same filesystem as the Next.js server. For an immutable deployment, generate the file before building and refresh with each daily build. For a local Mac, use the optional daily scheduler below. A failed scan with no descriptions or over 25% board failures leaves the previous file intact. After 48 hours or without a file the new controls disappear. Existing filtered links offer to remove those filters.
+In file mode (default), refresh daily on the same filesystem as the Next.js server. For an immutable deployment, use the shared snapshot below. For a local Mac, use the optional daily scheduler below. A failed scan with no descriptions or over 25% board failures leaves the previous file intact. After 48 hours or without a file the new controls disappear. Existing filtered links offer to remove those filters.
 
 The pay filter requires a recognized monetary amount. Sponsorship mentions include refusals. The narrower option looks for explicit welcoming language and excludes common restrictions. These are text matches with partial coverage. Check the original posting before relying on any match.
 
 The same command refreshes Simplify and Vansh status files. To refresh just those two sources without scanning employer boards, run `npm run index:postings -- --status-only`. Only an explicit inactive flag on an exact, source-specific listing ID hides a role. Active duplicates win. Missing IDs, age limits and a listing leaving a rolling feed do not establish closure. Failed sources keep their previous file until its 48-hour expiry. This affects website feed results, counts and digests only. No database records or application history are deleted. Explicit sponsorship offers from active aggregate listings are labeled separately from employer text matches.
+
+### Production refresh for Vercel and other immutable deployments
+
+1. Apply `supabase/migrations/20261213000000_posting_snapshot.sql` after the existing migrations, before enabling the refresh. The only new table holds one public snapshot. Anonymous and authenticated users can read it but cannot publish. No tracker data is included.
+2. Confirm the public configuration in `site/.env.example` points to the same project as the existing GitHub `production` environment's `DATABASE_URL`. After merge, run **Actions → Refresh website postings → Run workflow** on `main`. The Node scan has no database credentials; only `publish_postings.py` receives the secret. Never put it in the site environment. The workflow also requests runs at 03:23 and 15:23 UTC, best effort, separate from discovery.
+3. Check the workflow's published count and `select to_timestamp(generated_ms / 1000.0) from public.posting_snapshot;`. Set server variable `POSTING_INDEX_SOURCE=supabase` on the site host and redeploy once. Verify `/?pay=1` and the coverage indicator. No daily build or laptop is needed. Remove the variable and redeploy to return to local files.
+
+A failed scan or invalid/older publication leaves the last good snapshot intact. Check failed or missed runs before the 48-hour expiry; manually rerun on `main` after fixing a failure. Each server process shares reads for five minutes and retries failures after 30 seconds. Expiry still applies to cached evidence. Without usable data the normal feed stays available, but expired filters and inactive-ID suppression are unavailable. For local tests keep file mode, or use a disposable Postgres database for publisher tests; never run the test suite against production.
 
 ### Daily refresh on macOS
 
