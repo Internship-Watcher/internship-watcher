@@ -44,3 +44,13 @@ test('rejects impossible coverage counts', () => {
   row.payload.posting.checked = 11;
   assert.throws(() => verifySnapshot(row, NOW));
 });
+
+test("warns twelve hours before the first component expires", () => {
+  const row = makeRow(NOW);
+  row.payload.simplify.updated -= 36 * 3600_000;
+  const summary = verifySnapshot(row, NOW);
+  assert.equal(summary.refreshDue, true);
+  assert.equal(summary.firstExpiry, new Date(NOW + 12 * 3600_000).toISOString());
+  row.payload.simplify.updated++;
+  assert.equal(verifySnapshot(row, NOW).refreshDue, false);
+});

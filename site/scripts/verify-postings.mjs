@@ -18,3 +18,7 @@ if (process.argv.includes("--match-local")) {
   }
 }
 console.log("Verified public posting snapshot", summary);
+if (summary.refreshDue) {
+  console.warn("Refresh due: less than 12 hours of complete coverage remain. Run Refresh website postings on main when available.");
+  process.exitCode = 2;
+}

@@ -125,6 +125,17 @@ try {
     transitions.push({ control: step, latencyMs: Math.round(performance.now() - started), url: page.url() });
   }
 
+  step = "search and clear without losing filters";
+  const prior = page.url();
+  const search = page.locator("#feed-search");
+  await search.fill("PM NYC");
+  await search.press("Enter");
+  const summary = page.locator(".search-summary");
+  await summary.getByText(/PM includes product manager.*New York City/).waitFor({ timeout });
+  await summary.getByRole("button", { name: "Clear search" }).click({ timeout });
+  await summary.waitFor({ state: "detached", timeout });
+  if (normalizeUrl(page.url()) !== normalizeUrl(prior)) throw new Error("Clear search changed other filters");
+
   // Synthetic account, real UI. Never send feedback to the live database.
   step = "dismissal setup";
   const base = await (await page.request.get(new URL("/api/feed", origin).href)).json();

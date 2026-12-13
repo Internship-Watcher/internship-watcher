@@ -1,7 +1,7 @@
 // Pure, in-memory equivalent of the PostgREST feed queries (applyFilters, fetchCounts, fetchDigest).
 // Input is the public 45-day window ordered first_seen desc, id asc; output preserves that order.
 import { CATEGORY_RULES, inferLevel, type Level } from "./classify.ts";
-import { POSTED, STATES, SYNONYMS, parseSearch, type FeedContext, type FeedFilters } from "./feed.ts";
+import { POSTED, searchTerms, parseSearch, type FeedContext, type FeedFilters } from "./feed.ts";
 import { matchesSignals } from "./role-highlights.ts";
 import type { Candidate } from "./recommendation-types.ts";
 
@@ -29,10 +29,16 @@ export function selectFeed(
 
   // Precompute everything that doesn't depend on the job.
   const search = parseSearch(filters.q);
-  const searchTerms = search.tokens.map((token) => {
-    const titles = [token, ...(Object.hasOwn(SYNONYMS, token) ? SYNONYMS[token] : [])];
-    const state = Object.hasOwn(STATES, token) ? `, ${STATES[token].toLowerCase()}` : null;
-    return { token, titles: titles.map((value) => value.toLowerCase()), state };
+  const matchers = searchTerms(search.tokens).map(({ token, titles, city, state }) => {
+    const exact = titles.length || city ? new RegExp(`(?<![\\p{L}\\p{N}])${token}(?![\\p{L}\\p{N}])`, "u") : null;
+    const matches = (text: string) => exact ? exact.test(text) : text.includes(token);
+    const region = state ? `, ${state.toLowerCase()}` : null;
+    return (title: string, company: string, location: string) => {
+      if (city) return matches(location) || matches(title) || matches(company) || (token === "nyc"
+        ? /\bnew york(?: city\b|,\s*ny\b|,\s*new york\b)/.test(location)
+        : location.includes(city.toLowerCase()));
+      return matches(title) || matches(company) || matches(location) || titles.some(alias => title.includes(alias)) || (region !== null && location.includes(region));
+    };
   });
   const term = filters.term || search.term;
   const loc = filters.loc.toLowerCase();
@@ -69,13 +75,9 @@ export function selectFeed(
     if (loc && !location.includes(loc)) continue;
     if (filters.remote && !location.includes("remote")) continue;
     if (cats.length && !cats.some((rule) => rule.title.test(job.title) || (job.category !== null && rule.column.includes(job.category)))) continue;
-    if (searchTerms.length) {
+    if (matchers.length) {
       const title = job.title.toLowerCase();
-      let ok = true;
-      for (const { token, titles, state } of searchTerms) {
-        if (!(companyKey.includes(token) || location.includes(token) || titles.some((value) => title.includes(value)) || (state !== null && location.includes(state)))) { ok = false; break; }
-      }
-      if (!ok) continue;
+      if (!matchers.every(matches => matches(title, companyKey, location))) continue;
     }
     if (signalsActive && !matchesSignals(ctx.listings?.[job.id], filters)) continue;
 

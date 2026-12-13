@@ -6,6 +6,10 @@ Include an entry in the same commit as each change, including documentation and 
 
 Find the hash with `git log --oneline -- docs/frontend-handoff.md`. A commit cannot contain its own final hash. The nine earlier commits are indexed by hash below so their history stays intact.
 
+## feat(site): refine acronym search and surface snapshot expiry
+
+`feed-selection.ts` now matches known abbreviations at word boundaries. FeedBrowser explains aliases with a query-only clear action. `verify:postings` reports the earliest source expiry and returns 2 in the last 12 hours; this is an on-demand check, not a scheduler. No migration needed. 104 site tests, lint, TypeScript, production build, Chrome navigation and phone-width filter preservation passed. 11 Worker tests passed; 196 Python tests ran with 15 database skips. Real OAuth and deployment not run.
+
 ## fix(site): restore dismissal clicks and verify production snapshot readback
 
 The full-row title intercepted dismissal clicks. `recommendations.css` elevates the button and `check-feed.mjs` exercises real clicks with mocked account requests on mobile and desktop. Preferences no longer prefetches an authenticated route. `postings.yml` now checks that the anonymous API returns exactly the published files; `npm run verify:postings` independently checks freshness. Database CI covers dismissal isolation, undo and account deletion; `scripts/db_test.sh` runs the full suite.

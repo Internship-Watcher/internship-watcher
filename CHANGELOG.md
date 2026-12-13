@@ -8,6 +8,9 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Search matches role abbreviations as whole terms and understands NYC and SF. The result summary explains expansions and lets users clear just the query.
+- `npm run verify:postings` reports the first snapshot expiry and exits with code 2 when 12 hours or less remain.
+
 - Fixed the full-row job link intercepting “Not interested” clicks. Browser checks now exercise dismissal, refill and undo on mobile and desktop.
 - Production posting refresh verifies the published snapshot via the public site API against all three generated files. `npm run verify:postings` checks freshness independently.
 

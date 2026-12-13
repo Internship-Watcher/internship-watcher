@@ -297,4 +297,7 @@ button:disabled { cursor: default; opacity: .6; }
 .option-btn::before { content: ""; width: 15px; flex: none; }
 .option-btn[aria-pressed="true"] { color: var(--accent-text); }
 .option-btn[aria-pressed="true"]::before { content: "✓"; }
+.search-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.search-summary [role="status"] { color: var(--text); font-weight: 500; }
+.search-summary button { min-height: 32px; }
 .posting-coverage { margin: 12px 0 0; font-size: 13px; color: var(--muted); line-height: 1.5; }

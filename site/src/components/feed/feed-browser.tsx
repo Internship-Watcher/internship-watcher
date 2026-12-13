@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, type FeedFilters } from "@/lib/feed";
+import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, parseSearch, searchTerms, type FeedFilters } from "@/lib/feed";
 import type { FeedPage } from "@/lib/feed-server";
 import { setDismissed } from "@/lib/dismissals";
 import { createClient } from "@/lib/supabase/client";
@@ -11,6 +11,21 @@ import { FeedList } from "./feed-list";
 import { PostingCoverage } from "./posting-coverage";
 import { RecommendationHeader, ViewSwitch } from "./recommendation-view";
 import { VisitTracker } from "./visit-tracker";
+
+function SearchSummary({ filters, count, clear }: { filters: FeedFilters; count: number | null; clear: () => void }) {
+  const { tokens, term } = parseSearch(filters.q);
+  const expansions = searchTerms(tokens).flatMap(({ token, titles, city }) => {
+    if (city) return [`${token.toUpperCase()} → ${city}`];
+    if (titles.length) return [`${token.toUpperCase()} includes ${titles.join(" and ")}`];
+    return [];
+  });
+  if (term) expansions.push(filters.term && term !== filters.term ? `Term filter overrides ${term}` : term);
+  return <div className="search-summary">
+    <span role="status">{count === null ? "Searching" : `${count.toLocaleString("en-US")} ${count === 1 ? "result" : "results"} for`} “{filters.q}”</span>
+    {expansions.length > 0 && <span>{expansions.join(" · ")}</span>}
+    <button type="button" className="link-btn" onClick={clear}>Clear search</button>
+  </div>;
+}
 
 export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz: string; openSearch: boolean }) {
   const [page, setPage] = useState(initial);
@@ -98,6 +113,8 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
       indexed={Boolean(coverage)} signedIn={Boolean(userId)} openSearch={openSearch} change={change} pending={pending} />}
     {!showControls && pending && <span className="muted" role="status"> Updating results…</span>}
     {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
+    {showControls && current.q && !missingIndex && <SearchSummary filters={current}
+      count={current.forYou ? rows.length : counts[current.level]} clear={() => change({ q: "" })} />}
     {coverage && <PostingCoverage filters={current} checked={coverage.checked} total={coverage.total} />}
     <div className="feed-layout" aria-busy={pending}>
       {digest && <Digest entries={digest.companies} total={digest.total} filters={current} signedIn={Boolean(userId)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}

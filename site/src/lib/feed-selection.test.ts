@@ -141,3 +141,74 @@ test("feed URL serialization round-trips filter state", () => {
   assert.deepEqual(parseFilters(params), { ...initial, cats: ["SWE", "Data"] });
   assert.equal(feedHref(parseFilters(params)), href);
 });
+
+function runSearch(q: string, rows: { title: string; company?: string; location?: string }[]) {
+  return selectFeed(rows.map((row, i) => job({ ...row, id: String(i) })), filters({ q }), ctx()).jobs.map(row => row.title);
+}
+
+test('PM matches standalone PM, Product Manager, and Product Management, not development', () => {
+  const rows = [
+    { title: 'PM' },
+    { title: 'Product Manager' },
+    { title: 'Product Management Intern' },
+    { title: 'Product Development Intern' },
+  ];
+  assert.deepEqual(runSearch('PM', rows), [
+    'PM',
+    'Product Manager',
+    'Product Management Intern',
+  ]);
+});
+
+test('ML matches AI/ML and machine learning, not ASML or HTML', () => {
+  const rows = [
+    { title: 'AI/ML Engineer' },
+    { title: 'Machine Learning Intern' },
+    { title: 'ASML Systems Intern' },
+    { title: 'HTML Developer' },
+  ];
+  assert.deepEqual(runSearch('ML', rows), [
+    'AI/ML Engineer',
+    'Machine Learning Intern',
+  ]);
+});
+
+test('AI matches Artificial Intelligence and machine learning, not supply chain', () => {
+  const rows = [
+    { title: 'Artificial Intelligence Intern' },
+    { title: 'Machine Learning Engineer' },
+    { title: 'Supply Chain Analyst' },
+  ];
+  assert.deepEqual(runSearch('AI', rows), [
+    'Artificial Intelligence Intern',
+    'Machine Learning Engineer',
+  ]);
+});
+
+test('SWE matches software or standalone SWE', () => {
+  const rows = [
+    { title: 'Software Engineer' },
+    { title: 'SWE Intern' },
+    { title: 'Answer Operations' },
+    { title: 'Hardware Engineer' },
+  ];
+  assert.deepEqual(runSearch('SWE', rows), [
+    'Software Engineer',
+    'SWE Intern',
+  ]);
+});
+
+test("company names, cities and season constraints respect acronym boundaries", () => {
+  const rows = [{ title: "Engineer", company: "ASML", location: "Chennai" },
+    { title: "AI/ML Intern", location: "New York, NY" }, { title: "ML Engineer", location: "San Francisco, CA" }];
+  assert.deepEqual(runSearch("ml NYC summer 2027", rows), ["AI/ML Intern"]);
+  assert.deepEqual(runSearch("ml SF", rows), ["ML Engineer"]);
+  assert.deepEqual(runSearch("AI", rows), ["AI/ML Intern"]);
+  assert.deepEqual(runSearch("ASML", rows), ["Engineer"]);
+  assert.deepEqual(runSearch("ML fall 2027", rows), []);
+});
+
+test("NYC excludes state-only and upstate locations", () => {
+  assert.deepEqual(runSearch("nyc", [{ title: "City", location: "New York, New York" },
+    { title: "State", location: "New York" }, { title: "Upstate", location: "Buffalo, New York" }]), ["City"]);
+});

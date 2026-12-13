@@ -74,7 +74,21 @@ export function hasActiveFilters(f: FeedFilters) {
 // ---------- Search parsing ----------
 
 const STOP_WORDS = new Set(["intern", "interns", "internship", "internships", "role", "roles", "job", "jobs", "position", "positions", "and", "or", "the", "for", "in", "at", "of"]);
-export const SYNONYMS: Record<string, string[]> = { ml: ["machine learning"], ai: ["artificial intelligence", "machine learning"], swe: ["software"], sde: ["software"], pm: ["product manag"], quant: ["quantitative", "trading"] };
+const roleAliases: Record<string, string[]> = {
+  ml: ["machine learning"], ai: ["artificial intelligence", "machine learning"],
+  swe: ["software"], sde: ["software"], pm: ["product manager", "product management"], quant: ["quantitative", "trading"],
+};
+const cityAliases: Record<string, string> = { nyc: "New York City", sf: "San Francisco" };
+
+// Shared by the results summary and server matcher. Only predefined aliases become regexes.
+export function searchTerms(tokens: string[]) {
+  return tokens.map(token => {
+    const titles = Object.hasOwn(roleAliases, token) ? roleAliases[token] : [];
+    const city = Object.hasOwn(cityAliases, token) ? cityAliases[token] : null;
+    const state = Object.hasOwn(STATES, token) ? STATES[token] : null;
+    return { token, titles, city, state };
+  });
+}
 export const STATES: Record<string, string> = {
   alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR", california: "CA", colorado: "CO", connecticut: "CT", delaware: "DE", florida: "FL", georgia: "GA", hawaii: "HI", idaho: "ID", illinois: "IL", indiana: "IN", iowa: "IA", kansas: "KS", kentucky: "KY", louisiana: "LA", maine: "ME", maryland: "MD", massachusetts: "MA", michigan: "MI", minnesota: "MN", mississippi: "MS", missouri: "MO", montana: "MT", nebraska: "NE", nevada: "NV", ohio: "OH", oklahoma: "OK", oregon: "OR", pennsylvania: "PA", tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT", virginia: "VA", washington: "WA", wisconsin: "WI", wyoming: "WY",
 };

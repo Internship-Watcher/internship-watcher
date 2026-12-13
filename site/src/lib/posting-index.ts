@@ -7,10 +7,10 @@ import { createSnapshotCache } from "./snapshot-cache.ts";
 type PostingIndex = { updated: number; checked: number; total: number; jobs: Record<string, ListingSignals> };
 type Status = { updated: number; closed: string[]; offers: string[] };
 export type Snapshot = { posting: PostingIndex | null; simplify: Status | null; vanshb03: Status | null };
-const maxAge = 48 * 3600_000;
+export const SNAPSHOT_TTL = 48 * 3600_000;
 
 function fresh<T extends { updated: number }>(value: T | null | undefined, now: number) {
-  return value && Number.isFinite(value.updated) && value.updated <= now && now - value.updated < maxAge ? value : null;
+  return value && Number.isFinite(value.updated) && value.updated <= now && now - value.updated < SNAPSHOT_TTL ? value : null;
 }
 
 export function status(data: Status | null | undefined, source: string, now: number) {
