@@ -109,7 +109,7 @@ test("defaults to both repositories and dispatches each workflow on main", async
   assert.deepEqual(result.problems, []);
   assert.equal(DEFAULT_TARGETS.length, 2);
   assert.deepEqual(dispatched.sort(), [
-    "https://api.github.com/repos/avyukthNarra/-internship-watcher/actions/workflows/pipeline.yml/dispatches",
+    "https://api.github.com/repos/Internship-Watcher/internship-watcher/actions/workflows/pipeline.yml/dispatches",
     "https://api.github.com/repos/avyukthNarra/internship-watcher-discord/actions/workflows/watch.yml/dispatches",
   ]);
 });

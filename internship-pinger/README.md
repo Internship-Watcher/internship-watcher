@@ -10,7 +10,7 @@ By default it targets both repositories:
 
 | Target | Purpose |
 | --- | --- |
-| `avyukthNarra/-internship-watcher:pipeline.yml` | Supabase pipeline (website data) |
+| `Internship-Watcher/internship-watcher:pipeline.yml` | Supabase pipeline (website data) |
 | `avyukthNarra/internship-watcher-discord:watch.yml` | Legacy Discord bot |
 
 Override the list with the `TARGETS` variable: comma-separated
