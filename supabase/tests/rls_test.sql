@@ -6,6 +6,8 @@ insert into public.jobs (id, identity, company, title, url, source)
 values ('greenhouse:acme:1', 'acme|swe intern', 'Acme', 'SWE Intern', 'https://example.com/1', 'greenhouse'),
        ('lever:beta:2', 'beta|ml intern', 'Beta', 'ML Intern', 'https://example.com/2', 'lever');
 insert into public.default_top_companies values ('Acme'), ('Gamma');
+insert into public.posting_snapshot (generated_ms, payload)
+values (1, '{"posting":{},"simplify":{},"vanshb03":{}}');
 
 -- Two sign-ups: A via Discord, B via Google.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -97,6 +99,20 @@ set role anon;
 select set_config('request.jwt.claim.sub', '', false);
 do $$ begin
   assert (select count(*) from public.jobs) = 2, 'anon can read jobs';
+  assert (select count(*) from public.posting_snapshot) = 1, 'anon can read posting snapshot';
+  begin
+    insert into public.posting_snapshot (generated_ms, payload)
+    values (2, '{"posting":{},"simplify":{},"vanshb03":{}}');
+    raise exception 'FAIL: anon inserted a posting snapshot';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.posting_snapshot set generated_ms = 2;
+    raise exception 'FAIL: anon updated a posting snapshot';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.posting_snapshot;
+    raise exception 'FAIL: anon deleted a posting snapshot';
+  exception when insufficient_privilege then null; end;
   begin
     perform 1 from public.recommendation_dismissals;
     raise exception 'FAIL: anon read dismissals';
