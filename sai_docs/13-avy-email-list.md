@@ -15,7 +15,14 @@ Add items as they come up. Move them to "Sent" with the date when they go out.
    - **PR #32** (https://github.com/Internship-Watcher/internship-watcher/pull/32) updates the Worker defaults, its tests and the docs to the new name; please review. The same change is on PR #30.
 3. **CODEOWNERS (done).** Org owner isn't the same as code owner, so Sai merged **PR #33** (https://github.com/Internship-Watcher/internship-watcher/pull/33) adding `@Saibot913` for `/.github/` using a temporary "Organization admin" bypass on the Protect main ruleset, then removed the bypass right away (checked: rules are back to 1 approval, code-owner review, the `test` check and no bypass). Now either of us can approve the other's `.github/` changes. Sai can approve #29 once #30 is merged into it.
 4. **Two-tab watch test (your question 2).** Two tabs, same browser, watch on with desktop alerts: a new Skydio role produced **one** notification, not one per tab, and the page kept "Watching search". A restarted watch treats roles that already exist as its baseline, so only roles that arrive after it starts alert (by design). Not tested yet: two different signed-in accounts on one browser.
-5. **Windows Workday laptop.** Its checkout pulls from the old URL. Git follows the redirect, so it still works, but run the `git remote set-url` above in that checkout too.
+5. **Windows Workday laptop (done).** Sai repointed its checkout to the new URL over Tailscale on Dec 14; its next pull worked.
+6. **New PRs #34–#38** (stacked on #30/#29 via base `sai-dev`, so each shows only its own diff; retarget to `main` after #29 merges):
+   - #34 alerts with retry + all-clear + independent healthchecks.io heartbeat (emails both of us if the Worker dies). Needs Cloudflare setup: `INCIDENTS` Durable Object, `PIPELINE_HEALTH_TOKEN`, `HEALTHCHECK_URL`.
+   - #35 Workday: stop closing live jobs on capped boards (9 were wrongly closed); laptop confirms removal first. New migration.
+   - #36 close SimplifyJobs/vanshb03 jobs their feed marks closed (296 + 111 right now, all `active: false` in the feeds; Jobright excluded).
+   - #37 site hardening: rate limits, DB size limits, keeps serving last good feed when a run fails. New migration.
+   - #38 pipeline honors Retry-After (audit: no rate limiting in the last 50 runs).
+   Coming later: status page (Cloudflare), cross-source duplicates, site analytics.
 
 ## Sent
 
