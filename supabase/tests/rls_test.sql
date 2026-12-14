@@ -137,6 +137,29 @@ do $$ begin
   assert (select status from public.user_jobs where job_id = 'greenhouse:acme:1') = 'applied', 'B could not modify A''s row';
 end $$;
 
+-- Storage bounds: oversized preferences and too many overrides are rejected.
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+do $$ begin
+  begin
+    update public.user_preferences set roles = (select array_agg('role' || g) from generate_series(1, 51) g)
+     where user_id = '00000000-0000-0000-0000-00000000000a';
+    raise exception 'FAIL: oversized preferences accepted';
+  exception when check_violation then null; end;
+  insert into public.user_top_company_overrides (user_id, company, action)
+    select '00000000-0000-0000-0000-00000000000a', 'cap-co-' || g, 'add' from generate_series(1, 500) g
+    on conflict do nothing;
+  begin
+    insert into public.user_top_company_overrides (user_id, company, action)
+      values ('00000000-0000-0000-0000-00000000000a', 'one-too-many', 'add');
+    raise exception 'FAIL: override cap not enforced';
+  exception when program_limit_exceeded then null; end;
+  update public.user_top_company_overrides set action = 'remove'
+   where user_id = '00000000-0000-0000-0000-00000000000a' and company = 'cap-co-1';
+  delete from public.user_top_company_overrides where company like 'cap-co-%';
+end $$;
+reset role;
+
 -- Deleting an account cascades through all of its data.
 delete from auth.users where id = '00000000-0000-0000-0000-00000000000a';
 do $$ begin

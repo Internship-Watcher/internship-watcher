@@ -43,7 +43,7 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
     return request;
   };
 
-  return async function publicFeed(): Promise<PublicFeedSnapshot> {
+  async function publicFeed(): Promise<PublicFeedSnapshot> {
     const age = snapshot ? now() - loadedAt : Infinity;
     if (snapshot && age < FRESH_MS) return snapshot;
     if (snapshot && age <= MAX_STALE_MS) {
@@ -55,7 +55,9 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
     if (inFlight) return inFlight;
     if (now() < retryAt) throw lastError ?? new Error("Public feed refresh is cooling down");
     return refresh();
-  };
+  }
+  /** When the data being served was last loaded successfully (ms), or null before the first load. */
+  return Object.assign(publicFeed, { loadedAt: () => (snapshot ? loadedAt : null) });
 }
 
 function configuredClient() {
@@ -137,3 +139,5 @@ const cachedPublicFeed = shared.__internshipWatcherPublicFeedCache ??= createPub
 export function publicFeed(): Promise<PublicFeedSnapshot> {
   return cachedPublicFeed();
 }
+
+export const publicFeedLoadedAt = () => cachedPublicFeed.loadedAt();

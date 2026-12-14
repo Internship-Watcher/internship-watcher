@@ -8,6 +8,9 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Website hardening: per-client rate limits on `/api/feed`, `/api/feed/watch` and `/api/job-description` (HTTP 429 with `Retry-After`); migration `20261214000000_site_hardening.sql` caps the `top_jobs` offset and filter text length, bounds saved preference sizes and limits top-company overrides to 500 per user.
+- The website keeps serving the last good feed through Supabase outages and ignores an empty refresh, with a small notice showing how old the results are once they pass 30 minutes.
+
 - The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
 - Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
 
