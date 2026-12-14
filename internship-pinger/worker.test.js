@@ -362,3 +362,12 @@ test("unknown timestamps are monitor check failures, not successful monitoring",
   const h = harness(); h.runs = [run(1, { created_at: null, updated_at: null })];
   assert.equal((await h.tick()).monitorOk, false);
 });
+
+test("default targets stay within the Workers Free subrequest budget", async () => {
+  // Workers Free allows 50 subrequests per invocation; keep headroom for Discord and the heartbeat.
+  const h = harness({ TARGETS: "", TARGET_CONFIG: "{}", SOURCE_HEALTH_ENABLED: "false" });
+  h.requests = [];
+  await h.tick();
+  const github = h.requests.filter((u) => new URL(u).hostname === "api.github.com");
+  assert.ok(github.length <= 40, `GitHub subrequests per tick: ${github.length}`);
+});
