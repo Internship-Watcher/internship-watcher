@@ -5,6 +5,8 @@ on:
     paths:
       - '**.py'
       - 'config.json'
+      - 'supabase/**'
+      - 'scripts/db_test.sh'
       - 'requirements.txt'
       - 'internship-pinger/**'
       - '.github/workflows/**'

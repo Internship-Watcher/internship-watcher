@@ -147,7 +147,7 @@ def company_matches(company: str, keywords) -> bool:
     """Word-boundary keyword match, so "unity" hits "Unity" but not
     "Ivy Tech Community College", and "arm" not "Farmers"."""
     c = company.lower()
-    return any(re.search(rf"\b{re.escape(k)}\b", c) for k in keywords)
+    return any(re.search(rf"\b{re.escape(k.lower())}\b", c) for k in keywords)
 
 
 # "City, ST" with a US state code (no overlap with Canadian provinces), or an

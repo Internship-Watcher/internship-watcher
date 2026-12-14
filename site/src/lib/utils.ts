@@ -1,4 +1,4 @@
-export const PAGE_SIZE = 24;
+export const PAGE_SIZE = 50;
 export const statuses = ["saved", "applied", "interviewing", "offer", "rejected", "withdrawn"] as const;
 export function queryText(value: string | string[] | undefined) { return Array.isArray(value) ? value[0] ?? "" : value ?? ""; }
 export function splitLines(value: string) { return [...new Set(value.split(/[\n,]/).map((part) => part.trim()).filter(Boolean))]; }
@@ -8,12 +8,25 @@ export function safeNextPath(value: string | null | undefined, origin: string) {
     const decoded = decodeURIComponent(value);
     if (/[\\\u0000-\u001f\u007f]/.test(decoded)) return null;
     const destination = new URL(value, origin);
-    if (destination.origin !== new URL(origin).origin) return null;
+    if (destination.origin !== new URL(origin).origin || destination.pathname.startsWith("//")) return null;
+    if (["/login", "/auth/callback"].includes(destination.pathname.replace(/\/+$/, ""))) return null;
     return `${destination.pathname}${destination.search}${destination.hash}`;
   } catch {
     return null;
   }
 }
+export function loginHref(next: string, error?: "cancelled" | "failed") {
+  const params = new URLSearchParams({ next });
+  if (error) params.set("error", error);
+  return `/login?${params}`;
+}
+
+export function authCallbackUrl(origin: string, next: string) {
+  const url = new URL("/auth/callback", origin);
+  url.searchParams.set("next", next);
+  return url.href;
+}
+
 export function sanitizeSearch(value: string) { return value.replace(/[(),%*"'\u0000-\u001f\u007f]/g, " ").trim().replace(/\s+/g, " "); }
 export function dateLabel(value: string | null) {
   if (!value) return "—";
