@@ -27,7 +27,7 @@ The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` 
 
 ## Deployment facts
 
-- This repository is `github.com/avyukthNarra/-internship-watcher` (public, including the leading `-`). Its `.github/workflows/pipeline.yml` runs `pipeline.py` every 10 minutes on a best-effort schedule and writes to Supabase project `mkphndqkihjanumsyrli`.
+- This repository is `github.com/Internship-Watcher/internship-watcher` (public; moved on 2026-12-14 from `avyukthNarra/-internship-watcher`, which now redirects for web and git but not for workflow dispatches). Its `.github/workflows/pipeline.yml` runs `pipeline.py` every 10 minutes on a best-effort schedule and writes to Supabase project `mkphndqkihjanumsyrli`.
 - The Discord bot runs from `github.com/avyukthNarra/internship-watcher-discord`, the legacy bot repository.
 - `DATABASE_URL` is a secret in this repository's GitHub `production` environment. Do not print or commit its value.
 

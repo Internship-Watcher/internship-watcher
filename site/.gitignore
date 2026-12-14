@@ -7,3 +7,7 @@ build/
 next-env.d.ts
 *.tsbuildinfo
 npm-debug.log*
+.posting-index.json*
+
+.simplify-status.json*
+.vanshb03-status.json*

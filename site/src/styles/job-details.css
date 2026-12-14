@@ -1,0 +1,97 @@
+html:has(.job-details[open]) { overflow: hidden; scrollbar-gutter: stable; }
+.job-details {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  padding: 0;
+  width: min(100%, 520px);
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-left: 1px solid var(--border);
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: -18px 0 80px #0002;
+}
+.job-details::backdrop { background: rgb(5 6 9 / 55%); backdrop-filter: blur(3px); }
+.detail-sheet {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  overflow-wrap: anywhere;
+  --gutter: clamp(18px, 5vw, 30px);
+}
+.detail-head, .detail-copy, .detail-company, .detail-actions, .detail-actions .act {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.detail-head { padding: 12px var(--gutter); border-bottom: 1px solid var(--border); }
+.detail-nav { display: flex; margin-right: auto; gap: 4px; align-items: center; }
+.detail-nav .mono { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.detail-nav button { width: 36px; height: 38px; font-size: 24px; border-radius: 8px; }
+.detail-nav button:hover:not(:disabled) { background: var(--raised); }
+.detail-nav button:disabled { opacity: .3; }
+.detail-actions .act.save { display: flex; width: auto; }
+.detail-copy { background: transparent; font-size: 13px; color: var(--muted); padding: 8px; gap: 6px; }
+.detail-copy:hover { color: var(--accent-text); }
+.detail-close { width: 38px; height: 38px; border-radius: 50%; }
+.detail-scroll { overflow-y: auto; overscroll-behavior: contain; padding: var(--gutter); }
+.detail-scroll:focus-visible { outline-offset: -3px; }
+.detail-company { font-size: 16px; font-weight: 500; gap: 13px; }
+.detail-company .company-mark { width: 46px; height: 46px; border-radius: 12px; margin-top: 0; }
+.detail-sheet h2 { font-weight: 600; font-size: clamp(23px, 4vw, 29px); line-height: 1.2; letter-spacing: -.035em; margin: 18px 0 10px; }
+.detail-sheet .location { font-size: 14px; color: var(--muted); gap: 6px; }
+.detail-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 17px 0; padding: 14px 0; border-block: 1px solid var(--border); font-size: 13px; }
+.detail-facts dt { color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+.detail-facts dd { font-weight: 500; }
+.detail-sheet h3 { font-size: 17px; letter-spacing: -.02em; font-weight: 600; margin: 0 0 10px; }
+.detail-text, .detail-message { white-space: pre-line; line-height: 1.7; color: var(--muted); font-size: 14px; }
+.detail-more { display: inline-block; color: var(--accent-text); font-size: 14px; margin-top: 20px; }
+.detail-more:hover { text-decoration: underline; }
+.detail-footer { display: grid; gap: 10px; padding: 16px var(--gutter) calc(16px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+.detail-footer .row-error { grid-column: 1; }
+.detail-actions > * { flex: 1; justify-content: center; }
+.detail-actions .act { font-size: 14px; height: 44px; border-radius: 8px; gap: 6px; }
+@media (max-width: 600px) {
+  .job-details { height: 94dvh; inset: auto 0 0; border: 0; border-radius: 20px 20px 0 0; }
+  .detail-head { padding: 8px 12px; gap: 4px; }
+  .detail-nav button { height: 44px; }
+  .detail-copy { min-height: 44px; }
+  .detail-footer .act { padding-inline: 6px; }
+  .detail-close { width: 44px; height: 44px; }
+  .detail-footer { padding-top: 12px; }
+}
+@media (max-height: 480px) {
+  .detail-footer { display: flex; flex-wrap: wrap; padding-block: 8px; }
+  .detail-actions { flex: 1; }
+  .detail-actions .act { min-width: fit-content; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .job-details[open] { animation: job-enter .18s ease-out; }
+  @keyframes job-enter { from { opacity: .4; translate: 24px 0; } }
+  @media (max-width: 600px) {
+    .job-details[open] { animation-name: job-rise; }
+    @keyframes job-rise { from { opacity: .4; translate: 0 24px; } }
+  }
+}
+
+/* Show the employer's wording, with a jump to the surrounding paragraph. */
+.posting-highlights { margin-bottom: 25px; }
+.posting-highlights h3 { margin-bottom: 3px; }
+.posting-highlights p { font-size: 12px; color: var(--muted); }
+.posting-highlights dl { margin-top: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.posting-highlights dl > div { padding: 10px 14px; }
+.posting-highlights dl > div + div { border-top: 1px solid var(--border); }
+.posting-highlights dt { font-weight: 600; font-size: 12px; color: var(--muted); }
+.posting-highlights dd { margin: 3px 0 0; font-size: 13px; }
+.posting-quote { display: flex; align-items: baseline; gap: 12px; justify-content: space-between; width: 100%; text-align: left; line-height: 1.55; padding: 4px 0; }
+.posting-quote + .posting-quote { margin-top: 5px; }
+.posting-quote span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.posting-quote span:last-child { flex-shrink: 0; color: var(--accent-text); }
+.posting-quote:hover, .posting-quote:focus-visible { color: var(--accent-text); }
+.posting-highlights dl > div:first-child .posting-quote, .role-pay { color: var(--ok); font-weight: 500; }
+.detail-text mark { color: var(--text); background: var(--accent-tint); border-bottom: 2px solid var(--accent); }
+.detail-text mark:focus { outline: none; }
+.back-to-quote { display: block; position: sticky; bottom: 0; margin: 12px auto 0; padding: 9px 15px; border-radius: 20px; background: var(--raised); color: var(--text); box-shadow: 0 2px 10px #0003; font-size: 13px; }
