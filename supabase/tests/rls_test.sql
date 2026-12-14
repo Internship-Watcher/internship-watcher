@@ -147,8 +147,10 @@ do $$ begin
     raise exception 'FAIL: oversized preferences accepted';
   exception when check_violation then null; end;
   insert into public.user_top_company_overrides (user_id, company, action)
-    select '00000000-0000-0000-0000-00000000000a', 'cap-co-' || g, 'add' from generate_series(1, 500) g
-    on conflict do nothing;
+    select '00000000-0000-0000-0000-00000000000a', 'cap-co-' || g, 'add'
+      from generate_series(1, 500 - (select count(*) from public.user_top_company_overrides
+                                      where user_id = '00000000-0000-0000-0000-00000000000a')) g
+    on conflict do nothing;  -- fill up to exactly the 500 limit (A already has earlier overrides)
   begin
     insert into public.user_top_company_overrides (user_id, company, action)
       values ('00000000-0000-0000-0000-00000000000a', 'one-too-many', 'add');
