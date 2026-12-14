@@ -1,16 +1,17 @@
 # Internship pinger
 
-This Cloudflare Worker runs every 10 minutes. On each tick it dispatches every
-configured workflow on `main` and checks that workflow's completed runs for
-failures and stale successes. GitHub's own `schedule:` trigger is best effort
+This Cloudflare Worker runs every 10 minutes. On each tick it checks configured workflows on `main` for failures and stale
+successes. It dispatches the pipeline and Discord workflows every 10 minutes;
+the posting refresh runs on its own twice-daily GitHub schedule. GitHub's own `schedule:` trigger is best effort
 (runs have arrived 6–9 hours apart), so this Worker is what keeps them on a
 10-minute cadence.
 
-By default it targets both repositories:
+By default it monitors these targets:
 
 | Target | Purpose |
 | --- | --- |
 | `avyukthNarra/-internship-watcher:pipeline.yml` | Supabase pipeline (website data) |
+| `avyukthNarra/-internship-watcher:postings.yml` | Website posting snapshot refresh (monitor only) |
 | `avyukthNarra/internship-watcher-discord:watch.yml` | Legacy Discord bot |
 
 Override the list with the `TARGETS` variable: comma-separated
@@ -25,8 +26,8 @@ and under 35 minutes. This allows two missed ten-minute updates plus five
 minutes of grace. It never dispatches extra runs to compensate.
 
 The first tick in each UTC hour (minutes 00–09) still reports all current
-problems together, including stale pipelines and other workflows older than
-30 minutes. An early warning on that tick is included only once. Other ticks
+problems together, including stale pipelines, the posting refresh older than
+14 hours, and other workflows older than 30 minutes. An early warning on that tick is included only once. Other ticks
 send only the early pipeline warning. The worker is stateless, so a missed
 tick can skip the early warning and a redelivered event can repeat it.
 
@@ -46,7 +47,8 @@ wrangler deploy
 `DISCORD_WEBHOOK_URL` is optional; without it, monitoring still runs and logs
 that alert delivery was skipped. Delete any old `REPO` variable in the
 Cloudflare dashboard (Worker → Settings → Variables), or the defaults above are
-replaced by that single repository. No HTTP route is required; the cron trigger in
+replaced by that single repository. An existing `TARGETS` override must include
+`avyukthNarra/-internship-watcher:postings.yml` to monitor the refresh. No HTTP route is required; the cron trigger in
 `wrangler.toml` runs it every ten minutes.
 
 Run the local tests with:
