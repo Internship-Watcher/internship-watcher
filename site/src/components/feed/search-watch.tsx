@@ -28,19 +28,20 @@ function readPermission(): Permission {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 }
 
-function watchUrl(query: string, since: number | null, cursor?: WatchCursor | null) {
+function watchUrl(query: string, since: number | null, cursor?: WatchCursor | null, indexAt?: number) {
   const params = new URLSearchParams(query.slice(1));
   if (since !== null) params.set("since", String(since));
   if (cursor) { params.set("cursorFirstSeen", cursor.firstSeen); params.set("cursorId", cursor.id); }
+  if (indexAt !== undefined) params.set("indexAt", String(indexAt));
   return "/api/feed/watch?" + params;
 }
 
 async function fetchHits(url: string, signal: AbortSignal) {
   const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
   if (!response.ok) throw new Error("Watch check unavailable");
-  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown };
+  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown; late?: unknown; indexAt?: unknown };
   const tip = cleanHits([body.tip])[0];
-  return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true };
+  return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
 }
 
 /** One check. Hits are only recorded after a successful response for the still-current watch. */
@@ -48,12 +49,12 @@ async function check(account: string | null, minGap: number, signal: AbortSignal
   const watch = readWatch(account);
   if (!watch || Date.now() - lastPolled(account) < minGap) return "skip" as const;
   markPolled(account, Date.now());
-  const batch = await checkWatchBatch(watch, cursor => fetchHits(watchUrl(watch.query, watch.startedAt, cursor), signal));
+  const batch = await checkWatchBatch(watch, (cursor, indexAt) => fetchHits(watchUrl(watch.query, watch.startedAt, cursor, indexAt), signal));
   // Re-read: another tab may have recorded these hits, or the watch may have been stopped or replaced.
   const latest = readWatch(account);
   if (signal.aborted || !latest || !sameWatch(watch, latest) || JSON.stringify(latest.cursor ?? null) !== JSON.stringify(watch.cursor ?? null)) return "skip" as const;
   const recorded = recordHits(latest, batch.fresh);
-  const next = { ...recorded.watch, cursor: batch.watch.cursor, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
+  const next = { ...recorded.watch, cursor: batch.watch.cursor, indexAt: batch.watch.indexAt, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
   writeWatch(account, next);
   if (recorded.fresh.length) onFresh(next, recorded.fresh);
   return "ok" as const;
@@ -164,7 +165,7 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
     setStartFailed(false);
     const previous = readWatch(account);
     try {
-      const { since, hits, more, tip } = await fetchHits(watchUrl(query, null), AbortSignal.timeout(TIMEOUT));
+      const { since, hits, more, tip, indexAt } = await fetchHits(watchUrl(query, null), AbortSignal.timeout(TIMEOUT));
       if (!Number.isFinite(since) || since <= 0) throw new Error("Invalid watch baseline");
       // Desktop alerts carry over to a replacement watch only while the browser still allows them.
       const notify = Boolean(previous?.notify) && readPermission() === "granted";
@@ -172,6 +173,7 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
       const baseline = startWatch(query, since, hits, false, notify);
       const last = hits.at(-1);
       baseline.cursor = more && tip ? tip : last ? { firstSeen: last.firstSeen, id: last.id } : null;
+      baseline.indexAt = indexAt;
       writeWatch(account, baseline);
     } catch {
       setStartFailed(true);

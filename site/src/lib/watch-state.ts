@@ -13,6 +13,8 @@ export type Watch = {
   notify: boolean;
   cursor?: WatchCursor | null;
   unreadOverflow?: boolean;
+  /** `updated` of the posting index the watch last checked against (pay and sponsorship filters). */
+  indexAt?: number | null;
 };
 
 export const SEEN_LIMIT = 500;
@@ -61,7 +63,7 @@ export function parseWatch(raw: string | null, normalize: (query: string) => str
     const seen = Array.isArray(value.seen) ? value.seen.filter((id): id is string => typeof id === "string").slice(-SEEN_LIMIT) : [];
     const cursorValue = value.cursor as Record<string, unknown> | null;
     const cursor = cursorValue && typeof cursorValue.id === "string" && cursorValue.id.length <= 512 && typeof cursorValue.firstSeen === "string" && Number.isFinite(Date.parse(cursorValue.firstSeen)) ? { id: cursorValue.id, firstSeen: cursorValue.firstSeen } : null;
-    return { query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true };
+    return { query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true, indexAt: typeof value.indexAt === "number" && Number.isFinite(value.indexAt) ? value.indexAt : null };
   } catch {
     return null;
   }

@@ -5,7 +5,7 @@ import { userCompanies } from "@/lib/feed-server";
 import { readFeedIndex } from "@/lib/posting-index";
 import { publicFeed } from "@/lib/public-feed";
 import { createClient } from "@/lib/supabase/server";
-import { pageWatchHits } from "@/lib/watch-poll";
+import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
 import type { WatchHit } from "@/lib/watch-state";
 
 // New watches treat the last few minutes as baseline: those matches are returned and marked seen,
@@ -33,6 +33,9 @@ export async function GET(request: NextRequest) {
   const id = params.get("cursorId");
   if ((firstSeen === null) !== (id === null) || (firstSeen !== null && (!Number.isFinite(Date.parse(firstSeen)) || !id || id.length > 512 || Date.parse(firstSeen) > now + 86_400_000))) return new Response(null, { status: 400, headers });
   const cursor = firstSeen && id ? { firstSeen, id } : null;
+  const rawIndexAt = params.get("indexAt");
+  if (rawIndexAt !== null && !/^\d{1,16}$/.test(rawIndexAt)) return new Response(null, { status: 400, headers });
+  const indexAt = rawIndexAt === null ? null : Number(rawIndexAt);
   const signals = Boolean(filters.pay || filters.sponsor);
   try {
     // Identity is only needed for the personal top-company list.
@@ -56,7 +59,9 @@ export async function GET(request: NextRequest) {
     });
     const all: WatchHit[] = jobs.map(job => ({ id: job.id, company: job.company, title: job.title, firstSeen: job.first_seen }));
     const { hits, more, tip } = pageWatchHits(all, since, cursor);
-    return Response.json({ now, since, hits, more, tip }, { headers });
+    const updated = signals ? feedIndex?.index?.updated ?? null : null;
+    const late = updated === null ? [] : lateWatchHits(all, since, cursor, indexAt, updated);
+    return Response.json({ now, since, hits, more, tip, late, indexAt: updated }, { headers });
   } catch {
     return new Response(null, { status: 503, headers });
   }

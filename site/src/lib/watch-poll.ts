@@ -18,13 +18,41 @@ export function pageWatchHits(hits: WatchHit[], since: number, cursor: WatchCurs
   return { hits: sorted.slice(0, LIMIT), more: sorted.length > LIMIT, tip };
 }
 
-export async function checkWatchBatch(watch: Watch, fetchPage: (cursor: WatchCursor | null) => Promise<{ hits: WatchHit[]; more: boolean }>) {
+// The posting index that pay and sponsorship filters read is rebuilt only a few times a day, so a new job
+// can match only after the cursor has passed it. When the index is newer than the one the watch last saw,
+// recheck matches at or before the cursor that the older index could have missed. The hour of slack covers
+// jobs added while that index was being built; seen ids keep earlier alerts from repeating.
+const INDEX_SLACK_MS = 3600_000;
+
+function before(hit: WatchHit, cursor: WatchCursor) {
+  const time = Date.parse(hit.firstSeen), at = Date.parse(cursor.firstSeen);
+  return time < at || (time === at && hit.id <= cursor.id);
+}
+
+export function lateWatchHits(hits: WatchHit[], since: number, cursor: WatchCursor | null, indexAt: number | null, indexUpdated: number) {
+  if (!cursor || indexAt === null || !(indexUpdated > indexAt)) return [];
+  const from = Math.max(since, indexAt - INDEX_SLACK_MS);
+  return hits.filter(hit => Date.parse(hit.firstSeen) > from && before(hit, cursor))
+    .sort((a, b) => Date.parse(a.firstSeen) - Date.parse(b.firstSeen) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .slice(0, LIMIT);
+}
+
+type WatchPage = { hits: WatchHit[]; more: boolean; late?: WatchHit[]; indexAt?: number | null };
+
+export async function checkWatchBatch(watch: Watch, fetchPage: (cursor: WatchCursor | null, indexAt?: number) => Promise<WatchPage>) {
   let next = watch;
   let more = false;
   const fresh: WatchHit[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
-    const result = await fetchPage(next.cursor ?? null);
+    // Only the first page asks for rechecks, so they are counted once per check.
+    const result = await fetchPage(next.cursor ?? null, page === 0 ? next.indexAt ?? undefined : undefined);
     more = result.more;
+    if (result.late?.length) {
+      const late = recordHits(next, result.late);
+      fresh.push(...late.fresh);
+      next = late.watch;
+    }
+    if (typeof result.indexAt === "number") next = { ...next, indexAt: result.indexAt };
     const last = result.hits.at(-1);
     if (more && !last) throw new Error('Invalid watch page');
     const recorded = recordHits(next, result.hits);

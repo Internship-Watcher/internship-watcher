@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkWatchBatch, clearReadOnPage, pageWatchHits } from './watch-poll.ts';
+import { checkWatchBatch, clearReadOnPage, lateWatchHits, pageWatchHits } from './watch-poll.ts';
 import { startWatch, type WatchHit } from './watch-state.ts';
 import { parseFilters } from './feed.ts';
 import { watchQuery } from './watch-store.ts';
@@ -54,4 +54,21 @@ test('a page reports the newest match so a baseline cursor never skips past unlo
   assert.equal(page.more, true);
   assert.deepEqual(page.tip, { firstSeen: hits[149].firstSeen, id: hits[149].id });
   assert.equal(pageWatchHits([], t0, null).tip, null);
+});
+
+test('a pay-filtered watch alerts once on a job whose pay details arrive in a later index', async () => {
+  const job = (id: string, offset: number) => ({ ...hits[0], id, firstSeen: new Date(t0 + offset).toISOString() });
+  const jobs = [job('a', 60_000), job('b', 120_000)];
+  let index = { updated: t0 + 30_000, paid: new Set(['b']) }; // built before job a appeared
+  const fetchPage = async (cursor: { firstSeen: string; id: string } | null, indexAt?: number) => {
+    const matches = jobs.filter(hit => index.paid.has(hit.id));
+    return { ...pageWatchHits(matches, t0, cursor), late: lateWatchHits(matches, t0, cursor, indexAt ?? null, index.updated), indexAt: index.updated };
+  };
+  const first = await checkWatchBatch(startWatch('/?pay=1', t0, [], false, false), fetchPage);
+  assert.deepEqual(first.fresh.map(hit => hit.id), ['b']);
+  index = { updated: t0 + 180_000, paid: new Set(['a', 'b']) }; // the next rebuild finds pay for a
+  const second = await checkWatchBatch(first.watch, fetchPage);
+  assert.deepEqual(second.fresh.map(hit => hit.id), ['a']);
+  const third = await checkWatchBatch(second.watch, fetchPage);
+  assert.deepEqual(third.fresh, []);
 });
