@@ -371,3 +371,80 @@ test("default targets stay within the Workers Free subrequest budget", async () 
   const github = h.requests.filter((u) => new URL(u).hostname === "api.github.com");
   assert.ok(github.length <= 40, `GitHub subrequests per tick: ${github.length}`);
 });
+
+// Independent healthchecks.io heartbeat around the incident monitor.
+function withHeartbeat(h, respond = () => new Response("OK")) {
+  const inner = globalThis.fetch;
+  h.order = []; h.pings = [];
+  globalThis.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.startsWith("https://healthcheck.test/")) {
+      h.order.push(url); h.pings.push({ url, options });
+      return respond(url, options);
+    }
+    h.order.push("other");
+    return inner(input, options);
+  };
+  h.env.HEALTHCHECK_URL = "https://healthcheck.test/ping";
+  return h;
+}
+
+test("heartbeat starts before checks and succeeds after a healthy tick", async () => {
+  const h = withHeartbeat(harness());
+  await h.tick();
+  assert.equal(h.order[0], "https://healthcheck.test/ping/start");
+  assert.equal(h.order.at(-1), "https://healthcheck.test/ping");
+  assert.ok(h.order.includes("other"));
+});
+
+test("a known target incident is Discord's job, not a heartbeat failure", async () => {
+  const h = withHeartbeat(harness());
+  h.runs = [run(3), run(2, { conclusion: "failure", updated_at: new Date(BASE - MIN).toISOString() })];
+  await h.tick(); await h.tick(10);
+  assert.ok(h.messages.some((m) => /failure/.test(m)));
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping");
+});
+
+test("heartbeat reports failed alert delivery without leaking error details", async () => {
+  const h = withHeartbeat(harness());
+  h.discordStatus = "timeout";
+  h.runs = [run(3), run(2, { conclusion: "failure", updated_at: new Date(BASE - MIN).toISOString() })];
+  await h.tick(); await h.tick(10);
+  const last = h.pings.at(-1);
+  assert.equal(last.url, "https://healthcheck.test/ping/fail");
+  assert.match(last.options.body, /alert delivery/i);
+  assert.doesNotMatch(last.options.body, /secret/);
+});
+
+test("heartbeat reports a dispatch failure as a monitor failure", async () => {
+  const h = withHeartbeat(harness());
+  h.dispatchStatus = 503;
+  await h.tick();
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
+  assert.match(h.pings.at(-1).options.body, /monitor/i);
+});
+
+test("unset heartbeat makes no heartbeat requests", async () => {
+  const h = withHeartbeat(harness());
+  delete h.env.HEALTHCHECK_URL;
+  await h.tick();
+  assert.equal(h.pings.length, 0);
+});
+
+test("heartbeat request failures do not throw or prevent checks", async () => {
+  const h = withHeartbeat(harness(), () => { throw new Error("unavailable"); });
+  const result = await h.tick();
+  assert.equal(result.monitorOk, true);
+  assert.ok(h.order.includes("other"));
+});
+
+test("a stalled heartbeat times out and the tick continues", async () => {
+  let signal;
+  const h = withHeartbeat(harness(), (url, options) => {
+    if (url.endsWith("/start")) { signal = options.signal; return new Promise(() => {}); }
+    return new Response("OK");
+  });
+  const result = await h.tick();
+  assert.equal(result.monitorOk, true);
+  assert.equal(signal.aborted, true);
+});

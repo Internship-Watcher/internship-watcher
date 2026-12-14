@@ -41,6 +41,24 @@ No jobs, error bodies, database credentials or private artifacts are sent.
 The latest snapshot lives in the Durable Object; there is **no public read API**.
 Older snapshots cannot overwrite newer ones.
 
+## Independent Worker heartbeat
+
+Create a healthchecks.io check with a **10-minute period** and **20-minute grace**,
+then configure email integrations for Sai and Avy. Store its private ping URL as
+the Worker secret `HEALTHCHECK_URL` using `wrangler secret put HEALTHCHECK_URL`.
+Do not commit or share the URL. If the secret is unset, heartbeat requests are disabled.
+
+Each tick sends a start ping, followed by success after dispatches, checks, and
+any required Discord alert delivery succeed. A dispatch, check, or delivery
+failure sends a failure ping. Heartbeat requests have a short timeout; failed
+pings do not interrupt the Worker, and a missing heartbeat can alert after the
+grace period. A successful heartbeat confirms the monitor ran and delivered any
+required alert, not that every monitored workflow is healthy. Verify the email
+destinations and missed-heartbeat alert after configuring the check.
+
+
+## Deploy
+
 - Any individual source failing for **5 hours** is a problem, even if the overall
   pipeline succeeds. Blocked/skipped boards also retain an outage start; routine
   Workday hourly throttling does not start an outage.

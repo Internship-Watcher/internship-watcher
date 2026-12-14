@@ -1,4 +1,5 @@
 import { emptyState, reconcile, deliverPending, MINUTE } from "./monitor.js";
+import { heartbeat } from "./heartbeat.js";
 
 const DEFAULT_REPO = "Internship-Watcher/internship-watcher";
 const WORKFLOW = "watch.yml";
@@ -225,12 +226,24 @@ function monitor(env) {
 }
 
 export async function runScheduled(event, env = {}) {
-  const parsed = new Date(event?.scheduledTime ?? Date.now()).getTime();
-  const response = await monitor(env).fetch("https://internal/tick", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scheduledTime: parsed }),
-  });
-  if (!response.ok) throw new Error(`Incident monitor failed (HTTP ${response.status})`);
-  return response.json();
+  // The independent heartbeat reports the monitor's own health, not target incidents:
+  // known incidents are Discord's job; a failed check, failed delivery or crash pings /fail.
+  await heartbeat(env.HEALTHCHECK_URL, "start");
+  try {
+    const parsed = new Date(event?.scheduledTime ?? Date.now()).getTime();
+    const response = await monitor(env).fetch("https://internal/tick", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scheduledTime: parsed }),
+    });
+    if (!response.ok) throw new Error(`Incident monitor failed (HTTP ${response.status})`);
+    const result = await response.json();
+    const failure = result.monitorOk === false ? "Monitor checks failed"
+      : result.deliveryOk === false ? "Alert delivery failed" : "";
+    await heartbeat(env.HEALTHCHECK_URL, failure ? "fail" : "success", failure);
+    return result;
+  } catch (error) {
+    await heartbeat(env.HEALTHCHECK_URL, "fail", "Worker tick failed");
+    throw error;
+  }
 }
 
 // One named object, one queue for both tick and intake. A JS promise queue is
