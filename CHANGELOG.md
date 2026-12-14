@@ -8,6 +8,31 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
+- Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
+
+- Monitor the twice-daily website postings refresh for failures and 14-hour staleness, and correct the production rollout order.
+- Remove duplicate Cursor defaults, and match company keywords case-insensitively so mixed-case keywords such as "Anysphere" route jobs to the top channel.
+
+- Detect the local time zone without refreshing the feed, so a first-visit filter click is not lost.
+- Empty Latest searches suggest the shortest wider time window or another degree level with matches, preserving other filters and showing counts.
+- State-name searches recognize two-word US states and compact city/state pairs, and no longer mistake “Canada” for a CA suffix.
+- Watch one Latest search on this device for new matches in the open feed tab, with optional desktop notifications.
+- Search matches role abbreviations as whole terms and understands NYC and SF. The result summary explains expansions and lets users clear just the query.
+- `npm run verify:postings` reports the first snapshot expiry and exits with code 2 when 12 hours or less remain.
+
+- Fixed the full-row job link intercepting “Not interested” clicks. Browser checks now exercise dismissal, refill and undo on mobile and desktop.
+- Production posting refresh verifies the published snapshot via the public site API against all three generated files. `npm run verify:postings` checks freshness independently.
+
+- Job details support Jobright summaries, SmartRecruiters and dotted Ashby board names. Individual Jobright and SmartRecruiters pages are requested only when opened, not indexed in bulk.
+- For you now supports account-specific “Not interested” and undo without changing tracker history. Apply `20261213000100_recommendation_dismissals.sql` to enable it.
+- The site bundles Inter and JetBrains Mono from npm instead of requesting Google Fonts during production builds.
+
+- Website CI now checks tests, lint, TypeScript and production builds without account credentials. A separate best-effort scheduled workflow publishes public posting metadata to Supabase for immutable deployments. Apply `20261213000000_posting_snapshot.sql`, seed on `main`, then enable `POSTING_INDEX_SOURCE=supabase`. Local files remain the default.
+
+- Tracker filters and sorting now apply before pagination. CSV exports include all matching applications, not just loaded rows. Status and note edits reject stale versions instead of overwriting newer changes.
+
+- Website redesign (INTRN). A dark-first, dense feed: degree tabs (undergrad / grad), a filter bar (search, category, posted-within, term, location, your companies), a "your companies" digest, time-grouped rows with a since-your-last-visit divider, inline Save / Applied and ★, and Load more (50 at a time). Also a restyled tracker (status chips, sortable table, history popover, CSV export), single-page auto-saving settings with chip pickers and company presets, a new login card, a persistent light / dark toggle, and a mobile bottom tab bar. Degree level and category are inferred from titles until the database has columns for them. See [site setup](site/README.md).
 - Workday scans no longer close unseen jobs when a board hits its page cap; fetched jobs still update. A board consistently reaching its cap will not close jobs; raise its laptop `max_pages` when needed. Direct scans retain their two-page limit. Legacy laptop results without completeness metadata defer closures until a fresh scan.
 
 - The website feed shows each job once and hides closed jobs. A new `public.feed_jobs` view keeps one row per job identity (preferring the direct-board row, dated when the job was first seen anywhere, with season terms merged from every copy) and drops identities closed on their direct board; the main feed and `top_jobs` read it. Needs migration `20261130000000_feed_dedup.sql`.

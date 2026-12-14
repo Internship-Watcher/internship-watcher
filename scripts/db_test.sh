@@ -25,4 +25,4 @@ for migration in supabase/migrations/*.sql; do
   psql "$database_url" -v ON_ERROR_STOP=1 -1 -f "$migration"
 done
 psql "$database_url" -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
-TEST_DATABASE_URL="$database_url" python3 -m unittest tests.test_db -v
+TEST_DATABASE_URL="$database_url" python3 -m unittest discover -s tests -v

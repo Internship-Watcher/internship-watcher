@@ -11,6 +11,9 @@ function getSupabaseEnv() {
 }
 
 export async function middleware(request: NextRequest) {
+  // The minute-by-minute watch poll is public unless it asks for personal top companies,
+  // in which case the route resolves the session itself. Skip the per-request auth round trip.
+  if (request.nextUrl.pathname === "/api/feed/watch") return NextResponse.next({ request });
   let response = NextResponse.next({ request });
   const { url: supabaseUrl, key: supabaseKey } = getSupabaseEnv();
   const supabase = createServerClient<Database>(supabaseUrl, supabaseKey, {
@@ -37,4 +40,4 @@ export async function middleware(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
+export const config = { matcher: ["/((?!_next/static|_next/image|companies/|favicon.ico).*)"] };

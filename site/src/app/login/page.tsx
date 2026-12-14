@@ -1,13 +1,49 @@
+import { getProviders } from "@/lib/supabase/providers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { OAuthButtons } from "@/components/oauth-buttons";
-import { safeNextPath } from "@/lib/utils";
+import { Horizon } from "@/components/shell/horizon";
+import { queryText, safeNextPath } from "@/lib/utils";
+import "@/styles/settings.css";
 
-export default async function Login({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
+export default async function Login({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string | string[]; error?: string | string[] }>;
+}) {
   const params = await searchParams;
-  const next = safeNextPath(params.next, "http://localhost") ?? "/";
+  const next = safeNextPath(queryText(params.next), "http://localhost") ?? "/";
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (user) redirect(next);
-  return <section className="login-card"><div className="eyebrow">Your next chapter</div><h1>Sign in to get started.</h1><p>Save roles, track applications, and keep your search in one place.</p>{params.error && <p className="alert" role="alert">Sign-in could not be completed. Please try again.</p>}<OAuthButtons next={next} /><p style={{ marginTop: 18, fontSize: 11 }}>By continuing, you agree to use Internship Watcher responsibly.</p></section>;
+
+  return (
+    <div className="container page">
+      <div className="st-login-wrap">
+        <section className="panel st-login-card" aria-labelledby="st-login-heading">
+          <Horizon />
+          <div>
+            <h1 id="st-login-heading" className="st-login-title">
+              Sign in to INTRN
+            </h1>
+            <p className="st-login-sub" style={{ marginTop: 6 }}>
+              Save internships, track applications and follow your favorite companies.
+            </p>
+          </div>
+
+          {params.error && (
+            <p className="notice error" role="alert" style={{ margin: 0 }}>
+              {queryText(params.error) === "cancelled"
+                ? "Sign-in was cancelled. You can try again when you’re ready."
+                : "Sign-in didn’t finish. Please try again."}
+            </p>
+          )}
+
+          <OAuthButtons next={next} providers={await getProviders()} />
+        </section>
+      </div>
+    </div>
+  );
 }
