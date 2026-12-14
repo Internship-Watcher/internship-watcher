@@ -1,0 +1,13 @@
+name = "internship-status"
+main = "worker.js"
+compatibility_date = "2026-07-01"
+workers_dev = false
+
+# Public GET /status.json of the deployed internship-pinger Worker.
+[vars]
+STATUS_URL = "https://internship-pinger.<your-subdomain>.workers.dev/status.json"
+
+# Route the page onto a hostname in your Cloudflare zone, for example:
+# [[routes]]
+# pattern = "status.<your-domain>"
+# custom_domain = true
