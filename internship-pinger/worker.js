@@ -1,15 +1,19 @@
 const DEFAULT_REPO = "Internship-Watcher/internship-watcher";
 const WORKFLOW = "watch.yml";
-// Each target is "owner/repo:workflow.yml". GitHub's own cron is best effort (runs arrive
-// hours apart), so the worker dispatches every target on its reliable 10-minute schedule.
+// Each target is "owner/repo:workflow.yml". The posting refresh is monitored
+// on its own schedule; other targets are dispatched on each tick.
 const DEFAULT_TARGETS = [
   "Internship-Watcher/internship-watcher:pipeline.yml",
+  "Internship-Watcher/internship-watcher:postings.yml",
   "avyukthNarra/internship-watcher-discord:watch.yml",
 ];
 // Owner, repo and workflow file names; none may start with "." (no path traversal).
 const TARGET_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*:[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml$/;
 const RUNS_PER_REQUEST = 10;
 const STALE_AFTER_MS = 30 * 60 * 1000;
+const POSTINGS_STALE_MS = 14 * 60 * 60 * 1000;
+const PIPELINE_STALE_MS = 25 * 60 * 1000;
+const TICK_MS = 10 * 60 * 1000;
 
 function githubHeaders(env) {
   return {
@@ -137,8 +141,10 @@ async function deliverAlert(env, content) {
 
 async function checkTarget(target, headers, now) {
   const problems = [];
+  let firstStaleAlert;
   const name = `**${target.label}**`;
-  const dispatchProblem = await dispatchWorkflow(target, headers);
+  const postings = target.repo === DEFAULT_REPO && target.workflow === "postings.yml";
+  const dispatchProblem = postings ? null : await dispatchWorkflow(target, headers);
   if (dispatchProblem) problems.push(`⚠️ ${name}: ${dispatchProblem}.`);
 
   const result = await requestRuns(target, headers);
@@ -154,13 +160,17 @@ async function checkTarget(target, headers, now) {
         `are not successful — ${latest.conclusion} — ${latest.html_url || "(no URL)"}.`);
     } else {
       const age = runAge(latest, now);
-      if (age !== null && age > STALE_AFTER_MS) {
-        problems.push(`⚠️ ${name}: latest successful run is ` +
-          `${Math.round(age / 60000)} minutes old — ${latest.html_url || "(no URL)"}.`);
+      const pipeline = target.workflow === "pipeline.yml";
+      if (age !== null && (pipeline ? age >= PIPELINE_STALE_MS : age > (postings ? POSTINGS_STALE_MS : STALE_AFTER_MS))) {
+        const message = `⚠️ ${name}: latest successful run is ` +
+          `${Math.round(age / 60000)} minutes old — ${latest.html_url || "(no URL)"}.`;
+        problems.push(message);
+        // One normal cron tick falls in this window, even if the outage ends before :00.
+        if (pipeline && age < PIPELINE_STALE_MS + TICK_MS) firstStaleAlert = message;
       }
     }
   }
-  return problems;
+  return { problems, firstStaleAlert };
 }
 
 export async function runScheduled(event, env = {}) {
@@ -171,12 +181,13 @@ export async function runScheduled(event, env = {}) {
   const problems = invalid.map((entry) => `⚠️ **internship-pinger**: ignoring invalid target "${entry}".`);
   if (!targets.length) problems.push("⚠️ **internship-pinger**: no valid targets are configured.");
 
-  // One target failing never stops the others from being dispatched and checked.
+  // One target failing never stops the others from being checked.
   const results = await Promise.all(targets.map((target) => checkTarget(target, headers, now)));
-  for (const targetProblems of results) problems.push(...targetProblems);
+  for (const result of results) problems.push(...result.problems);
 
-  if (problems.length && reminder) {
-    await deliverAlert(env, problems.join("\n"));
+  const alerts = reminder ? problems : results.map((result) => result.firstStaleAlert).filter(Boolean);
+  if (alerts.length) {
+    await deliverAlert(env, alerts.join("\n"));
   }
   return { reminder, problems, targets: targets.map((target) => target.label) };
 }

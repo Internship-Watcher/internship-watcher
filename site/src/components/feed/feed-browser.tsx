@@ -1,0 +1,147 @@
+"use client";
+
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, parseSearch, searchTerms, type FeedFilters } from "@/lib/feed";
+import type { FeedPage } from "@/lib/feed-server";
+import { setDismissed } from "@/lib/dismissals";
+import { createClient } from "@/lib/supabase/client";
+import { Digest } from "./digest";
+import { FeedControls } from "./feed-controls";
+import { FeedList } from "./feed-list";
+import { PostingCoverage } from "./posting-coverage";
+import { RecommendationHeader, ViewSwitch } from "./recommendation-view";
+import { SearchWatch } from "./search-watch";
+import { VisitTracker } from "./visit-tracker";
+
+function SearchSummary({ filters, count, clear }: { filters: FeedFilters; count: number | null; clear: () => void }) {
+  const { tokens, term } = parseSearch(filters.q);
+  const expansions = searchTerms(tokens).flatMap(({ token, titles, city }) => {
+    if (city) return [`${token.toUpperCase()} → ${city}`];
+    if (titles.length) return [`${token.toUpperCase()} includes ${titles.join(" and ")}`];
+    return [];
+  });
+  if (term) expansions.push(filters.term && term !== filters.term ? `Term filter overrides ${term}` : term);
+  return <div className="search-summary">
+    <span role="status">{count === null ? "Searching" : `${count.toLocaleString("en-US")} ${count === 1 ? "result" : "results"} for`} “{filters.q}”</span>
+    {expansions.length > 0 && <span>{expansions.join(" · ")}</span>}
+    <button type="button" className="link-btn" onClick={clear}>Clear search</button>
+  </div>;
+}
+
+export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz: string; openSearch: boolean }) {
+  const [page, setPage] = useState(initial);
+  const [timeZone, setTimeZone] = useState(tz);
+  const [requested, setRequested] = useState<FeedFilters | null>(null);
+  const [failed, setFailed] = useState<FeedFilters | null>(null);
+  const active = useRef<AbortController | null>(null);
+  const filters = requested ?? page.filters;
+  const pending = Boolean(requested);
+
+  // Keep controls interactive and commit only the newest request. The server
+  // returns the same small, viewer-specific payload used for the first render.
+  async function navigate(next: FeedFilters, push: boolean) {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setRequested(next);
+    setFailed(null);
+    try {
+      const href = feedHref(next);
+      const response = await fetch("/api/feed" + href.slice(1), {
+        signal: controller.signal, cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Feed unavailable");
+      const result: FeedPage = await response.json();
+      if (controller.signal.aborted) return;
+      if (push && href !== location.pathname + location.search) history.pushState(null, "", href);
+      setPage(result);
+    } catch {
+      if (!controller.signal.aborted) setFailed(next);
+    } finally {
+      if (!controller.signal.aborted) setRequested(null);
+    }
+  }
+
+  useEffect(() => {
+    function restore() {
+      if (location.pathname === "/") void navigate(parseFilters(Object.fromEntries(new URLSearchParams(location.search))), false);
+    }
+    window.addEventListener("popstate", restore);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      active.current?.abort();
+    };
+  }, []);
+
+  function change(patch: Partial<FeedFilters>) {
+    void navigate({ ...filters, ...patch }, true);
+  }
+
+  // Same-feed links keep native hrefs for modifier clicks, copying and new tabs.
+  function follow(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+    const link = (event.target as Element).closest("a");
+    if (!link || link.target || link.hasAttribute("download") || link.origin !== location.origin || link.pathname !== "/" || link.hash) return;
+    event.preventDefault();
+    void navigate(parseFilters(Object.fromEntries(new URL(link.href).searchParams)), true);
+  }
+
+  const { counts, coverage, topCompanies, userId, rows, digest, now, lastVisit, state } = page;
+  const [undo, setUndo] = useState<{ user: string; key: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  async function dismiss(key: string, hide = true) {
+    if (!userId || pending || saving) return;
+    const request = active.current;
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      await setDismissed(createClient(), userId, key, hide);
+      setUndo(hide ? { user: userId, key } : null);
+      if (request === active.current) await navigate(page.filters, false);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+  const current = page.filters;
+  const loginHref = "/login?next=" + encodeURIComponent(feedHref(current));
+  const showControls = state !== "signed-out" && state !== "setup";
+  const missingIndex = (current.pay || current.sponsor) && !coverage;
+  return <div onClickCapture={follow}>
+    <ViewSwitch filters={filters} />
+    {showControls && <FeedControls filters={filters} bs={counts.bs} grad={counts.grad}
+      indexed={Boolean(coverage)} signedIn={Boolean(userId)} openSearch={openSearch} change={change} pending={pending} />}
+    {!showControls && pending && <span className="muted" role="status"> Updating results…</span>}
+    {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
+    <SearchWatch account={userId} filters={current} pageNow={now} navigate={(next, push) => void navigate(next, push)}
+      showToggle={showControls && state === "latest" && !missingIndex} />
+    {showControls && current.q && !missingIndex && <SearchSummary filters={current}
+      count={current.forYou ? rows.length : counts[current.level]} clear={() => change({ q: "" })} />}
+    {coverage && <PostingCoverage filters={current} checked={coverage.checked} total={coverage.total} />}
+    <div className="feed-layout" aria-busy={pending}>
+      {digest && <Digest entries={digest.companies} total={digest.total} filters={current} signedIn={Boolean(userId)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}
+      <div className="results">
+        {showControls && missingIndex ? <section className="panel feed-empty" role="alert"><h2>Posting filters are unavailable</h2>
+          <a className="btn btn-primary" href={feedHref(current, { pay: false, sponsor: "" })}>Remove posting filters</a></section>
+          : state !== "latest" ? <RecommendationHeader filters={current} state={state} count={rows.length} topOnly={page.topOnly} />
+          : !rows.length && <section className="panel feed-empty"><h2>No roles match these filters</h2>
+            <p>{page.alternatives.length ? "Change one filter and keep the rest of your search." : "Try a different search or remove a filter."}</p>
+            <div className="feed-alternatives">
+              {page.alternatives.map(({ href, label, count }) => <a className="btn" key={href} href={href}>
+                {label} ({count.toLocaleString("en-US")})
+              </a>)}
+              {hasActiveFilters(current) && <a className="btn" href={feedHref(DEFAULT_FILTERS, { level: current.level })}>Clear filters</a>}
+            </div></section>}
+        {current.forYou && saveFailed && <p role="alert">Couldn’t update recommendations. Please try again.</p>}
+        {current.forYou && undo && undo.user === userId && <p role="status">Hidden from For you. {" "}
+          <button className="link-btn" disabled={saving || pending} onClick={() => dismiss(undo.key, false)}>Undo</button></p>}
+        {rows.length > 0 && <FeedList key={now} onDismiss={dismiss} dismissBusy={saving || pending} initialRows={rows} initialHasMore={page.hasMore}
+          filters={current} total={counts[current.level]} userId={userId} topCompanies={topCompanies}
+          now={now} tz={timeZone} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
+      </div>
+    </div>
+    {!current.forYou && <VisitTracker onTimeZone={setTimeZone} />}
+  </div>;
+}

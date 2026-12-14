@@ -311,11 +311,6 @@
       "board": "block"
     },
     {
-      "name": "xAI",
-      "ats": "greenhouse",
-      "board": "xai"
-    },
-    {
       "name": "Stability AI",
       "ats": "greenhouse",
       "board": "stabilityai"
@@ -464,11 +459,6 @@
       "name": "ElevenLabs",
       "ats": "ashby",
       "board": "elevenlabs"
-    },
-    {
-      "name": "Cursor (Anysphere)",
-      "ats": "ashby",
-      "board": "cursor"
     },
     {
       "name": "Character.AI",
@@ -779,11 +769,6 @@
       "name": "Cartesia",
       "ats": "ashby",
       "board": "cartesia"
-    },
-    {
-      "name": "Chroma",
-      "ats": "ashby",
-      "board": "trychroma"
     },
     {
       "name": "Dust",
@@ -1882,6 +1867,8 @@
       "spacex",
       "hugging face",
       "xai",
+      "Anysphere",
+      "Chroma",
       "waymo",
       "two sigma",
       "jane street",
