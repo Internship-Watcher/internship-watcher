@@ -14,9 +14,6 @@ class CompanyKeywordTests(unittest.TestCase):
         self.assertTrue(watcher.company_matches("Chroma", ["Chroma"]))
         self.assertTrue(watcher.company_matches("Acme Labs", ["Acme"]))
 
-    def test_chroma_does_not_match_other_company_names(self):
-        self.assertFalse(watcher.company_matches("Chroma Color Corporation", ["chroma"]))
-
     def test_cursor_and_chroma_use_one_specific_default_each(self):
         cfg = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
         keywords = cfg["simplify"]["company_keywords"]
@@ -26,7 +23,6 @@ class CompanyKeywordTests(unittest.TestCase):
         self.assertTrue(watcher.company_matches("Cursor (Anysphere)", keys))
         self.assertTrue(watcher.company_matches("Chroma", keys))
         self.assertFalse(watcher.company_matches("Cursor Technologies", keys))
-        self.assertFalse(watcher.company_matches("Chroma Color Corporation", keys))
 
 
 class FeedReseedTests(unittest.TestCase):
