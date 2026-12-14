@@ -136,11 +136,10 @@ existing incident: unobservability is not evidence that the problem is fixed.
 4. Enable the intake hostname. `workers_dev = true` supplies a Workers.dev URL;
    a custom route can be used instead. All requests except authenticated
    `POST /health` return 404/401. No PAT or database credentials go in this request.
-5. Check the account's **Worker subrequest budget**: six default targets require
-   approximately **53 GitHub requests per tick**, before pagination and Discord.
-   Full coverage exceeds the Free plan's 50-subrequest limit. Use a suitable plan
-   (Paid supports 1,000), or explicitly reduce the target set. Do not assume Free
-   supports this default coverage.
+5. **Subrequest budget:** the Free plan allows 50 subrequests per invocation. The six
+   default targets use about 32 GitHub requests per tick (a test caps it at 40), which
+   leaves room for Discord and the heartbeat. Each extra target adds about 5; check the
+   budget before adding targets.
 6. Verify deployed targets, cron, permissions, source handoff, webhook recipient
    and the independent heartbeat. Test a real failure/recovery, missing health,
    and rejected Discord delivery using a nonproduction canary. Mocked tests do

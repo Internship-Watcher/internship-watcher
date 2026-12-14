@@ -112,7 +112,10 @@ async function checkTarget(target, headers, now, state) {
       getRuns(base, target, headers, now, {}, true),
       getRuns(base, target, headers, now, { status: "success" }),
       ...(target.scheduled ? [getRuns(base, target, headers, now, { event: "schedule" })] : [Promise.resolve([])]),
-      ...IN_FLIGHT.map((status) => getRuns(base, target, headers, now, { status }, true)),
+      // Recent history (100 newest runs) already holds running and waiting runs; only a
+      // queued run can sit far older than that (e.g. a runner that never picked it up).
+      // One status query per target keeps a tick inside Workers Free's 50 subrequests.
+      getRuns(base, target, headers, now, { status: "queued" }, true),
     ]);
     const [recent, successes, schedules, ...inFlight] = groups;
     const runs = [...new Map([...recent, ...inFlight.flat()].map((r) => [`${r.id}:${r.run_attempt || 1}`, r])).values()];
