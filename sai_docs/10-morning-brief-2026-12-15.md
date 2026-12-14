@@ -151,15 +151,38 @@ A Codex agent was applying them to a throwaway Postgres and adding a `posting_sn
 - Cancel the stuck runs (pipeline 47900093443 and 47900841441, plus one in the bot repo).
 - Watch the first fingerprint expiries this week, which start Dec 14. Exact ids never expire, so no re-posts are expected; confirm over 2–3 days.
 
+### Extra findings from the Workday report (Dec 14)
+
+- **Outage confirmed from the jobs table:** no Workday writes from about Dec 10 07:00 to Dec 11 05:30 UTC, then a catch-up burst (32 new, 33 closed). Jobs were not wrongly closed during the gap. The pipeline logs for that window weren't readable (API quota used up), so that side is unconfirmed.
+- **Silent partial outages too:**
+  - Dec 5, 07:40–09:30 UTC: 28 of 29 boards were skipped (Cloudflare block).
+  - Dec 7: 21 boards skipped.
+  - Skipped boards are not counted as failures, so nothing alerts.
+- **Backoff hides outages from Healthchecks:**
+  - When Workday blocks the laptop, it backs off for up to 6 hours, writes nothing, and still sends the **success** ping.
+  - Results go stale after 3 hours, so the pipeline goes blind while Healthchecks stays green.
+  - **Fold into item 1:**
+    - send `/fail` (or no ping) during backoff or when boards fail
+    - cap the backoff below 3 hours, or align the two limits
+    - log the stale reason and age instead of just `ValueError` (`watcher.py:564-566`)
+- **Truncation is invisible:** the laptop drops the `truncated` flag before writing. The likely truncated boards are **Walmart** (90 of a 100-job cap open, with jobs flapping in and out at the boundary) and **CACI** (still the default 5-page cap).
+  - **Fold into item 2:** add `total`/`truncated` per board via a v2 results schema (accept v1 too), then raise `max_pages` for Walmart and CACI.
+- **Orphan rows:** 19 open Adobe Workday jobs, frozen since Nov 26 after Adobe was removed from config, are never closed and may show as live on the site. Closing them is a **production database write**: needs your OK.
+
 ### On your Windows laptop
 
 - Nothing to do right now; it's running fine.
 - `run_workday.ps1` runs `git pull --ff-only` each time, so merged fixes reach the laptop automatically.
-- Check the Workday report in `reports-2026-12-14/workday-report.md` (when it lands) for what caused the Dec 10–11 outage. The usual causes:
+- Check the Workday report in `reports-2026-12-14/workday-report.md` for what caused the Dec 10–11 outage. The usual causes:
   - the laptop slept or the lid closed (power settings in `laptop/README.md`, step 4)
   - Windows Update rebooted it
   - Wi-Fi dropped
-- Look at `laptop\workday.log` around Dec 10 09:00 UTC (Dec 10, 3 AM CST).
+- **Checklist for the Dec 10–11 gap:**
+  1. Read `laptop\workday.log` (and `.1` to `.5`) for Dec 10. No "Starting" lines means the laptop was asleep, off or signed out. An `ERROR:` line names the cause.
+  2. Task Scheduler → `InternshipWatcherWorkday` → History: check Last Run Result and that the task is still enabled.
+  3. Run `powercfg /lastwake`, `powercfg /sleepstudy` and `powercfg /requests`. Make sure sleep on AC is set to Never, closing the lid does nothing on AC, and wake timers are on. In Event Viewer (System → Kernel-Power, IDs 41, 42 and 107), check sleep and reboot times.
+  4. Check the task's logon type: S4U (`-NoPassword`) survives reboots, `-LoggedOnOnly` doesn't. A Windows Update reboot fits the timing.
+  5. Confirm the `WORKDAY_HEALTHCHECK_URL` and `WORKDAY_DATABASE_URL` user environment variables are still set.
 
 ---
 
