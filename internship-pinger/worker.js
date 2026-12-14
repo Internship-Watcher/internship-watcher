@@ -1,9 +1,9 @@
-const DEFAULT_REPO = "avyukthNarra/-internship-watcher";
+const DEFAULT_REPO = "Internship-Watcher/internship-watcher";
 const WORKFLOW = "watch.yml";
 // Each target is "owner/repo:workflow.yml". GitHub's own cron is best effort (runs arrive
 // hours apart), so the worker dispatches every target on its reliable 10-minute schedule.
 const DEFAULT_TARGETS = [
-  "avyukthNarra/-internship-watcher:pipeline.yml",
+  "Internship-Watcher/internship-watcher:pipeline.yml",
   "avyukthNarra/internship-watcher-discord:watch.yml",
 ];
 // Owner, repo and workflow file names; none may start with "." (no path traversal).
