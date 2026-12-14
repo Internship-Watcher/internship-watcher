@@ -132,6 +132,24 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         rows = self.anon_rows("select id from public.top_jobs(45, 24, 0, null, null, null, null)")
         self.assertEqual(sorted(r[0] for r in rows), ["greenhouse:acme:123", "greenhouse:acme:789"])
 
+    def test_resolved_shortlink_uses_exact_identity_despite_different_metadata(self):
+        from shortlinks import resolve_jobs
+        from unittest.mock import Mock
+        vansh = {**self.feed_copy, "id": "vanshb03:resolved", "source": "vanshb03",
+                 "url": "https://go.vansh.nyc/1Im", "title": "Software Engineering Intern, AI",
+                 "location": "Remote, USA", "terms": ["Fall 2027"]}
+        db.upsert_jobs([vansh], self.feed_seen - timedelta(days=1))
+        original = {vansh["id"]: vansh["url"]}
+        with patch("shortlinks.requests.head", return_value=Mock(status_code=302, headers={"Location": BOARD_URL})), \
+             patch("net_safety.is_public_url", return_value=True):
+            resolve_jobs([vansh], {})
+        db.update_resolved_job_urls([vansh], original)
+        rows = self.anon_rows(f"select id, terms, first_seen from public.{main_feed_relation()} where identity = 'greenhouse:123'")
+        self.assertEqual(rows, [(self.board_copy["id"], ["Fall 2027", "Summer 2027"], self.feed_seen - timedelta(days=1))])
+        with psycopg.connect(TEST_URL) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (self.board_copy["id"],))
+        self.assertEqual(self.anon_rows(f"select id from public.{main_feed_relation()} where identity = 'greenhouse:123'"), [])
+
     def test_vansh_shortlink_merges_with_board_and_preserves_terms(self):
         vansh = {**self.feed_copy, "id": "vanshb03:short", "source": "vanshb03",
                  "url": "https://go.vansh.nyc/1Im", "terms": ["Fall 2027", "Summer 2027"]}

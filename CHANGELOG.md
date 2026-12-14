@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Resolve vanshb03 shortlinks before saving jobs so cross-source copies share exact canonical URL identities, even when their titles or locations differ. Cache successful targets in private `state_docs`, pace and bound HEAD/GET requests, back off on failures/rate limits, and retain fuzzy matching only for unresolved links. Existing rows in the website's 45-day window are backfilled without changing IDs, dates, tracker history, or closure state. No new migration or secret is required; the branch's existing feed-dedup/feed-close views remain required.
+
 - The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
 - Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
 
