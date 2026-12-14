@@ -13,6 +13,13 @@ Prepared the night of Dec 14. Nothing has been pushed, posted to GitHub, or appl
 
 Every fix starts from a failing test that reproduces the problem with real data.
 
+## Start here
+
+1. **Setup (about 15 minutes):** follow ["Morning prep" in `11-freehand-harness.md`](11-freehand-harness.md#morning-prep-in-order): Freehand, Node 22.18+, and the Pane MCP checks.
+2. **Open the brain** (Opus, Claude Code) in the main checkout and say: *"resume from sai_docs/10-morning-brief-2026-12-15.md, use Freehand for A1"*.
+3. **Answer the four decisions** at the bottom of this brief so nothing waits on you.
+4. The brain then starts Part A: Freehand on A1 and Codex on A2 and A5, all in the `frontend-sai` Pane.
+
 ---
 
 ## Part A: PR #29 (Avy is waiting on this)
