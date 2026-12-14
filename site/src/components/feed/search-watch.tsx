@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { feedHref, type FeedFilters } from "@/lib/feed";
-import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, type Watch, type WatchHit } from "@/lib/watch-state";
+import { type FeedFilters } from "@/lib/feed";
+import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
+import { checkWatchBatch, clearReadOnPage } from "@/lib/watch-poll";
 import { lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
 
 const INTERVAL = 60_000;
@@ -27,17 +28,18 @@ function readPermission(): Permission {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 }
 
-function watchUrl(query: string, since: number | null) {
+function watchUrl(query: string, since: number | null, cursor?: WatchCursor | null) {
   const params = new URLSearchParams(query.slice(1));
   if (since !== null) params.set("since", String(since));
+  if (cursor) { params.set("cursorFirstSeen", cursor.firstSeen); params.set("cursorId", cursor.id); }
   return "/api/feed/watch?" + params;
 }
 
 async function fetchHits(url: string, signal: AbortSignal) {
   const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
   if (!response.ok) throw new Error("Watch check unavailable");
-  const body = await response.json() as { since?: unknown; hits?: unknown; more?: unknown };
-  return { since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true };
+  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown };
+  return { now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true };
 }
 
 /** One check. Hits are only recorded after a successful response for the still-current watch. */
@@ -45,15 +47,14 @@ async function check(account: string | null, minGap: number, signal: AbortSignal
   const watch = readWatch(account);
   if (!watch || Date.now() - lastPolled(account) < minGap) return "skip" as const;
   markPolled(account, Date.now());
-  const { hits } = await fetchHits(watchUrl(watch.query, watch.startedAt), signal);
+  const batch = await checkWatchBatch(watch, cursor => fetchHits(watchUrl(watch.query, watch.startedAt, cursor), signal));
   // Re-read: another tab may have recorded these hits, or the watch may have been stopped or replaced.
   const latest = readWatch(account);
-  if (signal.aborted || !latest || !sameWatch(watch, latest)) return "skip" as const;
-  const { watch: next, fresh } = recordHits(latest, hits);
-  if (fresh.length) {
-    writeWatch(account, next);
-    onFresh(next, fresh);
-  }
+  if (signal.aborted || !latest || !sameWatch(watch, latest) || JSON.stringify(latest.cursor ?? null) !== JSON.stringify(watch.cursor ?? null)) return "skip" as const;
+  const recorded = recordHits(latest, batch.fresh);
+  const next = { ...recorded.watch, cursor: batch.watch.cursor, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
+  writeWatch(account, next);
+  if (recorded.fresh.length) onFresh(next, recorded.fresh);
   return "ok" as const;
 }
 
@@ -69,8 +70,8 @@ function desktopAlert(watch: Watch, fresh: WatchHit[], open: () => void) {
   if (!watch.notify || readPermission() !== "granted") return;
   if (document.visibilityState === "visible" && document.hasFocus()) return; // the in-app banner is enough
   try {
-    const title = fresh.length === 1 ? "New role matches your INTRN watch" : `${fresh.length} new roles match your INTRN watch`;
-    const body = fresh.slice(0, 3).map(hit => `${hit.company} — ${hit.title}`).join("\n");
+    const title = watch.unreadOverflow ? "100+ new roles match your INTRN watch" : fresh.length === 1 ? "New role matches your INTRN watch" : `${fresh.length} new roles match your INTRN watch`;
+    const body = watch.unreadOverflow ? "Open the feed to see matching roles." : fresh.slice(0, 3).map(hit => `${hit.company} — ${hit.title}`).join("\n");
     const note = new Notification(title, { body, tag: "intrn-watch" });
     note.onclick = () => { window.focus(); note.close(); open(); };
   } catch { /* e.g. browsers that only allow service-worker notifications */ }
@@ -99,7 +100,7 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
   function openWatched() {
     const latest = readWatch(account);
     if (!latest) return;
-    writeWatch(account, { ...latest, unread: [] });
+    writeWatch(account, { ...latest, unread: [], unreadOverflow: false });
     navigate(watchFilters(latest), true);
   }
   const openRef = useRef(openWatched);
@@ -151,9 +152,9 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
   // A freshly loaded watched page already lists matches first seen up to its server time.
   useEffect(() => {
     const latest = readWatch(account);
-    if (!latest?.unread.length || feedHref(filters) !== latest.query) return;
-    const unread = latest.unread.filter(hit => Date.parse(hit.firstSeen) > pageNow);
-    if (unread.length !== latest.unread.length) writeWatch(account, { ...latest, unread });
+    if (!latest?.unread.length) return;
+    const next = clearReadOnPage(latest, filters, pageNow);
+    if (next.unread.length !== latest.unread.length || next.unreadOverflow !== latest.unreadOverflow) writeWatch(account, next);
   }, [account, filters, pageNow]);
 
   async function start() {
@@ -162,12 +163,15 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
     setStartFailed(false);
     const previous = readWatch(account);
     try {
-      const { since, hits, more } = await fetchHits(watchUrl(query, null), AbortSignal.timeout(TIMEOUT));
+      const { since, hits, more, now } = await fetchHits(watchUrl(query, null), AbortSignal.timeout(TIMEOUT));
       if (!Number.isFinite(since) || since <= 0) throw new Error("Invalid watch baseline");
       // Desktop alerts carry over to a replacement watch only while the browser still allows them.
       const notify = Boolean(previous?.notify) && readPermission() === "granted";
       markPolled(account, Date.now());
-      writeWatch(account, startWatch(query, since, hits, more, notify));
+      const baseline = startWatch(query, since, hits, false, notify);
+      const last = hits.at(-1);
+      baseline.cursor = more && Number.isFinite(now) ? { firstSeen: new Date(now).toISOString(), id: "\uffff" } : last ? { firstSeen: last.firstSeen, id: last.id } : null;
+      writeWatch(account, baseline);
     } catch {
       setStartFailed(true);
     } finally {
@@ -193,7 +197,7 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
 
   function dismiss() {
     const latest = readWatch(account);
-    if (latest) writeWatch(account, { ...latest, unread: [] });
+    if (latest) writeWatch(account, { ...latest, unread: [], unreadOverflow: false });
   }
 
   const perm = watch ? permission ?? readPermission() : null;
@@ -216,8 +220,8 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
     </div>}
     {unread.length > 0 && <div className="watch-banner" role="status">
       <span className="watch-banner-text">
-        <strong>{unread.length} new {unread.length === 1 ? "role matches" : "roles match"}</strong> your watched search
-        <span className="watch-preview">{unread[0].company} — {unread[0].title}{unread.length > 1 ? ` and ${unread.length - 1} more` : ""}</span>
+        <strong>{watch?.unreadOverflow ? "100+ new roles match" : `${unread.length} new ${unread.length === 1 ? "role matches" : "roles match"}`}</strong> your watched search
+        {!watch?.unreadOverflow && <span className="watch-preview">{unread[0].company} — {unread[0].title}{unread.length > 1 ? ` and ${unread.length - 1} more` : ""}</span>}
       </span>
       <button type="button" className="btn btn-primary" onClick={openWatched}>Show</button>
       <button type="button" className="link-btn" aria-label="Dismiss new match alert" onClick={dismiss}>Dismiss</button>

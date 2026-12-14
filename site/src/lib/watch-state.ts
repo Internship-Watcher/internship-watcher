@@ -1,5 +1,7 @@
 // Pure state for the opt-in saved search watch. No I/O: storage and polling live in the client component.
 
+export type WatchCursor = { firstSeen: string; id: string };
+
 export type WatchHit = { id: string; firstSeen: string; company: string; title: string };
 
 /** One watch per account on this device. `query` is an internal feed href ("/" or "/?..."). */
@@ -9,6 +11,8 @@ export type Watch = {
   seen: string[];
   unread: WatchHit[];
   notify: boolean;
+  cursor?: WatchCursor | null;
+  unreadOverflow?: boolean;
 };
 
 export const SEEN_LIMIT = 500;
@@ -55,7 +59,9 @@ export function parseWatch(raw: string | null, normalize: (query: string) => str
     const startedAt = value.startedAt;
     if (!query || typeof startedAt !== "number" || !Number.isFinite(startedAt) || startedAt <= 0) return null;
     const seen = Array.isArray(value.seen) ? value.seen.filter((id): id is string => typeof id === "string").slice(-SEEN_LIMIT) : [];
-    return { query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true };
+    const cursorValue = value.cursor as Record<string, unknown> | null;
+    const cursor = cursorValue && typeof cursorValue.id === "string" && cursorValue.id.length <= 512 && typeof cursorValue.firstSeen === "string" && Number.isFinite(Date.parse(cursorValue.firstSeen)) ? { id: cursorValue.id, firstSeen: cursorValue.firstSeen } : null;
+    return { query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true };
   } catch {
     return null;
   }
@@ -72,6 +78,7 @@ export function recordHits(watch: Watch, hits: WatchHit[]): { watch: Watch; fres
       ...watch,
       seen: [...watch.seen, ...fresh.map(hit => hit.id)].slice(-SEEN_LIMIT),
       unread: [...fresh, ...watch.unread.filter(hit => !unreadIds.has(hit.id))].slice(0, UNREAD_LIMIT),
+      unreadOverflow: watch.unreadOverflow || fresh.length + watch.unread.filter(hit => !unreadIds.has(hit.id)).length > UNREAD_LIMIT,
     },
   };
 }

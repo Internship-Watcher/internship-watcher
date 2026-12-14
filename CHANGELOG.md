@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
+
 - Monitor the twice-daily website postings refresh for failures and 14-hour staleness, and correct the production rollout order.
 - Remove duplicate Cursor defaults, and match company keywords case-insensitively so mixed-case keywords such as "Anysphere" route jobs to the top channel.
 
