@@ -91,6 +91,15 @@ do $$ begin
   assert (select count(*) from public.user_job_events) = 0, 'B cannot see A''s history';
   assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Gamma}',
          'B gets the plain default list';
+  assert (select count(*) from public.posting_snapshot) = 1, 'signed-in users can read posting snapshot';
+  begin
+    update public.posting_snapshot set generated_ms = 2;
+    raise exception 'FAIL: signed-in user updated a posting snapshot';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.posting_snapshot;
+    raise exception 'FAIL: signed-in user deleted a posting snapshot';
+  exception when insufficient_privilege then null; end;
 end $$;
 update public.user_jobs set status = 'offer';   -- touches nothing: RLS hides A's rows
 
