@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { CompanyMark } from "@/components/feed/company-mark";
+import { trackerHref } from "@/lib/job-link";
 import { statuses } from "@/lib/utils";
 import type { ApplicationStatus } from "@/lib/database.types";
 import { HistoryPopover } from "./history-popover";
@@ -158,9 +159,10 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
           <tbody>{page.rows.map((row) => {
             const overdue = row.status === "applied" && !!row.followUpOn && row.followUpOn <= todayLocal();
             const saved = savedRows.includes(row.jobId);
+            const href = trackerHref(row.url);
             return <tr key={row.jobId}>
               <td className="tr-company" data-label="Company"><CompanyMark company={row.company} /><span className="tr-company-name">{row.company}</span></td>
-              <td className="tr-role" data-label="Role"><a href={row.url} target="_blank" rel="noopener noreferrer">{row.title}<span aria-hidden="true"> ↗</span></a></td>
+              <td className="tr-role" data-label="Role">{href ? <a href={href} target="_blank" rel="noopener noreferrer">{row.title}<span aria-hidden="true"> ↗</span></a> : row.title}</td>
               <td className="tr-status-cell" data-label="Status"><StatusPill disabled={!!busy} title={row.title} status={row.status} onChange={(status) => update(row, { status })} /></td>
               <td className="tr-date" data-label="Applied">{dateValue(row.appliedAt) && <time className="mono" dateTime={row.appliedAt ?? undefined}>{dateValue(row.appliedAt)}</time>}</td>
               <td className={`tr-date${overdue ? " tr-overdue" : ""}`} data-label="Follow up">{dateValue(row.followUpOn) && <time className="mono" dateTime={row.followUpOn ?? undefined}>{dateValue(row.followUpOn)}</time>}</td>

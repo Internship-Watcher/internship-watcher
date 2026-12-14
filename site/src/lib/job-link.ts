@@ -7,6 +7,11 @@ export function postingUrl(raw: string) {
   }
 }
 
+// Href for a stored posting link, or null when it is not a safe http(s) URL.
+export function trackerHref(raw: string) {
+  return postingUrl(raw)?.href ?? null;
+}
+
 // Aggregators sometimes link directly to a public board. Only recognize known
 // paths. The server constructs the API URL itself and never fetches this href.
 export function boardReference(id: string, href: string) {
