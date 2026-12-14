@@ -181,6 +181,24 @@ class ShortlinkResolverTests(unittest.TestCase):
         self.head.assert_called_once()
         self.assertEqual(jobs[0]['url'], SHORT)
 
+    def test_alias_hops_are_cached_by_their_own_ids_too(self):
+        self.head.side_effect = [self.response(302, '/alias'), self.response(302, TARGET)]
+        jobs = [self.job(), self.job('alias')]
+        self.resolve(jobs)
+        self.assertEqual(self.head.call_count, 2)
+        self.assertEqual([j['url'] for j in jobs], [TARGET, TARGET])
+        self.assertEqual(self.cache['links']['alias'], {'url': TARGET})
+
+    def test_budget_exhaustion_defers_instead_of_negative_caching_a_valid_id(self):
+        self.head.return_value = self.response(405)
+        self.get.return_value = self.response(302, TARGET)
+        jobs = [self.job()]
+        with patch('shortlinks.MAX_REQUESTS', 1):
+            self.resolve(jobs)
+        self.assertNotIn('1Im', self.cache['links'])
+        self.resolve(jobs)
+        self.assertEqual(jobs[0]['url'], TARGET)
+
     def test_unsafe_or_missing_targets_never_replace_shortlink(self):
         for target in (None, 'javascript:alert(1)', 'https://u:p@jobs.example/a',
                        'https://jobs.example:8443/a', 'https://jobs.example/a\n',
