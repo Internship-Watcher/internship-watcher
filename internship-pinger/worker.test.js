@@ -95,7 +95,7 @@ test("hourly gating uses the scheduled event time and is stateless", () => {
   ]), 2);
 });
 
-test("defaults to both repositories and dispatches each workflow on main", async () => {
+test("defaults to all targets and dispatches only the frequent workflows on main", async () => {
   const dispatched = [];
   globalThis.fetch = async (url, options) => {
     if (url.includes("/dispatches")) {
@@ -107,9 +107,9 @@ test("defaults to both repositories and dispatches each workflow on main", async
   };
   const result = await runScheduled({ scheduledTime: "2026-09-06T12:10:00.000Z" }, { GH_PAT: "token" });
   assert.deepEqual(result.problems, []);
-  assert.equal(DEFAULT_TARGETS.length, 2);
+  assert.equal(DEFAULT_TARGETS.length, 3);
   assert.deepEqual(dispatched.sort(), [
-    "https://api.github.com/repos/avyukthNarra/-internship-watcher/actions/workflows/pipeline.yml/dispatches",
+    "https://api.github.com/repos/Internship-Watcher/internship-watcher/actions/workflows/pipeline.yml/dispatches",
     "https://api.github.com/repos/avyukthNarra/internship-watcher-discord/actions/workflows/watch.yml/dispatches",
   ]);
 });
@@ -151,4 +151,72 @@ test("no valid targets is itself a problem", async () => {
   globalThis.fetch = async () => { throw new Error("should not be called"); };
   const result = await runScheduled({ scheduledTime: "2026-09-06T12:10:00.000Z" }, { TARGETS: "nope" });
   assert.equal(result.problems.length, 2);
+});
+
+test("alerts on the first pipeline freshness breach even between hourly reminders", async () => {
+  const alerts = [];
+  const env = { TARGETS: "Internship-Watcher/internship-watcher:pipeline.yml,avyukthNarra/internship-watcher-discord:watch.yml", DISCORD_WEBHOOK_URL: "https://discord.test/hook" };
+  let updated = "2026-12-07T19:10:45Z";
+  globalThis.fetch = async (url, options) => {
+    if (url.includes("discord.test")) alerts.push(JSON.parse(options.body).content);
+    if (options?.method === "POST") return new Response(null, { status: 204 });
+    return Response.json({ workflow_runs: url.includes("pipeline.yml")
+      ? [{ conclusion: "success", updated_at: updated }]
+      : [{ conclusion: "failure" }] });
+  };
+  const tick = (time) => runScheduled({ scheduledTime: Date.parse("2026-12-07T" + time + "Z") }, env);
+  await tick("19:30:00");
+  assert.equal(alerts.length, 0);
+  await tick("19:40:00");
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /pipeline.yml.*29 minutes old/);
+  assert.doesNotMatch(alerts[0], /watch.yml/);
+  await tick("19:50:00");
+  assert.equal(alerts.length, 1);
+  await tick("20:00:00");
+  assert.equal(alerts.length, 2);
+  assert.match(alerts[1], /watch.yml/);
+  assert.match(alerts[1], /pipeline.yml/);
+  updated = "2026-12-07T20:09:00Z";
+  const recovered = await tick("20:10:00");
+  assert.equal(recovered.problems.length, 1);
+  assert.equal(alerts.length, 2);
+});
+
+test("pipeline first-alert window includes 25 minutes and excludes 35 minutes", async () => {
+  const env = { TARGETS: DEFAULT_TARGETS[0], DISCORD_WEBHOOK_URL: "https://discord.test/hook" };
+  const scheduledTime = Date.parse("2026-12-07T19:40:00Z");
+  for (const [age, expected] of [[1499, 0], [1500, 1], [2099, 1], [2100, 0]]) {
+    let alerts = 0;
+    globalThis.fetch = async (url, options) => {
+      if (url.includes("discord.test")) alerts++;
+      if (options?.method === "POST") return new Response(null, { status: 204 });
+      return Response.json({ workflow_runs: [{
+        conclusion: "success", updated_at: new Date(scheduledTime - age * 1000).toISOString(),
+      }] });
+    };
+    await runScheduled({ scheduledTime }, env);
+    assert.equal(alerts, expected, "age in seconds: " + age);
+  }
+});
+
+
+test("postings is monitored without dispatch and uses a 14-hour freshness limit with TARGETS override", async () => {
+  const target = "Internship-Watcher/internship-watcher:postings.yml";
+  let run = { conclusion: "success", completed_at: "2026-09-05T22:01:00Z" };
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push(url);
+    if (url.includes("discord.test")) return new Response(null, { status: 204 });
+    assert.ok(!url.includes("/dispatches"));
+    return Response.json({ workflow_runs: [run] });
+  };
+  const env = { TARGETS: target, DISCORD_WEBHOOK_URL: "https://discord.test/hook" };
+  const tick = () => runScheduled({ scheduledTime: "2026-09-06T12:00:00Z" }, env);
+  assert.deepEqual((await tick()).problems, []);
+  run.completed_at = "2026-09-05T21:59:00Z";
+  assert.match((await tick()).problems[0], /postings.yml.*841 minutes old/);
+  run = { conclusion: "failure", html_url: "https://github.com/run/failed" };
+  assert.match((await tick()).problems[0], /postings.yml.*failure/);
+  assert.ok(calls.some((url) => url.includes("discord.test")));
 });

@@ -1,9 +1,8 @@
 """The website feed must show each job once and hide closed jobs.
 
 These run the real migrations on Postgres (the CI `db` job) and query the feed
-the same way the site does: the relation `site/src/app/page.tsx` selects from
-for the main feed, and the `top_jobs` function for the top-company feed, both
-as the `anon` role.
+the relation used by the public snapshot loader and the top_jobs function
+as the anon role. The website filters the public snapshot in memory.
 """
 import os
 import re
@@ -23,11 +22,12 @@ BOARD_URL = "https://boards.greenhouse.io/acme/jobs/123"
 
 
 def main_feed_relation():
-    """The table or view the site's main feed reads (page.tsx)."""
-    page = (ROOT / "site/src/app/page.tsx").read_text(encoding="utf-8")
-    match = re.search(r'supabase\.from\("(\w+)"\)\.select\("id,company,title', page)
+    """Locate the public listing query without confusing it with the company query."""
+    source = ROOT / "site/src/lib/public-feed.ts"
+    feed = source.read_text(encoding="utf-8")
+    match = re.search(r'\.from\("([a-z_]+)"\)\.select\(JOB_COLUMNS\b', feed)
     if not match:
-        raise AssertionError("could not find the main feed query in site/src/app/page.tsx")
+        raise AssertionError(f"could not find the public feed query in {source.name}")
     return match.group(1)
 
 
@@ -72,6 +72,32 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
+
+    def test_tracker_history_survives_switch_to_direct_board(self):
+        viewer = "00000000-0000-0000-0000-00000000000a"
+        other = "00000000-0000-0000-0000-00000000000b"
+        original = self.feed_copy["id"]
+        with psycopg.connect(TEST_URL) as conn:
+            conn.execute("insert into auth.users (id, email) values (%s, 'a@example.test'), (%s, 'b@example.test')",
+                         (viewer, other))
+            conn.execute("insert into public.user_jobs (user_id, job_id, notes) values (%s, %s, 'follow up'), (%s, %s, 'private')",
+                         (viewer, original, other, self.board_copy["id"]))
+            conn.execute("set role authenticated")
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (viewer,))
+            matches = conn.execute("""
+                select f.id, u.job_id from public.feed_jobs f
+                join public.jobs j on j.identity = f.identity
+                join public.user_jobs u on u.job_id = j.id
+                where f.id = %s
+            """, (self.board_copy["id"],)).fetchall()
+            self.assertEqual(matches, [(self.board_copy["id"], original)])
+            conn.execute("update public.user_jobs set status = 'applied' where job_id = %s and status = 'saved'",
+                         (matches[0][1],))
+            self.assertEqual(conn.execute("select job_id, status, notes from public.user_jobs").fetchall(),
+                             [(original, "applied", "follow up")])
+            events = conn.execute("select status from public.user_job_events where job_id = %s order by id",
+                                  (original,)).fetchall()
+            self.assertEqual(events, [("saved",), ("applied",)])
 
     def test_main_feed_shows_each_job_once_and_hides_closed(self):
         relation = main_feed_relation()
