@@ -1,0 +1,9 @@
+{
+  "name": "status-page",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "preview": "node build-preview.js"
+  }
+}

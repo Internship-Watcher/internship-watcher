@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-14T18:00:00Z",
+  "components": [
+    {"id": "pipeline", "name": "Pipeline (pipeline.yml)", "state": "operational", "last_run_at": "2026-12-14T17:52:00Z", "last_success_at": "2026-12-14T17:52:00Z", "detail": "Last run succeeded"},
+    {"id": "discord-bot", "name": "Discord bot (watch.yml)", "state": "operational", "last_run_at": "2026-12-14T17:55:00Z", "last_success_at": "2026-12-14T17:55:00Z"},
+    {"id": "postings", "name": "Postings refresh", "state": "degraded", "last_run_at": "2026-12-14T09:01:00Z", "last_success_at": "2026-12-13T21:00:00Z", "detail": "Latest run failed"},
+    {"id": "pinger", "name": "Cloudflare pinger", "state": "operational", "last_run_at": "2026-12-14T17:50:00Z", "last_success_at": "2026-12-14T17:50:00Z"},
+    {"id": "workday-laptop", "name": "Workday laptop", "state": "outage", "last_run_at": "2026-12-14T10:20:00Z", "last_success_at": "2026-12-14T10:20:00Z", "detail": "No heartbeat for 7 hours"}
+  ],
+  "days": {
+    "pipeline": ["operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","degraded","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational"],
+    "discord-bot": ["operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational"],
+    "postings": ["operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","degraded"],
+    "pinger": ["operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational"],
+    "workday-laptop": ["operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","unknown","unknown","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","operational","outage"]
+  },
+  "sources": {"ok": 118, "total": 121, "failing": ["Example Co (greenhouse)", "Other Co (lever)", "Third Co (ashby)"]},
+  "incidents": {
+    "open": [{"id": "inc-42", "component": "workday-laptop", "title": "Workday laptop heartbeat missing", "started_at": "2026-12-14T11:00:00Z"}],
+    "recent": [{"id": "inc-41", "component": "pipeline", "title": "Pipeline run failed", "started_at": "2026-12-04T03:10:00Z", "resolved_at": "2026-12-04T03:40:00Z"}]
+  }
+}
