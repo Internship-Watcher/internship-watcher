@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardReference, postingUrl } from "./job-link.ts";
+import { boardReference, postingUrl, trackerHref } from "./job-link.ts";
 import { descriptionText, loadDescription } from "./job-description.ts";
 
 const uuid = "fb2168b2-a1a5-4c79-b611-43b043ae994c";
@@ -87,4 +87,11 @@ test("individual detail endpoints use only verified IDs and return plain text", 
   assert.equal(await loadDescription(smart), "Data\n\nSQL");
   assert.equal(await loadDescription({ ...smart, job: "124" }), "");
   assert.equal(boardReference("simplify:1", `https://jobs.ashbyhq.com/persona.ai/${uuid}`)?.board, "persona.ai");
+});
+
+test("tracker links use the same URL check as the feed", () => {
+  assert.equal(trackerHref("javascript:alert(1)"), null);
+  assert.equal(trackerHref("ftp://example.org/job"), null);
+  assert.equal(trackerHref("https://user:pw@example.org/job"), null);
+  assert.equal(trackerHref("https://example.org/job?x=1"), "https://example.org/job?x=1");
 });

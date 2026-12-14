@@ -8,6 +8,12 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
+- Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
+
+- Monitor the twice-daily website postings refresh for failures and 14-hour staleness, and correct the production rollout order.
+- Remove duplicate Cursor defaults, and match company keywords case-insensitively so mixed-case keywords such as "Anysphere" route jobs to the top channel.
+
 - Detect the local time zone without refreshing the feed, so a first-visit filter click is not lost.
 - Empty Latest searches suggest the shortest wider time window or another degree level with matches, preserving other filters and showing counts.
 - State-name searches recognize two-word US states and compact city/state pairs, and no longer mistake “Canada” for a CA suffix.

@@ -2,7 +2,7 @@
 
 ## PR #29 · INTRN release handoff · December 11, 2026
 
-[Review the combined changes](https://github.com/avyukthNarra/-internship-watcher/pull/29) from `frontend-redesign` into `main`. This branch includes the website, board coverage and pipeline alert changes. Shared posting refresh requires migration `20261213000000_posting_snapshot.sql`. Merging and production deployment are separate steps.
+[Review the combined changes](https://github.com/Internship-Watcher/internship-watcher/pull/29) from `frontend-redesign` into `main`. This branch includes the website, board coverage and pipeline alert changes. Shared posting refresh requires migration `20261213000000_posting_snapshot.sql`. Merging and production deployment are separate steps.
 
 ### What changed
 
@@ -15,7 +15,7 @@
 ### Rollout and verification
 
 1. Follow [site setup](site/README.md) for Node, Supabase and OAuth return URLs. Run `npm ci` from `site/`. Generate the posting and status files with `npm run index:postings`. These generated files and credentials stay out of Git.
-2. For production follow [shared refresh setup](site/README.md#production-refresh-for-vercel-and-other-immutable-deployments): migrate, run Refresh website postings on main, verify the public snapshot with `npm run verify:postings`, then set `POSTING_INDEX_SOURCE=supabase` and deploy. The installed macOS LaunchAgent runs only on the development Mac. After 48 hours without a refresh, posting filters disappear and aggregate status files expire.
+2. For production follow [shared refresh setup](site/README.md#production-refresh-for-vercel-and-other-immutable-deployments): apply both migrations before merging (if the host deploys `main` automatically, the site must not go live without its tables), then merge to main, run Refresh website postings on main, run `npm run verify:postings` from `site/`, then set `POSTING_INDEX_SOURCE=supabase` and redeploy. The installed macOS LaunchAgent runs only on the development Mac. After 48 hours without a refresh, posting filters disappear and aggregate status files expire.
 3. Run `npm test`, `npm run lint`, `npx tsc --noEmit` and `npm run build` in `site/`. With a production preview running, run `npm run test:feed` against it. Check Google sign-in from a filtered URL, a save and reload, and For you with a test account before a public rollout.
 4. Review the next pipeline run after merge. The alert change takes effect when the Cloudflare Worker is deployed. Confirm the alert destination before deployment. No Worker deployment or production account writes were part of PR preparation.
 
