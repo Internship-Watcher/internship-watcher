@@ -10,8 +10,8 @@ By default it monitors these targets:
 
 | Target | Purpose |
 | --- | --- |
-| `avyukthNarra/-internship-watcher:pipeline.yml` | Supabase pipeline (website data) |
-| `avyukthNarra/-internship-watcher:postings.yml` | Website posting snapshot refresh (monitor only) |
+| `Internship-Watcher/internship-watcher:pipeline.yml` | Supabase pipeline (website data) |
+| `Internship-Watcher/internship-watcher:postings.yml` | Website posting snapshot refresh (monitor only) |
 | `avyukthNarra/internship-watcher-discord:watch.yml` | Legacy Discord bot |
 
 Override the list with the `TARGETS` variable: comma-separated
@@ -48,7 +48,7 @@ wrangler deploy
 that alert delivery was skipped. Delete any old `REPO` variable in the
 Cloudflare dashboard (Worker → Settings → Variables), or the defaults above are
 replaced by that single repository. An existing `TARGETS` override must include
-`avyukthNarra/-internship-watcher:postings.yml` to monitor the refresh. No HTTP route is required; the cron trigger in
+`Internship-Watcher/internship-watcher:postings.yml` to monitor the refresh. No HTTP route is required; the cron trigger in
 `wrangler.toml` runs it every ten minutes.
 
 Run the local tests with:

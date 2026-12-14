@@ -2,7 +2,7 @@
 
 ## PR #29 · INTRN release handoff · December 11, 2026
 
-[Review the combined changes](https://github.com/avyukthNarra/-internship-watcher/pull/29) from `frontend-redesign` into `main`. This branch includes the website, board coverage and pipeline alert changes. Shared posting refresh requires migration `20261213000000_posting_snapshot.sql`. Merging and production deployment are separate steps.
+[Review the combined changes](https://github.com/Internship-Watcher/internship-watcher/pull/29) from `frontend-redesign` into `main`. This branch includes the website, board coverage and pipeline alert changes. Shared posting refresh requires migration `20261213000000_posting_snapshot.sql`. Merging and production deployment are separate steps.
 
 ### What changed
 

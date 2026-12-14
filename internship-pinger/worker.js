@@ -1,10 +1,10 @@
-const DEFAULT_REPO = "avyukthNarra/-internship-watcher";
+const DEFAULT_REPO = "Internship-Watcher/internship-watcher";
 const WORKFLOW = "watch.yml";
 // Each target is "owner/repo:workflow.yml". The posting refresh is monitored
 // on its own schedule; other targets are dispatched on each tick.
 const DEFAULT_TARGETS = [
-  "avyukthNarra/-internship-watcher:pipeline.yml",
-  "avyukthNarra/-internship-watcher:postings.yml",
+  "Internship-Watcher/internship-watcher:pipeline.yml",
+  "Internship-Watcher/internship-watcher:postings.yml",
   "avyukthNarra/internship-watcher-discord:watch.yml",
 ];
 // Owner, repo and workflow file names; none may start with "." (no path traversal).

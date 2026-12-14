@@ -5,14 +5,14 @@ The laptop needs Python, Git, this public code, and the Supabase session-pooler 
 1. Install Python 3.12 from python.org (enable the Python launcher) and Git for Windows from git-scm.com. Open PowerShell and check `py -3.12 --version` and `git --version`.
 2. Clone the watcher and install its dependencies:
    ```powershell
-   git clone https://github.com/avyukthNarra/-internship-watcher.git
-   py -3.12 -m pip install -r .\-internship-watcher\requirements.txt
+   git clone https://github.com/Internship-Watcher/internship-watcher.git
+   py -3.12 -m pip install -r .\internship-watcher\requirements.txt
    ```
 3. Add the session-pooler URL for the restricted `workday_laptop` role as the user environment variable `WORKDAY_DATABASE_URL`. Use Start → **Edit environment variables for your account** → **New**; do not enter the URL in a PowerShell command. The URL has the form `postgresql://workday_laptop.<project-ref>:<password>@<session-pooler-host>:5432/postgres`. Keep the role password private.
 4. Set Windows power settings to **never sleep while plugged in** and set closing the lid to **do nothing** on AC. In Dell Power Manager or My Dell, select **Primarily AC Use** for battery charging if available. Keep the laptop plugged in and connected to home Wi-Fi.
 5. Test the Supabase write and install the scheduled task (no watcher notification secrets required):
    ```powershell
-   cd .\-internship-watcher
+   cd .\internship-watcher
    py -3.12 workday_fetch.py --dry-run
    py -3.12 workday_fetch.py --db --workers 1
    .\laptop\run_workday.ps1

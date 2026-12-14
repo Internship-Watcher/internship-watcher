@@ -109,7 +109,7 @@ test("defaults to all targets and dispatches only the frequent workflows on main
   assert.deepEqual(result.problems, []);
   assert.equal(DEFAULT_TARGETS.length, 3);
   assert.deepEqual(dispatched.sort(), [
-    "https://api.github.com/repos/avyukthNarra/-internship-watcher/actions/workflows/pipeline.yml/dispatches",
+    "https://api.github.com/repos/Internship-Watcher/internship-watcher/actions/workflows/pipeline.yml/dispatches",
     "https://api.github.com/repos/avyukthNarra/internship-watcher-discord/actions/workflows/watch.yml/dispatches",
   ]);
 });
@@ -155,7 +155,7 @@ test("no valid targets is itself a problem", async () => {
 
 test("alerts on the first pipeline freshness breach even between hourly reminders", async () => {
   const alerts = [];
-  const env = { TARGETS: "avyukthNarra/-internship-watcher:pipeline.yml,avyukthNarra/internship-watcher-discord:watch.yml", DISCORD_WEBHOOK_URL: "https://discord.test/hook" };
+  const env = { TARGETS: "Internship-Watcher/internship-watcher:pipeline.yml,avyukthNarra/internship-watcher-discord:watch.yml", DISCORD_WEBHOOK_URL: "https://discord.test/hook" };
   let updated = "2026-12-07T19:10:45Z";
   globalThis.fetch = async (url, options) => {
     if (url.includes("discord.test")) alerts.push(JSON.parse(options.body).content);
@@ -202,7 +202,7 @@ test("pipeline first-alert window includes 25 minutes and excludes 35 minutes", 
 
 
 test("postings is monitored without dispatch and uses a 14-hour freshness limit with TARGETS override", async () => {
-  const target = "avyukthNarra/-internship-watcher:postings.yml";
+  const target = "Internship-Watcher/internship-watcher:postings.yml";
   let run = { conclusion: "success", completed_at: "2026-09-05T22:01:00Z" };
   const calls = [];
   globalThis.fetch = async (url, options) => {
