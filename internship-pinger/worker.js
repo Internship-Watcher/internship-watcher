@@ -1,3 +1,5 @@
+import { heartbeat } from "./heartbeat.js";
+
 const DEFAULT_REPO = "Internship-Watcher/internship-watcher";
 const WORKFLOW = "watch.yml";
 // Each target is "owner/repo:workflow.yml". The posting refresh is monitored
@@ -170,10 +172,10 @@ async function checkTarget(target, headers, now) {
       }
     }
   }
-  return { problems, firstStaleAlert };
+  return { problems, firstStaleAlert, checkFailed: Boolean(dispatchProblem || result.error) };
 }
 
-export async function runScheduled(event, env = {}) {
+async function checkScheduled(event, env) {
   const headers = githubHeaders(env);
   const reminder = isHourlyReminder(event?.scheduledTime ?? new Date().toISOString());
   const now = scheduledTimestamp(event?.scheduledTime ?? Date.now());
@@ -186,10 +188,22 @@ export async function runScheduled(event, env = {}) {
   for (const result of results) problems.push(...result.problems);
 
   const alerts = reminder ? problems : results.map((result) => result.firstStaleAlert).filter(Boolean);
-  if (alerts.length) {
-    await deliverAlert(env, alerts.join("\n"));
+  const delivered = !alerts.length || await deliverAlert(env, alerts.join("\n"));
+  const checkFailed = invalid.length > 0 || !targets.length || results.some((result) => result.checkFailed);
+  return { result: { reminder, problems, targets: targets.map((target) => target.label) },
+    failure: !delivered ? "Alert delivery failed" : checkFailed ? "Target dispatch or check failed" : "" };
+}
+
+export async function runScheduled(event, env = {}) {
+  await heartbeat(env.HEALTHCHECK_URL, "start");
+  try {
+    const { result, failure } = await checkScheduled(event, env);
+    await heartbeat(env.HEALTHCHECK_URL, failure ? "fail" : "success", failure);
+    return result;
+  } catch (error) {
+    await heartbeat(env.HEALTHCHECK_URL, "fail", "Worker tick failed");
+    throw error;
   }
-  return { reminder, problems, targets: targets.map((target) => target.label) };
 }
 
 export { DEFAULT_REPO, DEFAULT_TARGETS, WORKFLOW, STALE_AFTER_MS, isHourlyReminder, failureStreak, parseTargets };

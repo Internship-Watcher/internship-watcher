@@ -286,3 +286,20 @@ test("heartbeat request failures do not throw or prevent checks", async () => {
   assert.deepEqual(result.problems, []);
   assert.equal(githubCalls, 2);
 });
+
+test("a stalled heartbeat times out and the tick continues", async () => {
+  let signal;
+  let githubCalls = 0;
+  globalThis.fetch = async (url, options) => {
+    if (url.includes("healthcheck.test")) {
+      if (url.endsWith("/start")) { signal = options.signal; return new Promise(() => {}); }
+      return new Response("OK");
+    }
+    githubCalls++;
+    if (url.includes("dispatches")) return new Response(null, { status: 204 });
+    return Response.json({ workflow_runs: [{ conclusion: "success", completed_at: "2026-09-06T12:05:00Z" }] });
+  };
+  await runScheduled({ scheduledTime: "2026-09-06T12:10:00Z" }, { ...ONE, HEALTHCHECK_URL: "https://healthcheck.test/ping" });
+  assert.equal(githubCalls, 2);
+  assert.equal(signal.aborted, true);
+});

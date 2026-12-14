@@ -31,6 +31,21 @@ problems together, including stale pipelines, the posting refresh older than
 send only the early pipeline warning. The worker is stateless, so a missed
 tick can skip the early warning and a redelivered event can repeat it.
 
+## Independent Worker heartbeat
+
+Create a healthchecks.io check with a **10-minute period** and **20-minute grace**,
+then configure email integrations for Sai and Avy. Store its private ping URL as
+the Worker secret `HEALTHCHECK_URL` using `wrangler secret put HEALTHCHECK_URL`.
+Do not commit or share the URL. If the secret is unset, heartbeat requests are disabled.
+
+Each tick sends a start ping, followed by success after dispatches, checks, and
+any required Discord alert delivery succeed. A dispatch, check, or delivery
+failure sends a failure ping. Heartbeat requests have a short timeout; failed
+pings do not interrupt the Worker, and a missing heartbeat can alert after the
+grace period. A successful heartbeat confirms the monitor ran and delivered any
+required alert, not that every monitored workflow is healthy. Verify the email
+destinations and missed-heartbeat alert after configuring the check.
+
 ## Deploy
 
 Install and authenticate Wrangler, then run these commands from this directory:
