@@ -11,7 +11,11 @@ export function pageWatchHits(hits: WatchHit[], since: number, cursor: WatchCurs
     if (cursor) return time > Date.parse(cursor.firstSeen) || (time === Date.parse(cursor.firstSeen) && hit.id > cursor.id);
     return time > since;
   }).sort((a, b) => Date.parse(a.firstSeen) - Date.parse(b.firstSeen) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return { hits: sorted.slice(0, LIMIT), more: sorted.length > LIMIT };
+  const newest = sorted.at(-1);
+  // The newest match lets a new watch start after everything this snapshot holds, rather than at
+  // the server clock, which can run ahead of a cached snapshot and skip jobs it has not loaded yet.
+  const tip: WatchCursor | null = newest ? { firstSeen: newest.firstSeen, id: newest.id } : null;
+  return { hits: sorted.slice(0, LIMIT), more: sorted.length > LIMIT, tip };
 }
 
 export async function checkWatchBatch(watch: Watch, fetchPage: (cursor: WatchCursor | null) => Promise<{ hits: WatchHit[]; more: boolean }>) {

@@ -55,8 +55,8 @@ export async function GET(request: NextRequest) {
       now, topCompanies: personal ?? snapshot.companies, closed: feedIndex?.closed, listings: feedIndex?.index?.jobs, lastVisit: null,
     });
     const all: WatchHit[] = jobs.map(job => ({ id: job.id, company: job.company, title: job.title, firstSeen: job.first_seen }));
-    const { hits, more } = pageWatchHits(all, since, cursor);
-    return Response.json({ now, since, hits, more }, { headers });
+    const { hits, more, tip } = pageWatchHits(all, since, cursor);
+    return Response.json({ now, since, hits, more, tip }, { headers });
   } catch {
     return new Response(null, { status: 503, headers });
   }

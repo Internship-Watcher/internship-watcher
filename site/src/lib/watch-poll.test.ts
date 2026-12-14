@@ -36,3 +36,22 @@ test('clears read hits for the watched query regardless of posted window', () =>
   assert.equal(second.fresh.length, 150);
   assert.equal((await checkWatchBatch(second.watch, fetchPage)).fresh.length, 0);
 });
+
+test('matches arriving between checks are all surfaced exactly once', async () => {
+  const later = Array.from({ length: 100 }, (_, i) => ({ ...hits[0], id: `n${String(i).padStart(3, '0')}`, firstSeen: new Date(t0 + 60_000 + i).toISOString() }));
+  let live = hits.slice(0, 50);
+  const fetchPage = async (cursor: { firstSeen: string; id: string } | null) => pageWatchHits(live, t0, cursor);
+  const first = await checkWatchBatch(startWatch('/', t0, [], false, false), fetchPage);
+  live = [...live, ...later];
+  const second = await checkWatchBatch(first.watch, fetchPage);
+  const ids = [...first.fresh, ...second.fresh].map(hit => hit.id);
+  assert.equal(ids.length, 150);
+  assert.equal(new Set(ids).size, 150);
+});
+
+test('a page reports the newest match so a baseline cursor never skips past unloaded jobs', () => {
+  const page = pageWatchHits(hits, t0, null);
+  assert.equal(page.more, true);
+  assert.deepEqual(page.tip, { firstSeen: hits[149].firstSeen, id: hits[149].id });
+  assert.equal(pageWatchHits([], t0, null).tip, null);
+});

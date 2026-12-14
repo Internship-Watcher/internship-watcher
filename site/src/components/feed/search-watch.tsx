@@ -38,8 +38,9 @@ function watchUrl(query: string, since: number | null, cursor?: WatchCursor | nu
 async function fetchHits(url: string, signal: AbortSignal) {
   const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
   if (!response.ok) throw new Error("Watch check unavailable");
-  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown };
-  return { now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true };
+  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown };
+  const tip = cleanHits([body.tip])[0];
+  return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true };
 }
 
 /** One check. Hits are only recorded after a successful response for the still-current watch. */
@@ -163,14 +164,14 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
     setStartFailed(false);
     const previous = readWatch(account);
     try {
-      const { since, hits, more, now } = await fetchHits(watchUrl(query, null), AbortSignal.timeout(TIMEOUT));
+      const { since, hits, more, tip } = await fetchHits(watchUrl(query, null), AbortSignal.timeout(TIMEOUT));
       if (!Number.isFinite(since) || since <= 0) throw new Error("Invalid watch baseline");
       // Desktop alerts carry over to a replacement watch only while the browser still allows them.
       const notify = Boolean(previous?.notify) && readPermission() === "granted";
       markPolled(account, Date.now());
       const baseline = startWatch(query, since, hits, false, notify);
       const last = hits.at(-1);
-      baseline.cursor = more && Number.isFinite(now) ? { firstSeen: new Date(now).toISOString(), id: "\uffff" } : last ? { firstSeen: last.firstSeen, id: last.id } : null;
+      baseline.cursor = more && tip ? tip : last ? { firstSeen: last.firstSeen, id: last.id } : null;
       writeWatch(account, baseline);
     } catch {
       setStartFailed(true);
