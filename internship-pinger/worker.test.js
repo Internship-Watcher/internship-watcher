@@ -244,3 +244,86 @@ test("missing or stale pipeline health is explicit; unavailable health never cle
   h.fresh(60); await h.tick(60); h.fresh(70); await h.tick(70);
   assert.ok(!h.messages.some((m) => m.includes("All clear") && m.includes("board")));
 });
+
+test("timed-out webhook retries the same durable event ID without exposing exception text", async () => {
+  const h = harness(); h.dispatchStatus = 500; h.discordStatus = "timeout";
+  await h.tick(); await h.tick(10);
+  const first = h.messages[0];
+  h.discordStatus = 204;
+  await h.tick(20);
+  assert.equal(h.messages[1], first);
+  assert.ok(!h.messages.join("\n").includes("secret URL"));
+});
+
+test("failed all-clear delivery retries once successfully, and later incidents alert again", async () => {
+  const h = harness(); h.dispatchStatus = 500;
+  await h.tick(); await h.tick(10);
+  h.dispatchStatus = 204;
+  await h.tick(20);
+  h.discordStatus = 503; h.fresh(30); await h.tick(30);
+  assert.match(h.messages.at(-1), /All clear/);
+  const recovery = h.messages.at(-1);
+  h.restart(); h.discordStatus = 204; h.fresh(40); await h.tick(40);
+  assert.equal(h.messages.at(-1), recovery);
+  const count = h.messages.length;
+  h.dispatchStatus = 500; h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
+  assert.equal(h.messages.length, count + 1);
+  assert.match(h.messages.at(-1), /^Alert/);
+});
+
+test("a failure aging out of history remains open until a later successful run", async () => {
+  const h = harness({ TARGETS: "a/b:test.yml", TARGET_CONFIG: "{}" });
+  h.runs = [run(2, { conclusion: "failure" })];
+  await h.tick(); await h.tick(10);
+  h.runs = [];
+  await h.tick(24 * 60 + 10); await h.tick(24 * 60 + 20);
+  assert.ok(!h.messages.some((m) => m.includes("All clear")));
+  h.fresh(24 * 60 + 30); await h.tick(24 * 60 + 30);
+  h.fresh(24 * 60 + 40); await h.tick(24 * 60 + 40);
+  assert.equal(h.messages.filter((m) => m.includes("All clear")).length, 1);
+});
+
+test("a transient unhealthy tick before confirmation does not create a recovery message", async () => {
+  const h = harness(); h.dispatchStatus = 500;
+  await h.tick(); h.dispatchStatus = 204;
+  await h.tick(10); await h.tick(20);
+  assert.deepEqual(h.messages, []);
+});
+
+test("skipped individual source outages are monitored but normal throttle is not", async () => {
+  const h = harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
+  await health(h, { blocked: { ok: false, skipped: true, unavailable_since: (BASE - 5 * 60 * MIN) / 1000 },
+    throttle: { ok: false, skipped: true },
+    grace: { ok: false, failing_since: (BASE - 5 * 60 * MIN + 1) / 1000 } });
+  const first = await h.tick();
+  assert.ok(first.problems.some((m) => m.includes("blocked")));
+  assert.ok(!first.problems.some((m) => m.includes("throttle") || m.includes("grace")));
+  await h.tick(10);
+  assert.ok(h.messages.some((m) => m.includes("blocked")));
+  assert.ok(!h.messages.some((m) => m.includes("throttle")));
+});
+
+test("health intake rejects invalid source records and future snapshots", async () => {
+  const h = harness({ PIPELINE_HEALTH_TOKEN: "test-health-token" });
+  assert.equal((await health(h, { board: null })).status, 400);
+  assert.equal((await health(h, {})).status, 400);
+  assert.equal((await health(h, { board: { ok: true } }, Date.now() + 10 * MIN)).status, 400);
+});
+
+test("out-of-order ticks do not replay dispatches or change persisted time", async () => {
+  const h = harness();
+  await h.tick(20); await h.tick(10);
+  assert.equal(h.requests.filter((u) => u.includes("dispatches")).length, 1);
+  assert.equal(h.data.get("state").lastTick, BASE + 20 * MIN);
+});
+
+test("a laptop outage cannot falsely recover an already down Workday board", async () => {
+  const h = harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
+  const board = "https://example.wd5.myworkdayjobs.com/wday/cxs/example/jobs";
+  await health(h, { [board]: { ok: false, unavailable_since: (BASE - 5 * 60 * MIN) / 1000, skipped: true } });
+  await h.tick(); await h.tick(10);
+  await health(h, { [board]: { ok: false, skipped: true },
+    "workday:laptop-results": { ok: false, skipped: true, laptop_unavailable_since: (BASE + 20 * MIN) / 1000 } }, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.ok(!h.messages.some((m) => m.includes("All clear") && m.includes(board)));
+});
