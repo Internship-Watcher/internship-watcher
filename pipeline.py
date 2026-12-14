@@ -48,11 +48,18 @@ def main():
                 and watcher.SOURCE_HEALTH.get(
                     watcher.board_url(company["ats"], watcher.company_board(company)), {}
                 ).get("ok")
+                and not watcher.SOURCE_HEALTH.get(
+                    watcher.board_url(company["ats"], watcher.company_board(company)), {}
+                ).get("truncated")
                 for company in cfg.get("companies", [])
             )
         }
         board_seen_ids = {job["id"] for board in boards.values() for job in board}
         db.close_missing_jobs(board_sources_ok, board_seen_ids, now)
+        removed = {job_id for job_id, status in getattr(all_jobs, "workday_checks", {}).items()
+                   if status == "removed"}
+        if removed:
+            db.close_confirmed_workday_jobs(removed, board_seen_ids, now, all_jobs.workday_checked_at)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
@@ -68,7 +75,7 @@ def main():
     )
     source_records = {
         # skipped/last_attempt/retry_at keep the Workday hourly throttle and block cooldown working.
-        url: {key: record[key] for key in ("ok", "error", "failing_since", "skipped", "last_attempt", "retry_at")
+        url: {key: record[key] for key in ("ok", "error", "failing_since", "skipped", "last_attempt", "retry_at", "truncated")
               if key in record}
         for url, record in health["sources"].items()
     }
