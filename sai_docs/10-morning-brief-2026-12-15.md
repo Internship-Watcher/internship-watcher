@@ -69,7 +69,7 @@ The two new tables, `posting_snapshot` and `recommendation_dismissals`, apply in
 - Dismissals are isolated per user.
 - If the site deploys before the database changes, it falls back without crashing.
 
-A Codex agent was applying them to a throwaway Postgres and adding a `posting_snapshot` access test to `rls_test.sql`. Its report goes in `reports-2026-12-14/db-report.md` when it finishes.
+A Codex agent was applying them to a throwaway Postgres and adding a `posting_snapshot` access test to `rls_test.sql`. **Not finished.** I stopped the agent at night: it was about to compile Postgres from source. Its run of the 56 non-database Python tests showed 9 import errors, all `No module named 'requests'` in its throwaway Python. That was a setup problem, not real failures. PR #29's `db` check on GitHub (migrations plus `rls_test.sql` on Postgres 17) already passes. **Still to do:** add the `posting_snapshot` read-only test to `rls_test.sql`. Put it in a PR and GitHub's `db` check runs it, so no local Postgres is needed.
 
 ### A6. Morning steps for PR #29
 
