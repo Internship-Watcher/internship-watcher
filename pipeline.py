@@ -5,6 +5,9 @@ import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import requests
 
 import db
 import state_db
@@ -14,6 +17,45 @@ from source_health import build_health, health_exit_code
 
 
 CONFIG_PATH = Path(__file__).with_name("config.json")
+
+
+def publish_monitor_health(health):
+    """Send only source status/timestamps, never jobs, error bodies or credentials.
+
+    Unconfigured local runs keep working. Partial configuration or failed delivery
+    is a pipeline failure; the Worker also detects absence of fresh snapshots.
+    """
+    url = os.environ.get("PIPELINE_HEALTH_URL", "")
+    token = os.environ.get("PIPELINE_HEALTH_TOKEN", "")
+    if not url and not token:
+        return True
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        print("Monitor health handoff URL is invalid.", file=sys.stderr)
+        return False
+    if not url or not token or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        print("Monitor health handoff is not configured correctly (HTTPS URL and token required).", file=sys.stderr)
+        return False
+    fields = ("ok", "skipped", "failing_since", "laptop_unavailable_since", "unavailable_since")
+    payload = {
+        "last_completed_scan": health.get("last_completed_scan"),
+        "sources": {source: {key: record[key] for key in fields if key in record}
+                    for source, record in health.get("sources", {}).items()},
+    }
+    for attempt in range(3):
+        try:
+            response = requests.post(url, json=payload, headers={"Authorization": f"Bearer {token}"},
+                                     timeout=20, allow_redirects=False)
+            # An older concurrent scan cannot replace a newer snapshot.
+            if 200 <= response.status_code < 300 or response.status_code == 409:
+                return True
+        except (requests.RequestException, OSError):
+            pass  # Exception strings can contain the URL or authentication details.
+        if attempt < 2:
+            time.sleep(2 ** attempt)
+    print("Monitor health handoff failed after 3 attempts.", file=sys.stderr)
+    return False
 
 
 def main():
@@ -69,7 +111,7 @@ def main():
     source_records = {
         # skipped/last_attempt/retry_at keep the Workday hourly throttle and block cooldown working.
         url: {key: record[key] for key in ("ok", "error", "failing_since", "skipped", "last_attempt", "retry_at",
-                                           "laptop_unavailable_since", "alert_only")
+                                           "laptop_unavailable_since", "alert_only", "unavailable_since")
               if key in record}
         for url, record in health["sources"].items()
     }
@@ -98,7 +140,8 @@ def main():
             print(f"  SKIPPED: {url} — {record.get('error', 'skipped')}")
         elif not record.get("ok"):
             print(f"  FAILED: {url} — {record.get('error', 'unknown error')}")
-    return health_exit_code(health)
+    monitor_ok = publish_monitor_health(health_doc)
+    return health_exit_code(health) or int(not monitor_ok)
 
 
 if __name__ == "__main__":

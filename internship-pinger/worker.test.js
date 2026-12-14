@@ -327,3 +327,38 @@ test("a laptop outage cannot falsely recover an already down Workday board", asy
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
   assert.ok(!h.messages.some((m) => m.includes("All clear") && m.includes(board)));
 });
+
+test("source recovery sends one all-clear and source health deadline includes exactly 30 minutes", async () => {
+  const h = harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
+  await health(h, { board: { ok: false, failing_since: (BASE - 5 * 60 * MIN) / 1000 } });
+  await h.tick(); await h.tick(10);
+  await health(h, { board: { ok: true } }, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.equal(h.messages.filter((m) => m.includes("All clear") && m.includes("board")).length, 1);
+  h.fresh(49); assert.ok(!(await h.tick(49)).problems.some((p) => p.includes("health summary")));
+  h.fresh(50); assert.ok((await h.tick(50)).problems.some((p) => p.includes("health summary")));
+});
+
+test("a run rerun with a new attempt gets its own confirmed failure alert", async () => {
+  const h = harness({ TARGETS: "a/b:test.yml", TARGET_CONFIG: "{}" });
+  h.runs = [run(2, { conclusion: "failure" })];
+  await h.tick(); await h.tick(10);
+  h.runs = [run(2, { conclusion: "failure", run_attempt: 2 })];
+  await h.tick(20); await h.tick(30);
+  assert.equal(h.messages.filter((m) => m.startsWith("Alert")).length, 2);
+});
+
+test("missing webhook never drops due notifications", async () => {
+  const h = harness({ DISCORD_WEBHOOK_URL: "" }); h.dispatchStatus = 500;
+  await h.tick();
+  assert.equal((await h.tick(10)).deliveryOk, false);
+  assert.equal(Object.values(h.data.get("state").incidents).flatMap((i) => i.outbox).length, 1);
+  h.env.DISCORD_WEBHOOK_URL = "https://discord.test/hook";
+  await h.tick(20);
+  assert.equal(h.messages.length, 1);
+});
+
+test("unknown timestamps are monitor check failures, not successful monitoring", async () => {
+  const h = harness(); h.runs = [run(1, { created_at: null, updated_at: null })];
+  assert.equal((await h.tick()).monitorOk, false);
+});

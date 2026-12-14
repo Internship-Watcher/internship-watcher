@@ -2,7 +2,7 @@
 
 SOURCE_ALERT_AFTER = 5 * 3600
 LAPTOP_RESULTS_ALERT_AFTER = 12 * 3600
-# One dead board gets a GitHub issue, not a failed run. Either limit counts as a broad outage.
+# Individual failures are monitored separately, not necessarily failed runs. Either limit counts as a broad outage.
 MAX_STALE_SOURCES = 5
 BROAD_OUTAGE_FRACTION = 0.10  # stale share of sources that counts as an outage
 
@@ -20,6 +20,14 @@ def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
                 source["failing_since"] = unavailable_since
             else:
                 source["skipped"] = True
+        # Expected hourly throttling is not downtime. Other skipped boards
+        # (blocked or absent from laptop results) still need individual monitoring,
+        # without turning a partial outage into a failed pipeline run.
+        if source.get("skipped") and source.get("error") != "Workday hourly throttle":
+            source["unavailable_since"] = (source.get("unavailable_since")
+                                           or previous_sources.get(url, {}).get("unavailable_since") or now)
+        elif source.get("ok"):
+            source.pop("unavailable_since", None)
         if source.get("skipped"):
             source.pop("failing_since", None)
             if previous_sources.get(url, {}).get("issue"):

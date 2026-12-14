@@ -1,7 +1,16 @@
 name = "internship-pinger"
 main = "worker.js"
 compatibility_date = "2026-07-01"
-workers_dev = false
+workers_dev = true # Authenticated POST /health only; no public health read endpoint.
 
 [triggers]
 crons = ["*/10 * * * *"]
+
+# Owner provisions this binding/migration when deploying; no KV namespace needed.
+[[durable_objects.bindings]]
+name = "INCIDENTS"
+class_name = "IncidentMonitor"
+
+[[migrations]]
+tag = "v1-incidents"
+new_sqlite_classes = ["IncidentMonitor"]
