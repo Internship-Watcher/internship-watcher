@@ -220,3 +220,69 @@ test("postings is monitored without dispatch and uses a 14-hour freshness limit 
   assert.match((await tick()).problems[0], /postings.yml.*failure/);
   assert.ok(calls.some((url) => url.includes("discord.test")));
 });
+
+test("heartbeat starts before checks and succeeds after a healthy tick", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (url.includes("healthcheck.test")) return new Response("OK");
+    if (url.includes("dispatches")) return new Response(null, { status: 204 });
+    return Response.json({ workflow_runs: [{ conclusion: "success", completed_at: "2026-09-06T12:05:00Z" }] });
+  };
+  await runScheduled({ scheduledTime: "2026-09-06T12:10:00Z" }, { ...ONE, HEALTHCHECK_URL: "https://healthcheck.test/ping" });
+  assert.deepEqual(calls.map((call) => call.url.includes("healthcheck.test") ? call.url : "github"), [
+    "https://healthcheck.test/ping/start", "github", "github", "https://healthcheck.test/ping",
+  ]);
+});
+
+test("heartbeat reports a failed required alert without leaking error details", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.includes("healthcheck.test")) { calls.push({ url, options }); return new Response("OK"); }
+    if (url.includes("discord.test")) throw new Error("private webhook details");
+    if (url.includes("dispatches")) return new Response(null, { status: 204 });
+    return Response.json({ workflow_runs: [{ conclusion: "failure" }] });
+  };
+  await runScheduled({ scheduledTime: "2026-09-06T12:00:00Z" }, {
+    ...ONE, HEALTHCHECK_URL: "https://healthcheck.test/ping", DISCORD_WEBHOOK_URL: "https://discord.test/hook",
+  });
+  assert.equal(calls.at(-1).url, "https://healthcheck.test/ping/fail");
+  assert.match(calls.at(-1).options.body, /alert delivery/i);
+  assert.doesNotMatch(calls.at(-1).options.body, /private/);
+});
+
+test("heartbeat reports dispatch or lookup failure even outside alert hours", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    if (url.includes("healthcheck.test")) { calls.push({ url, options }); return new Response("OK"); }
+    if (url.includes("dispatches")) return new Response(null, { status: 503 });
+    return Response.json({ workflow_runs: [{ conclusion: "success", completed_at: "2026-09-06T12:05:00Z" }] });
+  };
+  await runScheduled({ scheduledTime: "2026-09-06T12:10:00Z" }, { ...ONE, HEALTHCHECK_URL: "https://healthcheck.test/ping" });
+  assert.equal(calls.at(-1).url, "https://healthcheck.test/ping/fail");
+  assert.match(calls.at(-1).options.body, /check|dispatch/i);
+});
+
+test("unset heartbeat makes no heartbeat requests", async () => {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    if (url.includes("dispatches")) return new Response(null, { status: 204 });
+    return Response.json({ workflow_runs: [{ conclusion: "success", completed_at: "2026-09-06T12:05:00Z" }] });
+  };
+  await runScheduled({ scheduledTime: "2026-09-06T12:10:00Z" }, ONE);
+  assert.equal(calls.length, 2);
+});
+
+test("heartbeat request failures do not throw or prevent checks", async () => {
+  let githubCalls = 0;
+  globalThis.fetch = async (url) => {
+    if (url.includes("healthcheck.test")) throw new Error("unavailable");
+    githubCalls++;
+    if (url.includes("dispatches")) return new Response(null, { status: 204 });
+    return Response.json({ workflow_runs: [{ conclusion: "success", completed_at: "2026-09-06T12:05:00Z" }] });
+  };
+  const result = await runScheduled({ scheduledTime: "2026-09-06T12:10:00Z" }, { ...ONE, HEALTHCHECK_URL: "https://healthcheck.test/ping" });
+  assert.deepEqual(result.problems, []);
+  assert.equal(githubCalls, 2);
+});
