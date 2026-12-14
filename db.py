@@ -124,6 +124,8 @@ def close_missing_jobs(board_sources_ok, seen_ids, now):
 
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
+# Jobright publishes a rolling recent window, not a complete active listing.
+FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03"})
 
 
 def close_missing_feed_jobs(feed_seen_ids, now):
@@ -133,7 +135,7 @@ def close_missing_feed_jobs(feed_seen_ids, now):
     now = _timestamp(now)
     with connect() as conn:
         for source, seen_ids in feed_seen_ids.items():
-            if not seen_ids:
+            if source not in FEEDS_SUPPORTING_CLOSURE or not seen_ids:
                 continue
             conn.execute(
                 """with previous as (
