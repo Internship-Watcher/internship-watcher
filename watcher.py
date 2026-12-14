@@ -84,6 +84,17 @@ CONDITIONAL_FETCH = True  # main() turns this off for dry runs so previews show 
 FULL_FETCH_INTERVAL = 3600  # always refetch in full at least hourly as a safety net
 
 
+def _retry_after_seconds(value):
+    """Seconds to wait from a Retry-After header (delta or HTTP date), capped; None if absent/invalid."""
+    try:
+        return min(max(0, float(value)), MAX_RETRY_AFTER) if value is not None else None
+    except (TypeError, ValueError):
+        try:
+            return min(max(0, parsedate_to_datetime(value).timestamp() - time.time()), MAX_RETRY_AFTER)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
 def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retries=3):
     """GET with retries. With `etag`, sends If-None-Match and returns
     NOT_MODIFIED on HTTP 304. With `track_etag`, the response ETag is kept
@@ -124,10 +135,12 @@ def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retri
             error = f"HTTP {r.status_code}"
             if r.status_code != 429 and r.status_code < 500:
                 break
+            wait = _retry_after_seconds(r.headers.get("Retry-After")) if r.status_code in (429, 503) else None
         except (requests.RequestException, ValueError) as exc:
             error = type(exc).__name__
+            wait = None
         if attempt < retries - 1:
-            time.sleep(2 ** attempt)
+            time.sleep(wait if wait is not None else 2 ** attempt)
     SOURCE_HEALTH[url] = {**previous, "ok": False, "error": error}
     print(f"  [warn] {url} -> {error}")
     return None
@@ -231,6 +244,7 @@ def fetch_ashby(org: str):
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
+MAX_RETRY_AFTER = 30  # cap a server-supplied Retry-After on ordinary fetches
 WORKDAY_MAX_RETRY_AFTER = 6 * 3600  # cap a server-supplied Retry-After
 WORKDAY_RESULTS_LOADER = None  # callable(boards) -> validated laptop results, set by pipeline.py
 
