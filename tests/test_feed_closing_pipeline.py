@@ -4,6 +4,27 @@ from unittest.mock import patch
 
 import pipeline
 import watcher
+import db
+
+
+class FeedClosureEligibilityTests(unittest.TestCase):
+    def test_jobright_missing_from_latest_window_remains_open(self):
+        # 100 of 101 previously open jobs remain in the rolling window, so the
+        # 50% guard alone would allow the older job to be closed.
+        open_jobs = {f"jobright:{i}" for i in range(101)}
+        class Connection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def execute(self, query, params):
+                source, _, _, present, _, _, fraction = params
+                previous = {job for job in open_jobs if job.startswith(source + ":")}
+                if len(previous.intersection(present)) >= len(previous) * fraction:
+                    open_jobs.difference_update(previous.difference(present))
+        with patch.object(db, "connect", return_value=Connection()):
+            db.close_missing_feed_jobs({"jobright": {f"jobright:{i}" for i in range(100)}}, 0)
+        self.assertIn("jobright:100", open_jobs)
 
 
 class FeedClosingPipelineTests(unittest.TestCase):
