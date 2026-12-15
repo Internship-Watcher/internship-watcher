@@ -27,6 +27,41 @@ class BoardClosureUnitTests(unittest.TestCase):
         statements = [call.args[0].lower() for call in conn.execute.call_args_list]
         self.assertFalse(any("update public.jobs" in statement for statement in statements))
 
+    def test_missing_confirmation_and_reappearance(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        job_id = "lever:acme:123"
+        conn = MagicMock()
+        conn.__enter__.return_value = conn
+        state = {}
+        closed = []
+
+        def execute(statement, params=()):
+            nonlocal state
+            result = MagicMock()
+            if "select value from public.state_docs" in statement:
+                result.fetchone.return_value = (state,)
+            elif "select id, last_seen from public.jobs" in statement:
+                return [(job_id, now)]
+            elif "update public.state_docs" in statement:
+                state = params[0].obj
+            elif "update public.jobs" in statement:
+                closed.extend(params[1])
+            return result
+
+        conn.execute.side_effect = execute
+        with patch.object(db, "connect", return_value=conn):
+            db.close_missing_jobs({"lever:acme"}, set(), now)
+            self.assertEqual(state["missing"], {job_id: now.timestamp()})
+            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=23))
+            self.assertEqual(closed, [])
+            db.close_missing_jobs({"lever:acme"}, {job_id}, now + timedelta(hours=23, minutes=30))
+            self.assertEqual(state["missing"], {})
+            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=24))
+            db.close_missing_jobs(set(), set(), now + timedelta(hours=49))
+            self.assertEqual(closed, [])
+            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=49))
+            self.assertEqual(closed, [job_id])
+
 
 @unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
 class JobsDatabaseTests(unittest.TestCase):
