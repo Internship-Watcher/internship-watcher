@@ -8,6 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Retired Notion tracker sync, pin prompts and applied-link collection. Legacy delivery queues skip retired destinations without replaying successful alerts. Historical records and Notion employer listings are unchanged.
 - Discord alerts are compact: links no longer expand into GitHub preview cards, and the internal event ID line is gone (still kept in the Worker's state for deduplication).
 
 - Removed the legacy bot's unused `state_snapshot.py` and `trim_health_noise.py` (and their tests); nothing in the pipeline used them. `HANDOFF.md` now keeps only the current release handoff and useful commands; its Nov 29 historical notes moved to the developer's working docs.
