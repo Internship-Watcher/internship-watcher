@@ -46,14 +46,19 @@ test("serves bounded stale data after refresh failures and applies retry cooldow
   assert.equal(calls, 2);
 
   now = 300_001;
-  await assert.rejects(cache(), /fixture unavailable/);
+  assert.deepEqual(await cache(), { jobs: [], companies: ["Cached"] }, "last good data outlives the stale window");
   assert.equal(calls, 3);
-  await assert.rejects(cache(), /fixture unavailable/);
+  assert.deepEqual(await cache(), { jobs: [], companies: ["Cached"] });
   assert.equal(calls, 3, "a failed refresh is not retried during cooldown");
 
   now += 10_000;
   assert.deepEqual(await cache(), { jobs: [], companies: ["Recovered"] });
   assert.equal(calls, 4);
+});
+
+test("a cold start with no data still fails honestly", async () => {
+  const cache = createPublicFeedCache(async () => { throw new Error("down"); }, () => 0);
+  await assert.rejects(cache(), /down/);
 });
 
 test("publicFeed loads anonymous all-company jobs in ordered bounded pages", async () => {
@@ -110,4 +115,23 @@ test("publicFeed loads anonymous all-company jobs in ordered bounded pages", asy
     if (previousKey === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     else process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = previousKey;
   }
+});
+
+test("keeps the last good feed after a long outage and ignores an empty refresh", async () => {
+  let now = 0;
+  let calls = 0;
+  const cache = createPublicFeedCache(async () => {
+    calls++;
+    if (calls === 1) return { jobs: [{ id: "good" }] as never[], companies: ["Good"] };
+    if (calls === 2) return { jobs: [], companies: [] };
+    throw new Error("database timeout");
+  }, () => now);
+  const good = await cache();
+  now = 60_000;
+  assert.deepEqual(await cache(), good);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  now = 600_000;
+  assert.deepEqual(await cache(), good);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(await cache(), good);
 });

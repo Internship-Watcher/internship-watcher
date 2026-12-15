@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Digest } from "./digest";
 import { FeedControls } from "./feed-controls";
 import { FeedList } from "./feed-list";
+import { staleNotice } from "@/lib/stale-notice";
 import { PostingCoverage } from "./posting-coverage";
 import { RecommendationHeader, ViewSwitch } from "./recommendation-view";
 import { SearchWatch } from "./search-watch";
@@ -108,6 +109,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   const current = page.filters;
   const loginHref = "/login?next=" + encodeURIComponent(feedHref(current));
   const showControls = state !== "signed-out" && state !== "setup";
+  const stale = staleNotice(page.updatedAt ?? null, now);
   const missingIndex = (current.pay || current.sponsor) && !coverage;
   return <div onClickCapture={follow}>
     <ViewSwitch filters={filters} />
@@ -119,6 +121,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
       showToggle={showControls && state === "latest" && !missingIndex} />
     {showControls && current.q && !missingIndex && <SearchSummary filters={current}
       count={current.forYou ? rows.length : counts[current.level]} clear={() => change({ q: "" })} />}
+    {stale && <p className="notice" role="status">{stale}</p>}
     {coverage && <PostingCoverage filters={current} checked={coverage.checked} total={coverage.total} />}
     <div className="feed-layout" aria-busy={pending}>
       {digest && <Digest entries={digest.companies} total={digest.total} filters={current} signedIn={Boolean(userId)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}

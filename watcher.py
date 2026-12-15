@@ -270,7 +270,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
     """Fetch up to max_pages relevance-ranked Workday pages, or fail the source."""
     tenant, site, host = board.split("/")
     url = board_url("workday", board)
-    previous = dict(SOURCE_HEALTH.get(url, {}))
+    previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
+    SOURCE_HEALTH[url] = dict(previous)
     jobs = []
     paths = set()
     total = None
@@ -544,16 +545,19 @@ def notify_email(cfg, jobs):
 
 class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
-    def __init__(self, jobs, boards, feeds=None):
+    def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
+        self.workday_checks = workday_checks or {}
+        self.workday_checked_at = workday_checked_at
 
 
 def discover(cfg):
     jobs = []
     boards = {}
     feeds = set()
+    workday_checks = {}
     include = cfg.get("include_keywords", ["intern"])
     exclude = cfg.get("exclude_keywords", [])
 
@@ -585,12 +589,16 @@ def discover(cfg):
         nonlocal blocked
         board = company_board(c)
         url = board_url("workday", board)
-        previous = SOURCE_HEALTH.get(url, {})
+        previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
         now = time.time()
         if use_laptop:
             result = laptop["boards"].get(board) if laptop else None
             if result and result["ok"]:
-                SOURCE_HEALTH[url] = {"ok": True, "last_success": now}
+                SOURCE_HEALTH[url] = {"ok": True, "last_success": now,
+                                      "truncated": result.get("truncated",
+                                          result.get("total", float("inf")) > len(result["jobs"]))}
+                if result.get("truncated") is True:
+                    workday_checks.update(result.get("checks", {}))
                 return c, result["jobs"]
             SOURCE_HEALTH[url] = {**previous, "ok": False, "skipped": True,
                                   "error": "laptop results stale" if laptop is None else "laptop board skipped"}
@@ -640,7 +648,8 @@ def discover(cfg):
     jobs = [clean_job(j) for j in jobs]
     return DiscoveredJobs([j for j in jobs if matches(j["title"], include, exclude)
                            and not location_excluded(j.get("location", ""), cfg.get("exclude_locations", []))
-                           and term_matches(j, terms, cfg.get("keep_unknown_terms", True))], boards, feeds)
+                           and term_matches(j, terms, cfg.get("keep_unknown_terms", True))], boards, feeds, workday_checks,
+                          laptop.get("fetched_at") if laptop else None)
 
 
 def seed_feed_changes(jobs, seen, ledger, cfg, last_scan, successful_feeds):
