@@ -63,7 +63,8 @@ Squash-merge, then the release `dev` → `main`. After `main`:
 - Small: "Nissan Motor Corporation" (4 jobs) still counts as top (single-word `Nissan` isn't prefix-matched on purpose).
 
 - **Tracker doesn't show closed postings.** Closing never removes tracked jobs (rows are kept, `user_jobs.job_id` FK is `on delete restrict`, tracker reads `jobs` not `feed_jobs`), but a saved job whose posting closed still looks active. Add a "Posting closed" badge (from `jobs.closed_at`) and a filter in the tracker. Sonnet, ~1h, test-first.
-- **Jobright closes by time, not truth** (14-day guess because its feed is a rolling 100-row window). Option: Sonnet measures whether `jobright.ai/jobs/info/<id>` pages show a closed state and how they handle a few requests per run; if clean, switch to per-job checks like the Workday laptop does.
+- **Jobright closes by time, not truth** (14-day `jobright.missing_grace_days` stays as the fallback). Measured Dec 15: job pages (`jobright.ai/jobs/info/<id>`, robots.txt allows `/jobs/*`) are server-rendered; `__NEXT_DATA__` → `props.pageProps.dataSource.jobResult.isDeleted` was true on 2 of 7 old jobs and false on all fresh ones (HTTP 200 either way). `hiddenJob` sometimes disagrees; `validThrough` is useless; no employer URL exposed. Cloudflare challenged 1 of 12 requests. **Plan:** laptop detail check like Workday's: 25–50 oldest/unconfirmed Jobright IDs per run, ≥2s apart, hard stop on `/_jr/security/challenge`, close only on `isDeleted=true`, challenge/missing data = unknown. Measure a bigger sample first. Codex (after its limit resets) or Sonnet.
+- **Data size**: 6,807 rows (5,698 open, 1,109 closed; Dec 15). Closing never deletes (tracker FK `on delete restrict`). Fine on the free tier; later, optionally purge closed rows older than ~90 days that no user tracked.
 
 **Owner/pipeline**
 - Spot-check closed jobs after the new rules: board jobs after 24h, Jobright after 14 days.
