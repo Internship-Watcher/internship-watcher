@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkWatchBatch, clearReadOnPage, lateWatchHits, pageWatchHits } from './watch-poll.ts';
+import { checkResponse, checkWatchBatch, clearReadOnPage, lateWatchHits, pageWatchHits, RateLimitedError } from './watch-poll.ts';
 import { startWatch, type WatchHit } from './watch-state.ts';
 import { parseFilters } from './feed.ts';
 import { watchQuery } from './watch-store.ts';
@@ -71,4 +71,24 @@ test('a pay-filtered watch alerts once on a job whose pay details arrive in a la
   assert.deepEqual(second.fresh.map(hit => hit.id), ['a']);
   const third = await checkWatchBatch(second.watch, fetchPage);
   assert.deepEqual(third.fresh, []);
+});
+
+test('a 429 backs off for Retry-After, bounded, and is not a generic failure', () => {
+  const now = Date.parse('2026-01-01T00:00:00Z');
+  const limited = (retryAfter: string | null) => checkResponse(new Response(null, { status: 429, headers: retryAfter === null ? {} : { 'Retry-After': retryAfter } }), now);
+  assert.ok(limited('30') instanceof RateLimitedError);
+  assert.equal((limited('30') as RateLimitedError).retryAt, now + 30_000);
+  assert.equal((limited('86400') as RateLimitedError).retryAt, now + 600_000);
+  assert.equal((limited('0') as RateLimitedError).retryAt, now + 5_000);
+  assert.equal((limited(null) as RateLimitedError).retryAt, now + 60_000);
+  assert.equal((limited('Thu, 01 Jan 2026 00:02:00 GMT') as RateLimitedError).retryAt, now + 120_000);
+  assert.equal((limited('junk') as RateLimitedError).retryAt, now + 60_000);
+  assert.equal(checkResponse(new Response(null, { status: 200 }), now), null);
+  const other = checkResponse(new Response(null, { status: 500 }), now);
+  assert.ok(other instanceof Error && !(other instanceof RateLimitedError));
+});
+
+test('a 429 mid-batch propagates without recording hits', async () => {
+  const err = new RateLimitedError(t0 + 30_000);
+  await assert.rejects(checkWatchBatch(startWatch('/', t0, [], false, false), async () => { throw err; }), error => error === err);
 });
