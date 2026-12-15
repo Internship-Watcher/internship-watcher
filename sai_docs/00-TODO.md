@@ -41,10 +41,22 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 
 ## Repo cleanup (with the Discord reset)
 
-- Remove unused legacy scripts and their tests: `discover_boards.py`, `state_snapshot.py`, `trim_health_noise.py` (only their own tests import them).
+- Done (legacy-cleanup): removed `state_snapshot.py`, `trim_health_noise.py` and their tests. `discover_boards.py` stays (documented board-finding tool).
 - When the legacy bot is retired: remove the Notion/JSON-export paths from `watcher.py` (`notion_sync.py`, `net_safety.py`, `site_export.py`, `legacy_board_sources.json`) carefully, since the pipeline still runs through `watcher.py`.
-- Trim `HANDOFF.md`'s "Historical pipeline notes" (duplicates CLAUDE.md) during the #34 rollout.
+- Done (legacy-cleanup): `HANDOFF.md` historical notes moved to `archive/handoff-2026-11-29-historical.md`; open items copied above.
 - PR #41: branch model in CLAUDE.md/README; Avy's planning docs moved to `avy_docs/` on `avy-dev`.
+
+## Still open from the Nov 29 handoff (moved to `archive/handoff-2026-11-29-historical.md`)
+
+- **Security: rotate the Supabase database password.** It appeared in a Claude session's output on Nov 25. Reset it in Supabase, then update GitHub `production` → `DATABASE_URL` and the Pane secret. Check with Avy whether this was already done.
+- Rotate the Notion token (legacy bot); remove the old deploy key "internship-watcher bot (watch.yml)" from `internship-watcher-state`; remove this repo's unused Discord/Notion secrets.
+- Scope `GH_PAT` to Actions only with an expiry once the bot repo is in the org.
+- Before per-user Discord DMs: seed new backlogs by `date_posted` so widened filters don't flood users with old jobs.
+- Saved jobs: `user_jobs` points at the row a user saved; once a board copy appears the card shows the board row, so a job saved from a feed copy can look unsaved and be saved twice. Check whether #29 fixed this.
+- `first_seen` is the earliest sighting anywhere, so a job a feed listed >45 days ago stays outside the default window even when a board picks it up today.
+- Source filter (Simplify, Jobright) misses postings that also exist on a direct board, because the row shown is the board's.
+- Top routing: a company with `"top": false` that matches `simplify.company_keywords` (Rockwell Automation, Sierra Nevada, Motorola Solutions) still routes to the top list.
+- `laptop/README.md` still opens with the old git-results setup; rewrite it around the Supabase path (currently only in `09-workday-laptop.md`).
 
 ## Waiting on Avy (from the emails)
 

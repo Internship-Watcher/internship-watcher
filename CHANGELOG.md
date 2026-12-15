@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Removed the legacy bot's unused `state_snapshot.py` and `trim_health_noise.py` (and their tests); nothing in the pipeline used them. `HANDOFF.md` now keeps only the current release handoff and useful commands; its Nov 29 historical notes moved to the developer's working docs.
+
 - Branch model documented in `CLAUDE.md` and `README.md`: `main` (production) ← `dev` ← `sai-dev` / `avy-dev` ← feature branches. Avy's planning docs (`dbplan.md`, `findings.md`, `todo.md`, `IMPROVEMENTS.md`, `docs/next-steps.md`) moved to `avy_docs/` on `avy-dev`; references now point there.
 
 - Removed `sai_docs/` from main: they are Sai's working docs and live on the `sai-dev` branch only. The folder is gitignored so it can't come back into main through another branch.
