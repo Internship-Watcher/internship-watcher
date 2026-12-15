@@ -177,7 +177,8 @@ MISSING_GRACE_SECONDS = 24 * 60 * 60
 
 
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
-                            jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS):
+                            jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
+                            title_excluded_ids=None):
     """Close explicit removals or absences confirmed after the source grace period."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     if not sources:
@@ -205,6 +206,7 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             if source != "jobright" and len(previous.keys() & present) < len(previous) * MIN_FEED_RETAINED_FRACTION:
                 continue
 
+            present = present - (title_excluded_ids or {}).get(source, set())
             grace = jobright_missing_grace_days * 86400 if source == "jobright" else MISSING_GRACE_SECONDS
             pending = {}
             close = []

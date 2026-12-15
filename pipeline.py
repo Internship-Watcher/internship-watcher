@@ -99,7 +99,8 @@ def main():
         # Count prior open rows before upserting the current snapshot.
         db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
                                    jobright_missing_grace_days=cfg.get("jobright", {}).get(
-                                       "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS))
+                                       "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
+                                   title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}))
         new_ids = db.upsert_jobs(all_jobs, now)
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {
@@ -115,12 +116,14 @@ def main():
                 for company in cfg.get("companies", [])
             )
         }
-        board_seen_ids = {job["id"] for board in boards.values() for job in board}
+        raw_board_seen_ids = {job["id"] for board in boards.values() for job in board}
+        board_seen_ids = {job["id"] for board in boards.values() for job in board
+                          if not watcher.title_excluded(job.get("title"), cfg)}
         db.close_missing_jobs(board_sources_ok, board_seen_ids, now)
         removed = {job_id for job_id, status in getattr(all_jobs, "workday_checks", {}).items()
                    if status == "removed"}
         if removed:
-            db.close_confirmed_workday_jobs(removed, board_seen_ids, now, all_jobs.workday_checked_at)
+            db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, all_jobs.workday_checked_at)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
