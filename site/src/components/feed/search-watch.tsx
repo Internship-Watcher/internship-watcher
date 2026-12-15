@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type FeedFilters } from "@/lib/feed";
 import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
-import { checkWatchBatch, clearReadOnPage } from "@/lib/watch-poll";
+import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError } from "@/lib/watch-poll";
 import { lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
 
 const INTERVAL = 60_000;
@@ -11,6 +11,9 @@ const JITTER = 5_000;
 const SHARED_GAP = 50_000; // scheduled checks skip when another tab checked this recently
 const WAKE_GAP = 15_000; // focus, visibility and reconnect checks
 const TIMEOUT = 20_000;
+
+// Set when the server answers 429; no check starts before it, so a limited client stops hammering.
+let backoffUntil = 0;
 
 type Permission = NotificationPermission | "unsupported";
 
@@ -38,7 +41,8 @@ function watchUrl(query: string, since: number | null, cursor?: WatchCursor | nu
 
 async function fetchHits(url: string, signal: AbortSignal) {
   const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
-  if (!response.ok) throw new Error("Watch check unavailable");
+  const failure = checkResponse(response, Date.now());
+  if (failure) throw failure;
   const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown; late?: unknown; indexAt?: unknown };
   const tip = cleanHits([body.tip])[0];
   return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
@@ -115,15 +119,16 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
     let timer = 0;
     let inFlight: AbortController | null = null;
     const run = async (minGap: number) => {
-      if (inFlight || stopped) return;
+      if (inFlight || stopped || Date.now() < backoffUntil) return;
       const controller = new AbortController();
       inFlight = controller;
       const timeout = window.setTimeout(() => controller.abort(), TIMEOUT);
       try {
         const result = await lockedCheck(account, minGap, controller.signal, (next, fresh) => desktopAlert(next, fresh, () => openRef.current()));
         if (!stopped && result === "ok") setFailedFor(null);
-      } catch {
-        if (!stopped) setFailedFor(identity);
+      } catch (error) {
+        if (error instanceof RateLimitedError) backoffUntil = error.retryAt;
+        else if (!stopped) setFailedFor(identity);
       } finally {
         window.clearTimeout(timeout);
         inFlight = null;

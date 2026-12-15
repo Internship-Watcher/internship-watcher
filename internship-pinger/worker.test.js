@@ -68,7 +68,7 @@ test("failed then successful between polls is confirmed next tick, not hidden", 
   assert.match(h.messages[0], /failure.*runs\/2/);
   await h.tick(20);
   await h.tick(30);
-  assert.equal(h.messages.filter((m) => m.includes("All clear")).length, 1);
+  assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 1);
 });
 
 test("transient API failure clears without alert; persistent failure confirms off the hour", async () => {
@@ -102,7 +102,7 @@ test("durable dedupe, hourly reminders, confirmed recovery, one all clear", asyn
   h.fresh(80); await h.tick(80);
   assert.equal(h.messages.length, count + 1);
   h.fresh(90); await h.tick(90);
-  assert.match(h.messages.at(-1), /All clear/);
+  assert.match(h.messages.at(-1), /Resolved/);
   h.fresh(100); await h.tick(100);
   assert.equal(h.messages.length, count + 2);
 });
@@ -124,7 +124,7 @@ test("failed Discord deliveries remain pending through recovery and restart", as
   await h.tick(20);
   h.discordStatus = 204; h.fresh(30); await h.tick(30);
   assert.ok(h.messages.filter((m) => m.includes("dispatch failed")).length >= 3);
-  assert.match(h.messages.at(-1), /All clear/);
+  assert.match(h.messages.at(-1), /Resolved/);
   const count = h.messages.length;
   h.fresh(40); await h.tick(40);
   assert.equal(h.messages.length, count);
@@ -195,7 +195,7 @@ test("API lookup failure cannot falsely recover an already open run incident", a
   await h.tick(); await h.tick(10);
   h.apiStatus = 502;
   await h.tick(20); await h.tick(30);
-  assert.ok(!h.messages.some((m) => m.includes("All clear")));
+  assert.ok(!h.messages.some((m) => m.includes("Resolved")));
 });
 
 test("missing durable binding fails closed, without stateless alert delivery", async () => {
@@ -242,7 +242,7 @@ test("missing or stale pipeline health is explicit; unavailable health never cle
   await health(h, { board: { ok: false, failing_since: (BASE - 6 * 60 * MIN) / 1000 } }, BASE + 20 * MIN);
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
   h.fresh(60); await h.tick(60); h.fresh(70); await h.tick(70);
-  assert.ok(!h.messages.some((m) => m.includes("All clear") && m.includes("board")));
+  assert.ok(!h.messages.some((m) => m.includes("Resolved") && m.includes("board")));
 });
 
 test("timed-out webhook retries the same durable event ID without exposing exception text", async () => {
@@ -261,7 +261,7 @@ test("failed all-clear delivery retries once successfully, and later incidents a
   h.dispatchStatus = 204;
   await h.tick(20);
   h.discordStatus = 503; h.fresh(30); await h.tick(30);
-  assert.match(h.messages.at(-1), /All clear/);
+  assert.match(h.messages.at(-1), /Resolved/);
   const recovery = h.messages.at(-1);
   h.restart(); h.discordStatus = 204; h.fresh(40); await h.tick(40);
   assert.equal(h.messages.at(-1), recovery);
@@ -277,10 +277,10 @@ test("a failure aging out of history remains open until a later successful run",
   await h.tick(); await h.tick(10);
   h.runs = [];
   await h.tick(24 * 60 + 10); await h.tick(24 * 60 + 20);
-  assert.ok(!h.messages.some((m) => m.includes("All clear")));
+  assert.ok(!h.messages.some((m) => m.includes("Resolved")));
   h.fresh(24 * 60 + 30); await h.tick(24 * 60 + 30);
   h.fresh(24 * 60 + 40); await h.tick(24 * 60 + 40);
-  assert.equal(h.messages.filter((m) => m.includes("All clear")).length, 1);
+  assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 1);
 });
 
 test("a transient unhealthy tick before confirmation does not create a recovery message", async () => {
@@ -325,7 +325,7 @@ test("a laptop outage cannot falsely recover an already down Workday board", asy
   await health(h, { [board]: { ok: false, skipped: true },
     "workday:laptop-results": { ok: false, skipped: true, laptop_unavailable_since: (BASE + 20 * MIN) / 1000 } }, BASE + 20 * MIN);
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
-  assert.ok(!h.messages.some((m) => m.includes("All clear") && m.includes(board)));
+  assert.ok(!h.messages.some((m) => m.includes("Resolved") && m.includes(board)));
 });
 
 test("source recovery sends one all-clear and source health deadline includes exactly 30 minutes", async () => {
@@ -334,7 +334,7 @@ test("source recovery sends one all-clear and source health deadline includes ex
   await h.tick(); await h.tick(10);
   await health(h, { board: { ok: true } }, BASE + 20 * MIN);
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
-  assert.equal(h.messages.filter((m) => m.includes("All clear") && m.includes("board")).length, 1);
+  assert.equal(h.messages.filter((m) => m.includes("Resolved") && m.includes("board")).length, 1);
   h.fresh(49); assert.ok(!(await h.tick(49)).problems.some((p) => p.includes("health summary")));
   h.fresh(50); assert.ok((await h.tick(50)).problems.some((p) => p.includes("health summary")));
 });
@@ -464,11 +464,36 @@ test("late or absent fallback cron only warns during healthy dispatch; a dispatc
   assert.ok(h.messages.some(m => m.includes("dispatch failed")));
 });
 
-test("monitor-only postings still alerts when its schedule disappears", async () => {
-  const h = harness({ TARGETS: "Internship-Watcher/internship-watcher:postings.yml", TARGET_CONFIG: "{}" });
-  h.schedule = [];
-  await h.tick(); await h.tick(10);
-  assert.ok(h.messages.some(m => m.includes("no schedule-triggered")));
+test("postings dispatches every twelve hours, including across restarts", async () => {
+  const h = harness({ TARGETS: "Internship-Watcher/internship-watcher:postings.yml", TARGET_CONFIG: "{}", SOURCE_HEALTH_ENABLED: "false" });
+  await h.tick(); h.restart(); await h.tick(10); await h.tick(710); await h.tick(720);
+  assert.equal(h.requests.filter(u => u.includes("/dispatches")).length, 2);
+});
+
+test("public status reports safe persisted run state without invoking GitHub", async (t) => {
+  t.mock.method(Date, "now", () => BASE);
+  const h = harness({ GH_PAT: "secret-token", SOURCE_HEALTH_ENABLED: "false" });
+  await h.tick();
+  const count = h.requests.length;
+  const response = await worker.fetch(new Request("https://monitor.test/status.json"), h.env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-origin"), "*");
+  assert.match(response.headers.get("cache-control"), /max-age/);
+  const body = await response.json();
+  assert.equal(body.version, 1);
+  assert.equal(body.components[0].state, "operational");
+  assert.equal(body.components[0].last_run_at, new Date(BASE).toISOString());
+  assert.equal(body.components[0].last_success_at, new Date(BASE).toISOString());
+  assert.equal(body.last_check_at, new Date(BASE).toISOString());
+  assert.doesNotMatch(JSON.stringify(body), /secret-token|discord\.test|actions\/runs|firstSeen|outbox/);
+  assert.equal(h.requests.length, count);
+});
+
+test("recovery of failed run says recovered and retains compact link", async () => {
+  const h = harness();
+  h.runs = [run(3), run(2, { conclusion: "failure", updated_at: new Date(BASE - MIN).toISOString() })];
+  await h.tick(); await h.tick(10); await h.tick(20); await h.tick(30);
+  assert.equal(h.messages.at(-1), "Resolved: **b/watch.yml** recovered — https://github.com/a/b/actions/runs/2");
 });
 
 test("only known ghost queues are excluded; other old runs and retries remain monitored", async () => {
@@ -500,4 +525,20 @@ test("alerts are compact: no link preview cards and no internal event line", asy
     assert.doesNotMatch(body.content, /\nEvent:/);
     assert.match(body.content, /https:\/\/github\.com\/.+\/actions\/runs\/2/);
   }
+});
+
+test("public status distinguishes missing, stale, failed and unavailable checks", async (t) => {
+  let now = BASE;
+  t.mock.method(Date, "now", () => now);
+  const h = harness({ SOURCE_HEALTH_ENABLED: "false" });
+  const status = async () => (await (await worker.fetch(new Request("https://monitor.test/status.json"), h.env)).json()).components[0];
+  assert.equal((await status()).state, "unknown");
+  h.runs = [run(1, { conclusion: "failure" })];
+  await h.tick();
+  assert.equal((await status()).state, "outage");
+  h.fresh(10); await h.tick(10);
+  now = BASE + 41 * MIN;
+  assert.equal((await status()).state, "unknown");
+  h.apiStatus = 503; await h.tick(50); now = BASE + 50 * MIN;
+  assert.equal((await status()).state, "unknown");
 });

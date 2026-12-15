@@ -254,6 +254,41 @@ class JobsDatabaseTests(unittest.TestCase):
             ).fetchall()}
         self.assertEqual(names, {"NewCo", "FeedCo"})
 
+    def test_shortlink_cache_round_trip_keeps_health_separate(self):
+        cache = {"links": {"1Im": {"url": "https://jobs.example/posting/123"},
+                           "failed": {"retry_at": 12345}}, "retry_at": 54321}
+        self.assertEqual(state_db.load_shortlinks(), {})
+        state_db.save_health({"matching_jobs": 12})
+        state_db.save_shortlinks(cache)
+        self.assertEqual(state_db.load_shortlinks(), cache)
+        self.assertEqual(state_db.load_health(), {"matching_jobs": 12})
+
+    def test_backfill_updates_identity_without_reopening_or_redating_jobs(self):
+        now = datetime.now(timezone.utc)
+        recent = self.job(id="vanshb03:recent", source="vanshb03",
+                          url="https://go.vansh.nyc/1Im")
+        closed = self.job(id="vanshb03:closed", source="vanshb03",
+                          url="https://go.vansh.nyc/2Im")
+        old = self.job(id="vanshb03:old", source="vanshb03", url="https://go.vansh.nyc/old")
+        other = self.job(id="simplify:other", source="simplify", url="https://go.vansh.nyc/other")
+        db.upsert_jobs([recent, closed, other], now - timedelta(days=1))
+        db.upsert_jobs([old], now - timedelta(days=46))
+        with psycopg.connect(TEST_URL) as conn:
+            conn.execute("update public.jobs set closed_at = %s where id = %s", (now, closed["id"]))
+            before = conn.execute("select id, first_seen, last_seen, closed_at from public.jobs order by id").fetchall()
+        jobs = db.load_unresolved_vansh_jobs(now)
+        self.assertEqual({j["id"] for j in jobs}, {recent["id"], closed["id"]})
+        originals = {j["id"]: j["url"] for j in jobs}
+        for j in jobs:
+            j["url"] = "https://boards.greenhouse.io/acme/jobs/123"
+        db.update_resolved_job_urls(jobs, originals)
+        with psycopg.connect(TEST_URL) as conn:
+            after = conn.execute("select id, first_seen, last_seen, closed_at from public.jobs order by id").fetchall()
+            updated = conn.execute("select identity, url from public.jobs where id = %s", (recent["id"],)).fetchone()
+        self.assertEqual(after, before)
+        self.assertEqual(updated, ("greenhouse:123", "https://boards.greenhouse.io/acme/jobs/123"))
+        self.assertEqual(db.load_unresolved_vansh_jobs(now), [])
+
     def test_health_value_round_trip(self):
         health = {
             "last_completed_scan": 1795564800.0,

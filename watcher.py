@@ -448,6 +448,9 @@ def fetch_vanshb03(cfg):
     return FeedJobs(out, present_ids, inactive_ids)
 
 
+# Each upstream repository currently publishes its 100 most recent listings.
+JOBRIGHT_MIN_ROWS_PER_REPO = 100
+
 JOBRIGHT_ROW = re.compile(
     r"^\|\s*(?:\*\*\[(?P<company>.+?)\]\(.*?\)\*\*|↳)\s*"
     r"\|\s*\*\*\[(?P<title>.+?)\]\((?P<url>https://jobright\.ai/jobs/info/(?P<jid>[0-9a-f]+)\S*?)\)\*\*\s*"
@@ -473,6 +476,7 @@ def fetch_jobright(cfg):
             continue
         company = None
         parsed_rows = 0
+        repo_ids = set()
         for line in text.splitlines():
             m = JOBRIGHT_ROW.match(line)
             if not m:
@@ -480,6 +484,7 @@ def fetch_jobright(cfg):
                     complete = False
                 continue
             present_ids.add(f"jobright:{m['jid']}")
+            repo_ids.add(m["jid"])
             parsed_rows += 1
             company = m["company"] or company  # ↳ rows inherit the company
             if not company:
@@ -503,8 +508,9 @@ def fetch_jobright(cfg):
                     "date_posted": posted.timestamp(),
                 }
             )
-        if not parsed_rows:
+        if len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
             complete = False
+        if not parsed_rows:
             SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
                                   "error": "No parseable Jobright rows"}
     return FeedJobs(out, present_ids if complete else None)
