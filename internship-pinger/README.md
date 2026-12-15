@@ -1,7 +1,7 @@
 # Internship pinger
 
 Cloudflare cron invokes this Worker every 10 minutes. It dispatches the pipeline
-and legacy Discord bot, and monitors workflows and pipeline source health.
+and legacy Discord bot every tick, dispatches postings every 12 hours, and monitors workflows and pipeline source health.
 Cloudflare cron and GitHub schedules are best effort, **not a ten-minute execution
 or notification guarantee**.
 
@@ -10,7 +10,7 @@ or notification guarantee**.
 | Default target | Dispatch | Successful completion age | GitHub schedule age |
 | --- | --- | --- | --- |
 | `Internship-Watcher/internship-watcher:pipeline.yml` | Every tick | 25 minutes | 30 minutes |
-| `Internship-Watcher/internship-watcher:postings.yml` | Never | 14 hours | 14 hours |
+| `Internship-Watcher/internship-watcher:postings.yml` | Every 12 hours | 14 hours | 14 hours |
 | `avyukthNarra/internship-watcher-discord:watch.yml` | Every tick | 30 minutes | 30 minutes |
 | `Internship-Watcher/internship-watcher:website.yml` | Never | Event driven; no absence deadline | None |
 | `Internship-Watcher/internship-watcher:test.yml` | Never | Event driven; no absence deadline | None |
@@ -21,7 +21,7 @@ All targets default to branch `main`, a **20-minute queue/wait deadline** and a
 hide a failed/cancelled/timed-out run, an older stuck run, a disabled workflow,
 or an unhealthy primary schedule. A missing or late fallback GitHub cron is a
 Worker log warning, not a Discord incident, while dispatch succeeds, the workflow
-is enabled and a recent completion is healthy. The postings schedule still alerts.
+is enabled and a recent completion is healthy. Postings dispatches 12 hours after its last successful dispatch (retrying failures on the next tick); its fallback GitHub cron runs at 03:23 and 15:23 UTC.
 Only the original queued attempts of the three Dec 7 GitHub ghost runs listed in
 `GHOST_QUEUES` are ignored; remove those exceptions when GitHub clears them.
 Failure runs are keyed by run ID **and attempt**. Completed `skipped`
@@ -42,8 +42,18 @@ problems, not silent green status.
 After saving health in Supabase, `pipeline.py` sends **only source keys,
 ok/skipped flags and outage timestamps** to authenticated `POST /health`.
 No jobs, error bodies, database credentials or private artifacts are sent.
-The latest snapshot lives in the Durable Object; there is **no public read API**.
+The latest snapshot lives in the Durable Object; the raw snapshot is not public.
 Older snapshots cannot overwrite newer ones.
+
+## Public status
+
+Unauthenticated `GET /status.json` returns version 1 component status from the latest
+persisted check, with run and success times, stale flags and check times. Responses
+allow cross-origin reads and cache for 60 seconds; the endpoint performs no GitHub
+requests. Missing or older-than-30-minute checks are unknown; scheduled targets
+whose latest success exceeds their deadline are stale. The endpoint exposes no
+credentials, URLs, incident IDs or raw health data. Daily history, source summaries
+and incidents are not yet provided; consumers should treat them as unavailable.
 
 ## Independent Worker heartbeat
 
@@ -90,7 +100,7 @@ One named SQLite Durable Object (`monitor-v1`) serializes concurrent ticks and
 stores incidents and a notification outbox. Replayed/out-of-order scheduled times
 do not dispatch again or count as confirmation. Each confirmed incident sends an
 initial alert, a reminder after each **hour since successful delivery**, and
-**one all-clear after two healthy observations at least 10 minutes apart**.
+**one Resolved message after two healthy observations at least 10 minutes apart**.
 Unknown observations do not count as recovery. Run-failure recovery requires a
 later success; historical run tombstones remain for 7 days.
 
@@ -98,7 +108,7 @@ Outbox events persist **before** Discord delivery. Missing webhook, HTTP errors
 and timeouts never mark an event sent. Retry occurs on the next distinct cron
 tick (10-minute backoff), even if the underlying problem recovered. Initial alerts
 precede their queued all-clears. At most 30 messages are attempted per tick;
-excess stays queued. Messages include stable event IDs. Discord has no idempotency
+excess stays queued. Event IDs remain internal; messages suppress link previews. Discord has no idempotency
 key: acceptance followed by a lost response, or a crash before recording delivery,
 can still duplicate a message. This is **not exactly-once delivery**.
 
@@ -124,7 +134,7 @@ Optional `TARGET_CONFIG` JSON overrides metadata **for listed targets**:
   "Internship-Watcher/internship-watcher:postings.yml": {
     "branch": "main",
     "scheduled": true,
-    "dispatch": false,
+    "dispatch": true,
     "staleMinutes": 840,
     "scheduleMinutes": 840,
     "queueMinutes": 20,
@@ -134,7 +144,7 @@ Optional `TARGET_CONFIG` JSON overrides metadata **for listed targets**:
 ```
 
 Deadlines must be positive numbers. Invalid entries/configuration alert after
-confirmation. Names `pipeline.yml` and `watch.yml` retain dispatch behavior,
+confirmation. Names `pipeline.yml`, `postings.yml` and `watch.yml` default to dispatch,
 including legacy overrides; others are opt-in. Checks cover the chosen branch,
 not every PR branch. Removing a target/source does not count as recovery of an
 existing incident: unobservability is not evidence that the problem is fixed.

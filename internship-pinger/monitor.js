@@ -75,7 +75,10 @@ export async function deliverPending(state, env, now, save) {
       attempted++;
       const notification = incident.outbox[0];
       // The event id stays in durable state for dedupe; readers only need the alert itself.
-      const content = `${notification.kind}: ${notification.message}`.slice(0, 1950);
+      const recovery = notification.kind === "All clear" || notification.kind === "Resolved";
+      const match = notification.message.match(/^(\*\*[^\n]+?\*\*): .*?( — https:\/\/github\.com\/[^\s]+)?$/);
+      const resolved = match ? `${match[1]} recovered${match[2] || ""}` : `${notification.message} recovered`;
+      const content = (recovery ? `Resolved: ${resolved}` : `${notification.kind}: ${notification.message}`).slice(0, 1950);
       let delivered = false;
       if (env.DISCORD_WEBHOOK_URL) {
         try {
