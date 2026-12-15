@@ -39,7 +39,10 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | 4 | **Frontend site design work** | Sai decides scope | |
 | 5 | **Discord** | — | Plan in `14-discord-bot-plan.md`: reset the existing server to `#general` / `#announcements` / private `#alerts`; stop the legacy bot's channel posting; then a new per-user DM bot driven by site preferences. Needs Avy (legacy bot repo; Sai has read-only). |
 
-## Repo cleanup (with the Discord reset)
+## Repo cleanup
+
+- Done Dec 15: #42 merged (legacy scripts, HANDOFF trim, `supabase/.temp/`); 10 merged branches deleted; finished Panes/worktrees archived. Avy's cleanup items posted on #34. Avy deleted the handoff file and pushed a ghost-queue fix to #34.
+- Open: rotate the Supabase DB password (Sai); delete the 7 legacy bot secrets from the `production` environment after confirming the bot repo has its own copies.
 
 - Done (legacy-cleanup): removed `state_snapshot.py`, `trim_health_noise.py` and their tests. `discover_boards.py` stays (documented board-finding tool).
 - When the legacy bot is retired: remove the Notion/JSON-export paths from `watcher.py` (`notion_sync.py`, `net_safety.py`, `site_export.py`, `legacy_board_sources.json`) carefully, since the pipeline still runs through `watcher.py`.
