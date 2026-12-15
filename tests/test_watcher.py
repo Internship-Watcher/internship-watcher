@@ -497,3 +497,21 @@ class NotionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FetchRetryAfterTest(unittest.TestCase):
+    @patch('watcher.time.sleep')
+    @patch('watcher.requests.get')
+    def test_429_honors_retry_after_with_cap(self, get, sleep):
+        get.side_effect = [Mock(status_code=429, headers={'Retry-After': '7'}),
+                           Mock(status_code=503, headers={'Retry-After': '9999'}),
+                           Mock(status_code=200, headers={}, json=lambda: [1])]
+        self.assertEqual(watcher.fetch('https://boards-api.example/x'), [1])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [7, watcher.MAX_RETRY_AFTER])
+
+    @patch('watcher.time.sleep')
+    @patch('watcher.requests.get')
+    def test_5xx_without_retry_after_uses_exponential_backoff(self, get, sleep):
+        get.side_effect = [Mock(status_code=500, headers={}), Mock(status_code=200, headers={}, json=lambda: [1])]
+        self.assertEqual(watcher.fetch('https://boards-api.example/y'), [1])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [1])
