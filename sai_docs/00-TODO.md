@@ -62,6 +62,9 @@ Squash-merge, then the release `dev` → `main`. After `main`:
 - Pay/sponsorship filters depend on `posting_snapshot` (48h expiry); now dispatched every 12h once the Worker is redeployed.
 - Small: "Nissan Motor Corporation" (4 jobs) still counts as top (single-word `Nissan` isn't prefix-matched on purpose).
 
+- **Tracker doesn't show closed postings.** Closing never removes tracked jobs (rows are kept, `user_jobs.job_id` FK is `on delete restrict`, tracker reads `jobs` not `feed_jobs`), but a saved job whose posting closed still looks active. Add a "Posting closed" badge (from `jobs.closed_at`) and a filter in the tracker. Sonnet, ~1h, test-first.
+- **Jobright closes by time, not truth** (14-day guess because its feed is a rolling 100-row window). Option: Sonnet measures whether `jobright.ai/jobs/info/<id>` pages show a closed state and how they handle a few requests per run; if clean, switch to per-job checks like the Workday laptop does.
+
 **Owner/pipeline**
 - Spot-check closed jobs after the new rules: board jobs after 24h, Jobright after 14 days.
 - Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks.
