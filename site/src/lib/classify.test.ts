@@ -23,7 +23,10 @@ test("inferCategory prefers the title, then the source column", () => {
   assert.equal(inferCategory("IT Support Intern", null), "IT");
   assert.equal(inferCategory("Full-Stack Developer Intern", null), "SWE");
   assert.equal(inferCategory("Associate Product Manager Intern", null), "PM");
-  assert.equal(inferCategory("Intern, Commercial", "Hardware"), "Hardware");
+  assert.equal(inferCategory("Intern, Commercial", "Hardware"), null);
+  assert.equal(inferCategory("Global Retail Client Experience Intern", "AI/ML/Data"), null);
+  assert.equal(inferCategory("Product Marketing Intern", "Product"), null);
+  assert.equal(inferCategory("Robotics Intern", "Hardware"), "Hardware");
   assert.equal(inferCategory("Business Intern", null), null);
   assert.equal(inferCategory("Business Intern", "Unknown"), null);
   // "it" as an ordinary word must not become IT.
