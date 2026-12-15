@@ -47,7 +47,7 @@ try {
     & py -3.12 (Join-Path $WatcherDir 'workday_fetch.py') --db --workers $workers *>> $log
     $fetchExit = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    if ($fetchExit -ne 0) { throw 'Workday fetch or push failed' }
+    if ($fetchExit -ne 0) { throw 'Workday fetch or database write failed' }
     "$(Get-Date -Format o) Finished" | Out-File -Append $log
     Send-Healthcheck ''
 } catch {
