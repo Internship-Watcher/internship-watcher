@@ -117,7 +117,7 @@ freehand -c -p "now run the full test suite"             # next message in the s
 
 ## Tomorrow (Dec 15): where Freehand fits the brief
 
-From [`10-morning-brief-2026-12-15.md`](10-morning-brief-2026-12-15.md):
+From [`archive/10-morning-brief-2026-12-15.md`](archive/10-morning-brief-2026-12-15.md):
 
 | Brief item | Who |
 |---|---|
@@ -133,7 +133,7 @@ From [`10-morning-brief-2026-12-15.md`](10-morning-brief-2026-12-15.md):
 - [ ] **Node 22.18+:** `npm test` in `site/` fails on Node 22.15, which is what this Mac has, so A1 and A2 can't be verified without it. Run `brew upgrade node@22` (or `nvm install 22`), then `node -v`.
 - [ ] **Pane reachable from the workers:** `codex mcp list` and `freehand mcp tools pane` both show `pane`.
 - [ ] **Brain session:** `claude` in the main checkout (`sai` branch). Optional: `claude --advisor fable` lets the brain consult Fable on hard calls, but it uses Claude quota. Don't use `/advisor`, which saves the setting for every session.
-- [ ] Say: *"resume from sai_docs/10-morning-brief-2026-12-15.md, use Freehand for A1"*.
+- [ ] Say: *"resume from sai_docs/archive/10-morning-brief-2026-12-15.md, use Freehand for A1"*.
 - [ ] Answer the four decisions at the bottom of the brief.
 
 Nothing else from Claude Code or Codex needs setting up. Codex 0.172 already has hooks and approval checks on. Leave `multi_agent_v2` off: Pane runs the parallel workers. Claude Code's background sessions and per-subagent worktrees exist, but Pane already covers them.
