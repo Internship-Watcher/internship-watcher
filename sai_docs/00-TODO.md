@@ -39,6 +39,13 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | 4 | **Frontend site design work** | Sai decides scope | |
 | 5 | **Discord** | — | Plan in `14-discord-bot-plan.md`: reset the existing server to `#general` / `#announcements` / private `#alerts`; stop the legacy bot's channel posting; then a new per-user DM bot driven by site preferences. Needs Avy (legacy bot repo; Sai has read-only). |
 
+## Repo cleanup (with the Discord reset)
+
+- Remove unused legacy scripts and their tests: `discover_boards.py`, `state_snapshot.py`, `trim_health_noise.py` (only their own tests import them).
+- When the legacy bot is retired: remove the Notion/JSON-export paths from `watcher.py` (`notion_sync.py`, `net_safety.py`, `site_export.py`, `legacy_board_sources.json`) carefully, since the pipeline still runs through `watcher.py`.
+- Trim `HANDOFF.md`'s "Historical pipeline notes" (duplicates CLAUDE.md) during the #34 rollout.
+- PR #41: branch model in CLAUDE.md/README; Avy's planning docs moved to `avy_docs/` on `avy-dev`.
+
 ## Waiting on Avy (from the emails)
 
 - Hosting: Vercel, managed by Sai?
