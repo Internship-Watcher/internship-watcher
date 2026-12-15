@@ -43,19 +43,46 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | #35 | Nothing to do; watch the laptop log for "detail checks: N removed" when a job drops off a capped board. |
 | Board audit | Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks. |
 
-## Projects (next)
+## Next (planned Dec 14 night; nothing starts until Sai OKs each)
 
-Start order suggestion: company-boards 24h closing rule (Sonnet), then duplicates (astra), then Vercel.
+### 0. PR #50 (`promote/2026-12-15` → `dev`), open; waiting on Avy's review (emailed in a new thread Dec 14 night)
+Squash-merge, then the release `dev` → `main`. After `main`:
+1. **Supabase migration** `20261214000500_vansh_feed_dedup.sql` (view only). Who: Sai in the Supabase SQL editor, or the brain via a Pane secret (`secrets_request` for DATABASE_URL, run once, never printed). Then check: `feed_jobs` count drops about 160 and the site loads fast.
+2. **Worker redeploy**: `cd internship-pinger && npx wrangler deploy`. Sai runs `! npx wrangler login` once (browser OAuth; Cloudflare only signs in on Safari, so copy the link there). Before deploy: check the dashboard `TARGETS` override; add `Internship-Watcher/internship-watcher:postings.yml`. After: `curl <worker>/status.json`, and confirm the next tick dispatches postings and alerts look compact. Also covers old item #2/#3.
+3. Then: the healthchecks `HEALTHCHECK_URL` secret (Open now #1) in the same Cloudflare session.
 
+### 1. Job lists: what's still wrong (from live data Dec 15)
+**User-facing**
+- **Non-tech roles leak in.** SimplifyJobs files retail roles under "AI/ML/Data" (e.g. Tiffany & Co. "Retail Performance Intern", "Global Retail Client Experience Intern"), and the site falls back to that column when the title matches no rule. Fix: a title exclude list (retail, store, merchandis*, marketing-only, sales associate…) in the pipeline (`category_exclude`/a new `title_exclude`), measured on live data first. Worker: Codex terra.
+- **Categories are guesses.** Only Simplify rows carry a category (833 of 5,536); boards, Workday, vansh and Jobright have none, and the site infers from titles (`site/src/lib/classify.ts`). Option: store an inferred category in the pipeline so filters and counts agree. Medium task.
+- **Duplicates visible until PR #50 + the migration ship** (e.g. Tiffany "Digital Product Analytics Intern" twice).
+- **Stale Jobright rows** (2,293 out of the feed) stay open until #50 ships + 14 days.
+- `first_seen` = earliest sighting anywhere, so a job a feed listed >45 days ago stays outside the default window when a board picks it up.
+- The source filter (Simplify, Jobright) misses postings that also exist on a direct board.
+- Pay/sponsorship filters depend on `posting_snapshot` (48h expiry); now dispatched every 12h once the Worker is redeployed.
+- Small: "Nissan Motor Corporation" (4 jobs) still counts as top (single-word `Nissan` isn't prefix-matched on purpose).
 
-| # | Project | Who | Notes |
-|---|---|---|---|
-| 1 | **Duplicates across sources** (vansh shortlinks) | Freehand + astra | Paused on branch `vansh-dedup` (main work committed; uses `net_safety.py`). Resume Freehand session `20261214-144132-d5942a` after the ChatGPT limit resets (7:40 PM PT). |
-| 2 | **Vercel deploy** | Sai | Checklist: `15-vercel-deploy.md`. Run "Refresh website postings" once first (never run on GitHub yet). |
-| 3 | **Status page** | Sonnet | Branch `status-page` (site theme). Keep, or rework to the Operations style (health strip + jobs table)? Needs `/status.json` (above). |
-| 4 | **Site analytics** | — | Vercel Analytics (one click once on Vercel) or a friend's Umami. |
-| 5 | **Frontend design work** | Sai decides scope | |
-| 6 | **Discord** | with Avy | Plan: `14-discord-bot-plan.md`. Reset the server (`#general`, `#announcements`, private `#alerts` already exists), stop legacy channel posting, then a per-user DM bot driven by site preferences. Before DMs: seed backlogs by `date_posted` so users aren't flooded. |
+**Owner/pipeline**
+- Spot-check closed jobs after the new rules: board jobs after 24h, Jobright after 14 days.
+- Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks.
+- Dependabot alerts + secret scanning off (B); ghost queued runs (C).
+- Repo on `~/Desktop` (iCloud `* 2` duplicates; the guard now blocks them from PRs).
+
+### 2. Status page rework + analytics
+- **Status page**: branch `status-page` (pushed). It's the INTRN-theme version; rework it to the look of Sai's friend's stats page (`stats.nitheeshk.com`, an Umami-style dashboard; inspect read-only, never change it; `aggiesbp.com/admin` is behind Cloudflare Access, so Sai sends a screenshot if it should be matched too). Data comes from the Worker's new `/status.json`.
+- **Analytics**: recommended **Umami** (same tool as the friend's page, cookie-less, works on any host, has a share page and API so the status page can show visitor counts). Option A: ask the friend to add our site to his Umami. Option B: Umami Cloud free tier. Vercel Analytics stays a one-click fallback once on Vercel.
+- **Token plan (Sai wants efficiency over speed):**
+  1. Brain writes a tight brief with a screenshot of the friend's page and the exact files (`status-page/worker.js`, `preview.html`), so the worker doesn't explore.
+  2. Step 1 only: astra at `--effort medium` makes a static `preview.html` mockup from `sample-status.json`, then stops. Budget about $2; check `freehand stats`.
+  3. Sai reviews the screenshot. Iterate on the mockup in small steps, same session, short messages.
+  4. Wiring, tests and the Umami snippet go to Codex terra (medium) or Sonnet, not astra.
+  5. Fresh session per task; no long resumes; the brain reviews diffs, not transcripts.
+
+### 3. Discord DM bot (with Avy)
+Plan: `14-discord-bot-plan.md`. First decide its 5 open questions with Avy (digest vs instant, daily cap, unsigned users, reuse legacy code, where it runs; recommended: hourly digest, cap 20/day, Cloudflare Worker with HTTP interactions + a cron for sends, start fresh on Supabase data). Then pieces in order: server reset (Sai/Avy) → bot app + token (Pane secret) → matching + send queue (Codex terra, test-first, never DM a job twice) → site toggle (Sonnet). Seed backlogs by `date_posted` so the first DM isn't a flood. Send Avy the plan (the Dec 14 night email said "plan below" but didn't include it).
+
+### 4. Vercel deploy
+Checklist: `15-vercel-deploy.md` (Sai).
 
 ## Still open from the Nov 29 handoff
 
