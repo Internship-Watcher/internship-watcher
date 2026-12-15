@@ -8,6 +8,42 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Branch model documented in `CLAUDE.md` and `README.md`: `main` (production) ← `dev` ← `sai-dev` / `avy-dev` ← feature branches. Avy's planning docs (`dbplan.md`, `findings.md`, `todo.md`, `IMPROVEMENTS.md`, `docs/next-steps.md`) moved to `avy_docs/` on `avy-dev`; references now point there.
+
+- Removed `sai_docs/` from main: they are Sai's working docs and live on the `sai-dev` branch only. The folder is gitignored so it can't come back into main through another branch.
+
+- Keep the original discovery date across all copies of a listing, even after its earliest feed copy closes.
+
+- Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (steps in `sai_docs/09-workday-laptop.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs) (Sai's working docs, not on main)). Uncapped boards are unchanged.
+
+- The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
+- Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
+
+- Monitor the twice-daily website postings refresh for failures and 14-hour staleness, and correct the production rollout order.
+- Remove duplicate Cursor defaults, and match company keywords case-insensitively so mixed-case keywords such as "Anysphere" route jobs to the top channel.
+
+- Detect the local time zone without refreshing the feed, so a first-visit filter click is not lost.
+- Empty Latest searches suggest the shortest wider time window or another degree level with matches, preserving other filters and showing counts.
+- State-name searches recognize two-word US states and compact city/state pairs, and no longer mistake “Canada” for a CA suffix.
+- Watch one Latest search on this device for new matches in the open feed tab, with optional desktop notifications.
+- Search matches role abbreviations as whole terms and understands NYC and SF. The result summary explains expansions and lets users clear just the query.
+- `npm run verify:postings` reports the first snapshot expiry and exits with code 2 when 12 hours or less remain.
+
+- Fixed the full-row job link intercepting “Not interested” clicks. Browser checks now exercise dismissal, refill and undo on mobile and desktop.
+- Production posting refresh verifies the published snapshot via the public site API against all three generated files. `npm run verify:postings` checks freshness independently.
+
+- Job details support Jobright summaries, SmartRecruiters and dotted Ashby board names. Individual Jobright and SmartRecruiters pages are requested only when opened, not indexed in bulk.
+- For you now supports account-specific “Not interested” and undo without changing tracker history. Apply `20261213000100_recommendation_dismissals.sql` to enable it.
+- The site bundles Inter and JetBrains Mono from npm instead of requesting Google Fonts during production builds.
+
+- Website CI now checks tests, lint, TypeScript and production builds without account credentials. A separate best-effort scheduled workflow publishes public posting metadata to Supabase for immutable deployments. Apply `20261213000000_posting_snapshot.sql`, seed on `main`, then enable `POSTING_INDEX_SOURCE=supabase`. Local files remain the default.
+
+- Tracker filters and sorting now apply before pagination. CSV exports include all matching applications, not just loaded rows. Status and note edits reject stale versions instead of overwriting newer changes.
+
+- Website redesign (INTRN). A dark-first, dense feed: degree tabs (undergrad / grad), a filter bar (search, category, posted-within, term, location, your companies), a "your companies" digest, time-grouped rows with a since-your-last-visit divider, inline Save / Applied and ★, and Load more (50 at a time). Also a restyled tracker (status chips, sortable table, history popover, CSV export), single-page auto-saving settings with chip pickers and company presets, a new login card, a persistent light / dark toggle, and a mobile bottom tab bar. Degree level and category are inferred from titles until the database has columns for them. See [site setup](site/README.md).
+- Workday scans no longer close unseen jobs when a board hits its page cap; fetched jobs still update. Capped boards require individual laptop removal checks before closing missing jobs; raising laptop `max_pages` can reduce that backlog. Direct scans retain their two-page limit. Legacy laptop results without completeness metadata defer closures until a fresh scan.
+- Close explicitly inactive SimplifyJobs and vanshb03 listings on a valid snapshot. Missing IDs require confirmation at least 24 hours later; reappearing IDs reset the timer. Skip malformed or unexpectedly small snapshots. Jobright's rolling recent window is excluded because older jobs can disappear while still open. Closed feed copies no longer hide other open copies; direct-board closures remain authoritative.
+
 - The website feed shows each job once and hides closed jobs. A new `public.feed_jobs` view keeps one row per job identity (preferring the direct-board row, dated when the job was first seen anywhere, with season terms merged from every copy) and drops identities closed on their direct board; the main feed and `top_jobs` read it. Needs migration `20261130000000_feed_dedup.sql`.
 - Removed the git results-repository Workday handoff (`workday_fetch.py --push`, the `WORKDAY_RESULTS` file override and `run_workday.ps1`'s git fallback); Supabase is the only laptop path. `--out` and `--dry-run` remain for debugging, and `-ResultsDir` is accepted but ignored so already-installed tasks keep starting. Removed the unused `norm_key()` helper. Docs now describe Supabase as the only Workday path, and `sai_docs` written for the legacy bot are marked historical.
 - The `internship-pinger` Worker now dispatches and monitors several workflows: by default this repo's `pipeline.yml` and the Discord bot's `watch.yml`. It is configurable with `TARGETS` (`owner/repo:workflow.yml`, comma-separated) and falls back to the old `REPO` behaviour. This replaces GitHub's best-effort cron, which was running the pipeline only every 6–9 hours.
@@ -52,7 +88,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - `max_delivery_attempts` (default 20) and a `dead` ledger for parked deliveries.
 - ETag conditional requests for the SimplifyJobs feed.
 - Dependabot for pip and GitHub Actions; `requests` pinned.
-- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout.
+- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout (now kept on the `sai-dev` branch only).
 - `state_snapshot.py`: validates and captures immutable, checksummed state generations and restores them safely.
 
 ### Changed
@@ -73,4 +109,4 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Pinger alerts send `allowed_mentions: { parse: [] }`.
 
 ### Security
-- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. See `sai_docs/05-owner-checkout.md`.
+- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. Details: `sai_docs/archive/05-owner-checkout.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs).

@@ -1,0 +1,73 @@
+import type { NextRequest } from "next/server";
+import { POSTED, parseFilters } from "@/lib/feed";
+import { selectFeed } from "@/lib/feed-selection";
+import { userCompanies } from "@/lib/feed-server";
+import { readFeedIndex } from "@/lib/posting-index";
+import { publicFeed } from "@/lib/public-feed";
+import { createClient } from "@/lib/supabase/server";
+import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
+import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
+import type { WatchHit } from "@/lib/watch-state";
+
+// New watches treat the last few minutes as baseline: those matches are returned and marked seen,
+// while jobs first seen in that span but still absent from the cached snapshot can alert later.
+const BASELINE_MS = 15 * 60_000;
+const headers = { "Cache-Control": "private, no-store" };
+// The poll runs about once a minute per open tab; this leaves room for several tabs.
+const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
+
+/**
+ * Lightweight poll for the saved search watch: GET /api/feed/watch?<feed filters>[&since=<unix ms>].
+ * Returns only id, company, title and firstSeen for matches first seen after `since`, oldest first, with an optional (firstSeen, id) cursor.
+ * Reuses the shared public snapshot and in-memory filtering; never touches tracker rows.
+ */
+export async function GET(request: NextRequest) {
+  const limited = rejectIfLimited(limiter, request);
+  if (limited) return limited;
+  const params = new URL(request.url).searchParams;
+  const now = Date.now();
+  // The watch boundary replaces the posted window, so an old watch still sees every new match.
+  const filters = { ...parseFilters(Object.fromEntries(params)), posted: "45d" as const };
+  const raw = params.get("since");
+  const requested = raw === null ? now - BASELINE_MS : Number(raw);
+  if (filters.forYou || (raw !== null && !/^\d{1,16}$/.test(raw)) || !Number.isSafeInteger(requested) || requested > now + 86_400_000) {
+    return new Response(null, { status: 400, headers });
+  }
+  const since = Math.max(requested, now - POSTED["45d"]);
+  const firstSeen = params.get("cursorFirstSeen");
+  const id = params.get("cursorId");
+  if ((firstSeen === null) !== (id === null) || (firstSeen !== null && (!Number.isFinite(Date.parse(firstSeen)) || !id || id.length > 512 || Date.parse(firstSeen) > now + 86_400_000))) return new Response(null, { status: 400, headers });
+  const cursor = firstSeen && id ? { firstSeen, id } : null;
+  const rawIndexAt = params.get("indexAt");
+  if (rawIndexAt !== null && !/^\d{1,16}$/.test(rawIndexAt)) return new Response(null, { status: 400, headers });
+  const indexAt = rawIndexAt === null ? null : Number(rawIndexAt);
+  const signals = Boolean(filters.pay || filters.sponsor);
+  try {
+    // Identity is only needed for the personal top-company list.
+    let personal: string[] | null = null;
+    if (filters.top) {
+      const db = await createClient();
+      const { data: { user }, error } = await db.auth.getUser();
+      if (error && error.name !== "AuthSessionMissingError") throw error;
+      if (user) personal = await userCompanies(db, user.id);
+    }
+    const [snapshot, feedIndex] = await Promise.all([
+      publicFeed(),
+      // Closed-listing data is a nicety without posting filters; with them, missing data must fail.
+      signals ? readFeedIndex(now) : readFeedIndex(now).catch(() => null),
+    ]);
+    // Without the posting index nothing can be judged; 503 keeps the client from recording a check.
+    if (signals && !feedIndex?.index) return new Response(null, { status: 503, headers });
+    const recent = snapshot.jobs.filter(job => Date.parse(job.first_seen) >= since);
+    const { jobs } = selectFeed(recent, filters, {
+      now, topCompanies: personal ?? snapshot.companies, closed: feedIndex?.closed, listings: feedIndex?.index?.jobs, lastVisit: null,
+    });
+    const all: WatchHit[] = jobs.map(job => ({ id: job.id, company: job.company, title: job.title, firstSeen: job.first_seen }));
+    const { hits, more, tip } = pageWatchHits(all, since, cursor);
+    const updated = signals ? feedIndex?.index?.updated ?? null : null;
+    const late = updated === null ? [] : lateWatchHits(all, since, cursor, indexAt, updated);
+    return Response.json({ now, since, hits, more, tip, late, indexAt: updated }, { headers });
+  } catch {
+    return new Response(null, { status: 503, headers });
+  }
+}

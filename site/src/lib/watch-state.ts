@@ -1,0 +1,100 @@
+// Pure state for the opt-in saved search watch. No I/O: storage and polling live in the client component.
+
+export type WatchCursor = { firstSeen: string; id: string };
+
+export type WatchHit = { id: string; firstSeen: string; company: string; title: string };
+
+/** One watch per account on this device. `query` is an internal feed href ("/" or "/?..."). */
+export type Watch = {
+  query: string;
+  startedAt: number;
+  seen: string[];
+  unread: WatchHit[];
+  notify: boolean;
+  cursor?: WatchCursor | null;
+  unreadOverflow?: boolean;
+  /** `updated` of the posting index the watch last checked against (pay and sponsorship filters). */
+  indexAt?: number | null;
+};
+
+export const SEEN_LIMIT = 500;
+export const UNREAD_LIMIT = 100;
+
+/** Distinct, unseen hits first seen strictly after `startedAt` (unix ms), in input order. */
+export function freshMatches(hits: WatchHit[], startedAt: number, seen: readonly string[]): WatchHit[] {
+  const skip = new Set(seen);
+  const fresh: WatchHit[] = [];
+  for (const hit of hits) {
+    if (!hit || typeof hit.id !== "string" || !hit.id || skip.has(hit.id) || typeof hit.firstSeen !== "string") continue;
+    const at = Date.parse(hit.firstSeen);
+    if (!Number.isFinite(at) || !(at > startedAt)) continue;
+    skip.add(hit.id);
+    fresh.push(hit);
+  }
+  return fresh;
+}
+
+function text(value: unknown, max: number) {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max) : null;
+}
+
+/** Keep only well-formed hits with display fields reduced to bounded plain text. */
+export function cleanHits(raw: unknown): WatchHit[] {
+  if (!Array.isArray(raw)) return [];
+  const hits: WatchHit[] = [];
+  for (const item of raw.slice(0, 200)) {
+    const value = item as Record<string, unknown> | null;
+    const id = text(value?.id, 512);
+    const firstSeen = text(value?.firstSeen, 64);
+    if (!id || !firstSeen || !Number.isFinite(Date.parse(firstSeen))) continue;
+    hits.push({ id, firstSeen, company: text(value?.company, 120) ?? "", title: text(value?.title, 200) ?? "" });
+  }
+  return hits;
+}
+
+/** Validates a stored value; `normalize` maps the query to a canonical internal href or null. */
+export function parseWatch(raw: string | null, normalize: (query: string) => string | null): Watch | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const query = typeof value.query === "string" ? normalize(value.query) : null;
+    const startedAt = value.startedAt;
+    if (!query || typeof startedAt !== "number" || !Number.isFinite(startedAt) || startedAt <= 0) return null;
+    const seen = Array.isArray(value.seen) ? value.seen.filter((id): id is string => typeof id === "string").slice(-SEEN_LIMIT) : [];
+    const cursorValue = value.cursor as Record<string, unknown> | null;
+    const cursor = cursorValue && typeof cursorValue.id === "string" && cursorValue.id.length <= 512 && typeof cursorValue.firstSeen === "string" && Number.isFinite(Date.parse(cursorValue.firstSeen)) ? { id: cursorValue.id, firstSeen: cursorValue.firstSeen } : null;
+    return { query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true, indexAt: typeof value.indexAt === "number" && Number.isFinite(value.indexAt) ? value.indexAt : null };
+  } catch {
+    return null;
+  }
+}
+
+/** Records newly matched hits once: they join `seen` (never alerted again) and the unread banner list. */
+export function recordHits(watch: Watch, hits: WatchHit[]): { watch: Watch; fresh: WatchHit[] } {
+  const fresh = freshMatches(hits, watch.startedAt, watch.seen);
+  if (!fresh.length) return { watch, fresh };
+  const unreadIds = new Set(fresh.map(hit => hit.id));
+  return {
+    fresh,
+    watch: {
+      ...watch,
+      seen: [...watch.seen, ...fresh.map(hit => hit.id)].slice(-SEEN_LIMIT),
+      unread: [...fresh, ...watch.unread.filter(hit => !unreadIds.has(hit.id))].slice(0, UNREAD_LIMIT),
+      unreadOverflow: watch.unreadOverflow || fresh.length + watch.unread.filter(hit => !unreadIds.has(hit.id)).length > UNREAD_LIMIT,
+    },
+  };
+}
+
+/**
+ * Creates a watch from the server baseline. Everything already matching is marked seen, so nothing
+ * historical alerts. If the baseline was truncated, start at its oldest timestamp so older jobs stay quiet.
+ */
+export function startWatch(query: string, since: number, baseline: WatchHit[], more: boolean, notify: boolean): Watch {
+  const oldest = baseline.length ? Date.parse(baseline[baseline.length - 1].firstSeen) : NaN;
+  const startedAt = more && Number.isFinite(oldest) ? Math.max(since, oldest) : since;
+  return { query, startedAt, seen: baseline.map(hit => hit.id).slice(-SEEN_LIMIT), unread: [], notify };
+}
+
+export function sameWatch(a: Watch | null, b: Watch | null) {
+  return Boolean(a && b && a.query === b.query && a.startedAt === b.startedAt);
+}

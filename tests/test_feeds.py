@@ -1,10 +1,28 @@
+import json
 import os
+from pathlib import Path
 import unittest
 from datetime import datetime, timezone
 import time
 from unittest.mock import Mock, patch
 
 import watcher
+
+
+class CompanyKeywordTests(unittest.TestCase):
+    def test_company_matching_handles_keyword_case(self):
+        self.assertTrue(watcher.company_matches("Chroma", ["Chroma"]))
+        self.assertTrue(watcher.company_matches("Acme Labs", ["Acme"]))
+
+    def test_cursor_and_chroma_use_one_specific_default_each(self):
+        cfg = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
+        keywords = cfg["simplify"]["company_keywords"]
+        relevant = [k for k in keywords if k.lower() in {"cursor", "cursor (anysphere)", "anysphere", "chroma"}]
+        self.assertEqual(relevant, ["Anysphere", "Chroma"])
+        keys = [k.lower() for k in keywords]
+        self.assertTrue(watcher.company_matches("Cursor (Anysphere)", keys))
+        self.assertTrue(watcher.company_matches("Chroma", keys))
+        self.assertFalse(watcher.company_matches("Cursor Technologies", keys))
 
 
 class FeedReseedTests(unittest.TestCase):
@@ -44,6 +62,17 @@ class FeedReseedTests(unittest.TestCase):
         self.assertEqual(watcher.seed_feed_changes([job], seen, ledger, cfg, 100, {"boards"}), 1)
         self.assertIn("greenhouse:acme:1", seen)
         self.assertEqual(ledger["feed_filters"]["boards"], watcher._filter_digest(cfg, "boards"))
+
+    def test_failed_or_skipped_feed_is_not_successful(self):
+        cfg = {"simplify": {"enabled": True, "url": "feed"}}
+        for record in ({"ok": False, "error": "timeout"}, {"ok": True, "skipped": True}):
+            with self.subTest(record=record):
+                watcher.SOURCE_HEALTH.clear()
+                def fetch(_cfg):
+                    watcher.SOURCE_HEALTH["feed"] = record.copy()
+                    return []
+                with patch.object(watcher, "fetch_simplify", side_effect=fetch):
+                    self.assertNotIn("simplify", watcher.discover(cfg).feeds)
 
     def test_partial_jobright_failure_does_not_commit_digest(self):
         cfg = {"simplify": {"enabled": False}, "jobright": {"enabled": True, "repos": ["one", "two"]}}
