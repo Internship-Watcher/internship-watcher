@@ -85,3 +85,32 @@ The sample is not directly comparable to the December 1 215-row audit.
 
 Raw public samples, resolution cache, measurement scripts, and test logs stay
 in the Pane scratch directory; none are runtime files committed to the repo.
+
+
+## Feed-view performance regression check
+
+The fallback migration aggregates terms, earliest discovery, and visibility
+once per identity and matched group. Preferred rows retain the previous
+ordering. Narrow hash prekeys accelerate internal joins/sorts, with full
+identity comparisons retained so collisions cannot combine jobs. Unmatched
+identities reuse their identity aggregate; only fuzzy matches need a group
+aggregate. Materialized group summaries prevent repeated wide-CTE rescans.
+An anonymous `EXPLAIN` regression test rejects per-row job/CTE aggregate
+subplans without relying on machine-dependent timing assertions.
+
+The supplied local PostgreSQL benchmark uses 16,608 rows: the 5,536-row public
+sample copied three times, one open and two closed copies. It returns 5,217
+rows with both the release view and optimized resolver view.
+
+| Query | Release view | Initial fallback view (review measurement) | Fixed fallback view |
+| --- | ---: | ---: | ---: |
+| Full-count query, ordered by first_seen | 0.09s | 13.47s | 0.22s |
+| First page, ordered by first_seen, limit 50 | 0.16s | 26.57s | 0.21s |
+
+The first page is about 1.3× the release baseline. Full-count remains about
+2.4× the simpler release view, slightly above the approximate 2× goal; it must
+still evaluate season-aware fuzzy candidates. These are local timings, not a
+production latency guarantee. An anonymous-role benchmark was also checked.
+On the unexpanded public sample, fetching all 5,380 rows as `anon` produced
+identical columns **and ordering** to the original fallback view (5.952s versus
+0.101s in the semantic-equivalence check).

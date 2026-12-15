@@ -4,31 +4,41 @@
 create or replace view public.feed_jobs
   with (security_invoker = true)
 as
-with exact_jobs as (
-  select distinct on (j.identity)
-         j.id, j.identity, j.company, j.title, j.location, j.url,
-         coalesce((select array_agg(distinct t order by t)
-                     from public.jobs x cross join lateral unnest(x.terms) as t
-                    where x.identity = j.identity), '{}'::text[]) as terms,
-         j.source, j.category, j.closed_at,
-         bool_or(j.closed_at is null) over (partition by j.identity) as has_open,
+-- Aggregate once per identity/group, not through per-output-row CTE scans.
+-- Hash prekeys keep internal sorts/joins narrow; always retain the full identity
+-- too, so hash collisions cannot combine jobs or change their displayed order.
+-- Materialized summaries avoid planner-selected nested rescans of wide CTEs.
+with identity_terms as (
+  select hashtext(j.identity) as identity_hash, j.identity, array_agg(distinct t.term order by t.term) as terms,
+         array_agg(distinct regexp_replace(replace(lower(t.term), 'autumn', 'fall'), '[^a-z0-9]+', '', 'g'))
+           filter (where lower(trim(t.term)) not in ('', 'n/a', 'na', 'none', 'unknown', 'tbd')) as term_keys
+    from public.jobs j cross join lateral unnest(j.terms) t(term)
+   group by hashtext(j.identity), j.identity
+), identity_summary as (
+  select hashtext(j.identity) as identity_hash, j.identity,
+         (array_agg(j.id order by (j.closed_at is null) desc,
+                    (j.source in ('greenhouse', 'lever', 'ashby', 'workday')) desc,
+                    j.first_seen, j.id))[1] as preferred_id,
+         bool_or(j.closed_at is null) as has_open,
          bool_or(j.closed_at is not null and
-                 j.source in ('greenhouse', 'lever', 'ashby', 'workday'))
-           over (partition by j.identity) as has_closed_board,
-         min(j.first_seen) over (partition by j.identity) as first_seen
+                 j.source in ('greenhouse', 'lever', 'ashby', 'workday')) as has_closed_board,
+         min(j.first_seen) as first_seen
     from public.jobs j
-   order by j.identity,
-            (j.closed_at is null) desc,
-            (j.source in ('greenhouse', 'lever', 'ashby', 'workday')) desc,
-            j.first_seen, j.id
+   group by hashtext(j.identity), j.identity
+), exact_jobs as materialized (
+  select j.id, j.identity, j.company, j.title, j.location, j.url,
+         coalesce(t.terms, '{}'::text[]) as terms,
+         coalesce(t.term_keys, '{}'::text[]) as term_keys,
+         j.source, j.category, j.closed_at,
+         s.has_open, s.has_closed_board, s.first_seen
+    from identity_summary s join public.jobs j on j.id = s.preferred_id
+    left join identity_terms t on t.identity_hash = s.identity_hash and t.identity = s.identity
 ), normalized as (
-  select e.*,
+  select e.identity,
          regexp_replace(lower(e.company), '[^a-z0-9]+', '', 'g') as company_key,
          regexp_replace(lower(e.title), '[^a-z0-9]+', '', 'g') as title_key,
          regexp_replace(lower(e.location), '[^a-z0-9]+', '', 'g') as location_key,
-         array(select distinct regexp_replace(replace(lower(t), 'autumn', 'fall'), '[^a-z0-9]+', '', 'g')
-                 from unnest(e.terms) t
-                where lower(trim(t)) not in ('', 'n/a', 'na', 'none', 'unknown', 'tbd')) as term_keys,
+         e.term_keys,
          (e.source = 'vanshb03' and e.url ~* '^https?://go[.]vansh[.]nyc/') as shortlink
     from exact_jobs e
 ), candidates as (
@@ -40,7 +50,7 @@ with exact_jobs as (
      and v.location_key = b.location_key
      and (cardinality(v.term_keys) = 0 or cardinality(b.term_keys) = 0
           or v.term_keys && b.term_keys)
-), matches as (
+), matches as materialized (
   select vansh_identity, board_identity
     from (select c.*,
                  count(*) over (partition by vansh_identity) as vansh_count,
@@ -48,23 +58,31 @@ with exact_jobs as (
             from candidates c) counted
    where vansh_count = 1 and board_count = 1
 ), grouped as (
-  select n.*, coalesce(m.board_identity, n.identity) as group_identity
-    from normalized n left join matches m on m.vansh_identity = n.identity
-), visibility as (
-  select group_identity, bool_or(has_open) as has_open,
-         bool_or(has_closed_board) as has_closed_board
-    from grouped group by group_identity
+  select n.id, n.identity, n.company, n.title, n.location, n.url, n.terms,
+         n.source, n.category, n.closed_at, n.has_open, n.has_closed_board,
+         n.first_seen,
+         (n.source = 'vanshb03' and n.url ~* '^https?://go[.]vansh[.]nyc/') as shortlink,
+         coalesce(m.board_identity, n.identity) as group_identity
+    from exact_jobs n left join matches m on m.vansh_identity = n.identity
+), group_summary as materialized (
+  -- Only fuzzy-matched groups need another aggregate. Unmatched identities
+  -- already have their complete terms, dates, and visibility in exact_jobs.
+  select g.group_identity, bool_or(g.has_open) as has_open,
+         bool_or(g.has_closed_board) as has_closed_board,
+         min(g.first_seen) as first_seen,
+         coalesce(array_agg(distinct t.term order by t.term)
+                    filter (where t.position is not null), '{}'::text[]) as terms
+    from grouped g join matches m on m.board_identity = g.group_identity
+    left join lateral unnest(g.terms) with ordinality t(term, position) on true
+   group by hashtext(g.group_identity), g.group_identity
 )
 select distinct on (j.group_identity)
        j.id, j.identity, j.company, j.title, j.location, j.url,
-       coalesce((select array_agg(distinct t order by t)
-                   from grouped x cross join lateral unnest(x.terms) t
-                  where x.group_identity = j.group_identity), '{}'::text[]) as terms,
-       j.source, j.category,
-       (select min(x.first_seen) from grouped x
-         where x.group_identity = j.group_identity) as first_seen
-  from grouped j join visibility v on v.group_identity = j.group_identity
- where v.has_open and not v.has_closed_board and j.closed_at is null
+       coalesce(v.terms, j.terms) as terms, j.source, j.category,
+       coalesce(v.first_seen, j.first_seen) as first_seen
+  from grouped j left join group_summary v on v.group_identity = j.group_identity
+ where coalesce(v.has_open, j.has_open)
+   and not coalesce(v.has_closed_board, j.has_closed_board) and j.closed_at is null
  order by j.group_identity, j.shortlink,
           (j.source in ('greenhouse', 'lever', 'ashby', 'workday')) desc,
           j.first_seen, j.id;

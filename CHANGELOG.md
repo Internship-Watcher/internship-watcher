@@ -8,7 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-- Resolve vanshb03 shortlinks to canonical job identities with a bounded, paced HEAD/GET resolver and a durable private `state_docs` cache. Backfill the website’s 45-day window without changing IDs, history, timestamps, or closure state; failures retain the existing conservative fuzzy fallback. Apply `20261214000500_vansh_feed_dedup.sql` after the existing migrations for that fallback; no new table, dependency, or secret is required.
+- Resolve vanshb03 shortlinks to canonical job identities with a bounded, paced HEAD/GET resolver and a durable private `state_docs` cache. Backfill the website’s 45-day window without changing IDs, history, timestamps, or closure state; failures retain the existing conservative fuzzy fallback. The feed view aggregates identity/group metadata once instead of rescanning it per output row. Apply `20261214000500_vansh_feed_dedup.sql` after the existing migrations for that fallback; no new table, dependency, or secret is required.
 
 - Retired Notion tracker sync, pin prompts and applied-link collection. Legacy delivery queues skip retired destinations without replaying successful alerts. Historical records and Notion employer listings are unchanged.
 - Discord alerts are compact: links no longer expand into GitHub preview cards, and the internal event ID line is gone (still kept in the Worker's state for deduplication).
