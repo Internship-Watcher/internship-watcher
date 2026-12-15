@@ -11,6 +11,7 @@ DEFAULT_DEDUP_DAYS = 30
 DEFAULT_MAX_DELIVERY_ATTEMPTS = 20  # about 3 hours of 10-minute runs; 0 disables
 DEFAULT_FOLLOW_UP_DAYS = 14
 DEFAULT_SITE_EXPORT_DAYS = 45
+DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS = 14
 
 
 def _string_lists(options, keys, prefix=""):
@@ -77,6 +78,10 @@ def validate_config(cfg):
         _booleans(feed, ("enabled",), name + ".")
         if "url" in feed and not isinstance(feed["url"], str):
             raise ValueError(name + ".url must be a string")
+
+    grace = cfg.get("jobright", {}).get("missing_grace_days", DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS)
+    if type(grace) is not int or grace < 1:
+        raise ValueError("jobright.missing_grace_days must be a positive integer")
 
     profiles = cfg.get("profiles", {})
     if not isinstance(profiles, dict):

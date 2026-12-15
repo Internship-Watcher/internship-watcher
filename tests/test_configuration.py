@@ -28,6 +28,8 @@ class ConfigurationTests(unittest.TestCase):
             ({"simplify": {"max_age_days": True}}, "simplify.max_age_days"),
             ({"jobright": {"repos": "internships"}}, "jobright.repos"),
             ({"jobright": {"enabled": "false"}}, "jobright.enabled"),
+            ({"jobright": {"missing_grace_days": 0}}, "jobright.missing_grace_days"),
+            ({"jobright": {"missing_grace_days": True}}, "jobright.missing_grace_days"),
             ({"keep_unknown_terms": "false"}, "keep_unknown_terms"),
         ]
         for options, message in invalid:
