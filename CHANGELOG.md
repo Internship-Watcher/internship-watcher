@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Site: public `/status` page (reads the pinger's `status.json`, or `STATUS_JSON_URL`; calm fallback when unavailable) and owner-only `/analytics` page (traffic cards with change vs the previous window, bar chart, tabbed breakdowns, hour/weekday heatmap, product metrics) with a footer link to Status. `/analytics` needs the analytics migration and owner rows in `site_owners`.
+
 - Exclude configured non-tech job titles across sources, close existing matches through source-specific rules, and avoid assigning a tech category to titles without a technical signal.
 
 - Company-board jobs now close only after a second successful scan confirms they have been missing for at least 24 hours.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { delta, formatCount, formatDuration, formatPercent, heatmapGrid, overallStatus, parseRange, parseStatus, rankWidths, rangeWindow } from "./ops.ts";
+import { formatBucket, niceMax, delta, formatCount, formatDuration, formatPercent, heatmapGrid, overallStatus, parseRange, parseStatus, rankWidths, rangeWindow } from "./ops.ts";
 
 test("parseRange accepts known ranges and defaults to 7d", () => {
   assert.equal(parseRange("24h"), "24h");
@@ -88,4 +88,18 @@ test("overallStatus is the worst component state", () => {
   assert.equal(overallStatus([{ state: "operational" }, { state: "unknown" }]), "unknown");
   assert.equal(overallStatus([{ state: "operational" }]), "operational");
   assert.equal(overallStatus([]), "unknown");
+});
+
+test("niceMax rounds the axis top up to 1/2/5 steps", () => {
+  assert.equal(niceMax(0), 4);
+  assert.equal(niceMax(2280), 2500);
+  assert.equal(niceMax(142), 200);
+  assert.equal(niceMax(7), 10);
+  assert.equal(niceMax(3), 4);
+});
+
+test("formatBucket labels UTC hour and day buckets", () => {
+  assert.equal(formatBucket("2026-12-08T00:00:00+00:00", "day"), "Dec 08");
+  assert.equal(formatBucket("2026-12-08T14:00:00Z", "hour"), "14:00");
+  assert.equal(formatBucket("nonsense", "day"), "");
 });

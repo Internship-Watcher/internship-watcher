@@ -5,8 +5,10 @@ import "@fontsource-variable/jetbrains-mono";
 import { createClient } from "@/lib/supabase/server";
 import { PAGE_TITLE, TAGLINE } from "@/lib/brand";
 import { Header } from "@/components/shell/header";
+import { Footer } from "@/components/shell/footer";
 import "./globals.css";
 import "@/styles/watch.css";
+import "@/styles/ops.css";
 
 export const metadata: Metadata = { title: PAGE_TITLE, description: `New CS and engineering internships, ${TAGLINE}.` };
 
@@ -19,6 +21,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     <body>
       <Header user={viewer} theme={theme} />
       <main>{children}</main>
+      <Footer />
     </body>
   </html>;
 }
