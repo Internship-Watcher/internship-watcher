@@ -138,12 +138,32 @@ class JobsDatabaseTests(unittest.TestCase):
         db.close_missing_feed_jobs({"simplify": set()}, now)
         with psycopg.connect(TEST_URL) as conn:
             self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
-        db.close_missing_feed_jobs({"simplify": {"simplify:0", "simplify:1"}}, now)
+        partial = {"simplify": {"simplify:0", "simplify:1"}}
+        db.close_missing_feed_jobs(partial, now)
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=23, minutes=59))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
             closed = {row[0] for row in conn.execute("select id from public.jobs where closed_at is not null")}
         self.assertEqual(closed, {"simplify:2", "simplify:3"})
 
-    def test_raw_presence_keeps_old_and_filtered_jobs_and_closes_gone_or_inactive(self):
+    def test_reappearance_resets_grace_and_failed_fetch_cannot_confirm(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        ids = {"vanshb03:1", "vanshb03:2"}
+        db.upsert_jobs([self.job(id=i, source="vanshb03") for i in ids], now)
+        partial = {"vanshb03": {"vanshb03:1"}}
+        db.close_missing_feed_jobs(partial, now)
+        db.close_missing_feed_jobs({"vanshb03": ids}, now + timedelta(hours=20))
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=25))
+        db.close_missing_feed_jobs({}, now + timedelta(hours=51))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchone()[0])
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=52))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNotNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchone()[0])
+
+    def test_raw_presence_keeps_old_and_filtered_jobs_and_only_closes_explicit_inactive_immediately(self):
         import time
         import watcher
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)
@@ -164,10 +184,10 @@ class JobsDatabaseTests(unittest.TestCase):
         with patch.object(watcher, "source_items", side_effect=fetch):
             result = watcher.discover(cfg)
         self.assertEqual(result, [])
-        db.close_missing_feed_jobs(result.feed_present_ids, now)
+        db.close_missing_feed_jobs(result.feed_present_ids, now, result.feed_inactive_ids)
         with psycopg.connect(TEST_URL) as conn:
             closed = {row[0] for row in conn.execute("select id from public.jobs where closed_at is not null")}
-        self.assertEqual(closed, {"simplify:removed", "simplify:inactive"})
+        self.assertEqual(closed, {"simplify:inactive"})
 
     def test_default_top_company_sync_replaces_table(self):
         db.sync_default_top_companies({

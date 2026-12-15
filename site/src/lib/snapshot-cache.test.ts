@@ -54,3 +54,17 @@ test('warm error returns prior value, backs off 30s, and retries', async () => {
   assert.equal(await get(), 'v3');
   assert.equal(calls, 3);
 });
+
+test('a later failure keeps serving the last good snapshot', async () => {
+  let t = 0, calls = 0;
+  const get = createSnapshotCache(async () => {
+    if (++calls === 2) throw new Error('supabase timeout');
+    return `v${calls}`;
+  }, () => t);
+  assert.equal(await get(), 'v1');
+  t = 300_000;
+  assert.equal(await get(), 'v1');
+  t = 329_999;
+  assert.equal(await get(), 'v1');
+  assert.equal(calls, 2);
+});

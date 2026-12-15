@@ -32,47 +32,53 @@ is exact. Job IDs remain unchanged, so saved/applied history is not deleted.
   A crash before that save can repeat an HTTP lookup on the next run; this is
   not an exactly-once network guarantee. The workflow already serializes runs.
 
-No new dependency, secret, table, or migration is required for this change.
+The resolver needs no new dependency, secret, or table. The branch’s fuzzy
+fallback view is migration `20261214000500_vansh_feed_dedup.sql`, ordered after
+the latest `origin/dev` migration; apply it before deploying this branch.
 The cache belongs in `state_docs`, **not** a repository JSON file. Successful
 IDs are assumed stable; operators would need to invalidate a cached entry if
 the upstream maintainer repointed an existing ID.
 
 ## Feed-close branch compatibility
 
-The inherited feed-close commits `7ad0f3e3` and `7f1aaed2` are still needed.
+Release PR #36 is authoritative. Its feed-close implementation replaces the
+branch’s earlier `7ad0f3e3` / `7f1aaed2` implementation: explicitly inactive
+listings close immediately on valid snapshots; missing listings need 24-hour
+confirmation, and Jobright’s rolling window is excluded.
 Resolving URLs cannot close jobs removed or made inactive in an aggregate
 feed, and it does not replace the raw presence IDs or small-snapshot guard.
 The existing `20261201000000_feed_close_visibility.sql` migration keeps a
 closed feed copy from hiding an open copy while retaining authoritative
 direct-board closure. The subsequent
-`20261201000100_vansh_feed_dedup.sql` retains fuzzy fallback for unresolved
-shortlinks. Neither migration nor the feed-close code was changed here.
-Keep the dependency/order when preparing the separate PRs; do not ship this
-branch's inherited feed-close work as though it were a new dedup migration.
+`20261214000500_vansh_feed_dedup.sql` retains fuzzy fallback for unresolved
+shortlinks. The feed-close migration and code match `origin/dev`; the redundant older
+implementation was discarded during the merge. The fallback view preserves
+#36’s visibility and earliest-discovery semantics.
 
 Local PostgreSQL tests cover exact merges with different metadata, merged
 terms/earliest dates, closed-board suppression, closed-feed visibility,
 backfill without reopening/redating, and private cache/health separation.
 
-## Public-data measurement (2026-12-14)
+## Public-data measurement (refreshed 2026-12-15 UTC)
 
 Read the public `feed_jobs` REST API with the committed publishable key, using
 its 45-day window and stable pagination. Read the public Vansh and Simplify
 feeds for fixtures. No production database connection or write was used.
 
-- Public sample: **5,738 rows**, including **716 Vansh shortlinks**.
-- Resolved: **716/716**; **385 cross-source duplicate sets** (385 redundant rows).
-- Previous fuzzy matching left **216** of those confirmed duplicate sets;
+- Public sample: **5,536 rows**, including **639 Vansh shortlinks**.
+- Resolved: **639/639**; **319 cross-source duplicate sets** (319 redundant rows).
+- Previous fuzzy matching left **179** of those confirmed duplicate sets;
   exact resolution leaves **0** of those sets.
-- Existing fuzzy view: **5,550** displayed rows; resolved view: **5,353**.
-  Its 188 fuzzy matches included 19 pairs whose resolved identities differ;
+- Existing fuzzy view: **5,380** displayed rows; resolved view: **5,217**.
+  Its 156 fuzzy matches included 16 pairs whose resolved identities differ;
   exact resolution stops relying on those metadata-only matches.
 
 The counts were independently checked by loading the public sample into an
 isolated local PostgreSQL 17 database and querying the actual migrated view
-before/after updating URL identities: **5,550 → 5,353**. All 716 lookups ran
-through the same bounded resolver in successive batches, not one unbounded
-pipeline run. These are snapshot results, not proof that all real-world
+before/after updating URL identities: **5,380 → 5,217**. The initial scan resolved 716 shortlinks in successive bounded batches; the
+refresh reused that cache and resolved 34 additional IDs. All 639 shortlinks
+in the refreshed sample are resolved (the cache contains 750 IDs overall).
+This was not one unbounded pipeline run. These are snapshot results, not proof that all real-world
 duplicates are gone: different ATS URLs, unrecognized redirect chains, and
 postings outside the public 45-day sample can still represent the same role.
 The sample is not directly comparable to the December 1 215-row audit.

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import psycopg
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from job_utils import job_identity
 
@@ -122,36 +123,80 @@ def close_missing_jobs(board_sources_ok, seen_ids, now):
         )
 
 
+def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
+    """Close only explicitly removed IDs, never a whole capped board.
+
+    A newer sighting/reopening or a listing in this snapshot wins over a probe.
+    checked_at is the start of the laptop scan, not the pipeline read time.
+    """
+    ids = sorted(set(removed_ids) - set(seen_ids))
+    if not ids or checked_at is None:
+        return
+    with connect() as conn:
+        conn.execute(
+            """update public.jobs set closed_at = %s
+               where id = any(%s::text[]) and id like 'workday:%%'
+                 and closed_at is null and last_seen < %s::timestamptz""",
+            (_timestamp(now), ids, checked_at),
+        )
+
+
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
+# Jobright publishes a rolling recent window, not a complete active listing.
+FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03"})
 
 
-def close_missing_feed_jobs(feed_seen_ids, now):
-    """Close missing feed rows only for nonempty, plausible successful snapshots."""
-    if not feed_seen_ids:
+MISSING_GRACE_SECONDS = 24 * 60 * 60
+
+
+def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
+    """Close explicit removals or confirmed absences spanning at least 24 hours."""
+    sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
+    if not sources:
         return
     now = _timestamp(now)
+    stamp = now.timestamp()
     with connect() as conn:
-        for source, seen_ids in feed_seen_ids.items():
-            if not seen_ids:
+        for source in sorted(sources):
+            present = feed_seen_ids[source]
+            if not present:
                 continue
-            conn.execute(
-                """with previous as (
-                       select id from public.jobs
-                       where source = %s and closed_at is null
-                         and left(id, length(%s) + 1) = %s || ':'
-                   ), counts as (
-                       select count(*) as total,
-                              count(*) filter (where id = any(%s::text[])) as retained
-                       from previous
-                   )
-                   update public.jobs as job set closed_at = %s
-                   where job.id in (select id from previous)
-                     and not (job.id = any(%s::text[]))
-                     and (select retained >= total * %s from counts)""",
-                (source, source, source, list(seen_ids), now, list(seen_ids),
-                 MIN_FEED_RETAINED_FRACTION),
-            )
+            inactive = (feed_inactive_ids or {}).get(source, set())
+            # One private checkpoint per feed. Lock it so status changes and the
+            # first-missing times commit together, including across runner restarts.
+            key = f"missing-feed:{source}"
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values (%s, 'value', '{}') on conflict do nothing""", (key,))
+            state, = conn.execute("select value from public.state_docs where name = %s for update",
+                                  (key,)).fetchone()
+            if state.get("checked_at", 0) >= stamp:
+                continue
+            previous = dict(conn.execute(
+                """select id, last_seen from public.jobs where source = %s
+                   and closed_at is null and id like %s""", (source, source + ':%')))
+            if len(previous.keys() & present) < len(previous) * MIN_FEED_RETAINED_FRACTION:
+                continue
+
+            pending = {}
+            close = []
+            prior = state.get("missing", {})
+            for job_id in previous.keys() - present:
+                since = prior.get(job_id, stamp)
+                if previous[job_id].timestamp() > since:
+                    since = stamp  # seen again since the previous absence
+                if job_id in inactive or stamp - since >= MISSING_GRACE_SECONDS:
+                    close.append(job_id)
+                else:
+                    pending[job_id] = since
+            if close:
+                conn.execute("""update public.jobs set closed_at = %s
+                                where source = %s and id = any(%s::text[])
+                                  and closed_at is null and last_seen <= %s""",
+                             (now, source, close, now))
+            conn.execute("""update public.state_docs set value = %s, updated_at = now()
+                            where name = %s""",
+                         (Jsonb({"checked_at": stamp, "missing": pending}), key))
 
 
 def load_unresolved_vansh_jobs(now):

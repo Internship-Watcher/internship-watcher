@@ -5,6 +5,7 @@ import { userCompanies } from "@/lib/feed-server";
 import { readFeedIndex } from "@/lib/posting-index";
 import { publicFeed } from "@/lib/public-feed";
 import { createClient } from "@/lib/supabase/server";
+import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
 import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
 import type { WatchHit } from "@/lib/watch-state";
 
@@ -12,6 +13,8 @@ import type { WatchHit } from "@/lib/watch-state";
 // while jobs first seen in that span but still absent from the cached snapshot can alert later.
 const BASELINE_MS = 15 * 60_000;
 const headers = { "Cache-Control": "private, no-store" };
+// The poll runs about once a minute per open tab; this leaves room for several tabs.
+const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 
 /**
  * Lightweight poll for the saved search watch: GET /api/feed/watch?<feed filters>[&since=<unix ms>].
@@ -19,6 +22,8 @@ const headers = { "Cache-Control": "private, no-store" };
  * Reuses the shared public snapshot and in-memory filtering; never touches tracker rows.
  */
 export async function GET(request: NextRequest) {
+  const limited = rejectIfLimited(limiter, request);
+  if (limited) return limited;
   const params = new URL(request.url).searchParams;
   const now = Date.now();
   // The watch boundary replaces the posted window, so an old watch still sees every new match.

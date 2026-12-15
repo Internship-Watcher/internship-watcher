@@ -9,7 +9,8 @@ select distinct on (j.identity)
                    from public.jobs x cross join lateral unnest(x.terms) as t
                   where x.identity = j.identity), '{}'::text[]) as terms,
        j.source, j.category,
-       min(j.first_seen) over (partition by j.identity) as first_seen
+       -- Visibility selects the current link, not the original discovery date.
+       (select min(x.first_seen) from public.jobs x where x.identity = j.identity) as first_seen
   from public.jobs j
  where j.closed_at is null
    and not exists (

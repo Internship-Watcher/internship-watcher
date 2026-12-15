@@ -4,6 +4,16 @@ from unittest.mock import patch
 
 import pipeline
 import watcher
+import db
+
+
+class FeedClosureEligibilityTests(unittest.TestCase):
+    def test_jobright_missing_from_latest_window_remains_open(self):
+        # 100 of 101 previously open jobs remain in the rolling window, so the
+        # 50% guard alone would allow the older job to be closed.
+        with patch.object(db, "connect") as connect:
+            db.close_missing_feed_jobs({"jobright": {f"jobright:{i}" for i in range(100)}}, 0)
+            connect.assert_not_called()
 
 
 class FeedClosingPipelineTests(unittest.TestCase):
@@ -16,6 +26,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
                  watcher.DiscoveredJobs(jobs[1:], {}, {"simplify"})]
         scans[0].feed_present_ids = {"simplify": {"simplify:kept", "simplify:filtered"},
                                      "vanshb03": {"vanshb03:kept"}}
+        scans[0].feed_inactive_ids = {"simplify": {"simplify:closed"}}
         scans[1].feed_present_ids = {"simplify": {"simplify:filtered"}}
         cfg = {"companies": [], "simplify": {"enabled": True}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
@@ -31,6 +42,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
             pipeline.main()
         self.assertEqual(close.call_args_list[0].args[0], {"simplify": {"simplify:kept", "simplify:filtered"},
                                                         "vanshb03": {"vanshb03:kept"}})
+        self.assertEqual(close.call_args_list[0].args[2], scans[0].feed_inactive_ids)
         self.assertEqual(close.call_args_list[1].args[0], {"simplify": {"simplify:filtered"}})
 
 
@@ -61,9 +73,17 @@ class RawFeedPresenceTests(unittest.TestCase):
         self.assertEqual({j["id"] for j in result}, {"simplify:keep"})
         self.assertEqual(result.feed_present_ids["simplify"],
                          {"simplify:old", "simplify:keyword", "simplify:terms",
-                          "simplify:company", "simplify:keep"})
+                          "simplify:company", "simplify:keep", "simplify:hidden"})
+        self.assertEqual(result.feed_inactive_ids["simplify"], {"simplify:inactive"})
         self.assertNotIn("simplify:removed", result.feed_present_ids["simplify"])
         self.assertNotIn("simplify:inactive", result.feed_present_ids["simplify"])
+
+    def test_invalid_status_blocks_closure_and_duplicate_active_wins(self):
+        live = {"id": "a", "active": True}
+        for bad in ({"id": "b"}, {"id": "b", "active": "false"}, {"id": "", "active": False}):
+            self.assertEqual(watcher._feed_status_ids([live, bad], "simplify"), (None, None))
+        self.assertEqual(watcher._feed_status_ids([live, {"id": "a", "active": False}], "simplify"),
+                         ({"simplify:a"}, set()))
 
     def test_simplify_not_modified_has_no_raw_snapshot(self):
         cfg = {"simplify": {"enabled": True, "url": "feed"}}

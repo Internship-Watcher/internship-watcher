@@ -8,18 +8,22 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 import time
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import watcher
 from job_feeds import board_url, company_board
 from project_config import validate_config
-from workday_results import MAX_RESULTS_BYTES, validate_results, write_results_db
+from workday_results import (MAX_RESULTS_BYTES, MAX_DETAIL_CHECKS, detail_path,
+                            read_check_candidates_db, validate_results, write_results_db)
 
 LAPTOP_MAX_PAGES = 5
 DEFAULT_WORKERS = 3
 MAX_WORKERS = 4
 BACKOFF_INITIAL = 30 * 60
 BACKOFF_MAX = 6 * 3600
+CHECK_PATH = watcher.ROOT / "laptop" / ".workday_checks.json"
+DETAIL_DELAY = 1
 BACKOFF_PATH = watcher.ROOT / "laptop" / ".workday_backoff.json"
 
 
@@ -50,10 +54,83 @@ def _fetch_board(company, blocked):
     ok = bool(record.get('ok'))
     if record.get('skipped'):
         blocked.set()
-    return board, {'ok': ok, 'error': None if ok else str(record.get('error', 'Request failed')), 'jobs': jobs if ok else []}, record
+    return board, {'ok': ok, 'error': None if ok else str(record.get('error', 'Request failed')), 'jobs': jobs if ok else [], 'truncated': bool(record.get('truncated'))}, record
 
 
-def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT_WORKERS):
+def probe_job(board, job_id):
+    """Return (live/removed/unknown, block retry time or None), without retries.
+
+    A generic 403/404 (e.g. a proxy challenge) is NOT proof of removal. Require
+    Workday's JSON error code as well as its status. Never follow redirects.
+    """
+    tenant, site, host = board.split('/')
+    path = detail_path(board, job_id)
+    url = f'https://{tenant}.{host}.myworkdayjobs.com/wday/cxs/{tenant}/{site}{path}'
+    try:
+        response = watcher.requests.get(url, headers=watcher.HEADERS,
+                                        timeout=10, allow_redirects=False)
+        content_type = response.headers.get('Content-Type', '').lower()
+        if response.status_code == 429 or 'html' in content_type:
+            retry = response.headers.get('Retry-After', '0')
+            try:
+                delay = float(retry)
+            except (TypeError, ValueError):
+                try:
+                    delay = parsedate_to_datetime(retry).timestamp() - time.time()
+                except (TypeError, ValueError, OverflowError):
+                    delay = 0
+            return 'unknown', time.time() + min(max(0, delay), BACKOFF_MAX)
+        if 'application/json' not in content_type:
+            return 'unknown', None
+        body = response.json()
+        if not isinstance(body, dict):
+            return 'unknown', None
+        if response.status_code == 200 and isinstance(body.get('jobPostingInfo'), dict) and body['jobPostingInfo'].get('id'):
+            return 'live', None
+        if ((response.status_code == 403 and body.get('errorCode') == 'S22')
+                or (response.status_code == 404 and body.get('errorCode') == 'S21')):
+            if body.get('httpStatus') == response.status_code:
+                return 'removed', None
+    except (watcher.requests.RequestException, ValueError):
+        pass
+    return 'unknown', None
+
+
+def check_missing(boards, database_url, check_path, dry_run, blocked):
+    capped = [board for board, result in boards.items() if result['ok'] and result['truncated']]
+    if not capped or blocked.is_set():
+        return 0
+    try:
+        cursor = json.loads(Path(check_path).read_text(encoding='utf-8'))['cursor']
+        if not isinstance(cursor, str):
+            raise ValueError('Invalid detail-check cursor')
+    except FileNotFoundError:
+        cursor = ''
+    seen = {job['id'] for result in boards.values() for job in result['jobs']}
+    candidates = read_check_candidates_db(database_url, capped, seen, cursor)
+    retry_at = 0
+    for board, job_id in candidates[:MAX_DETAIL_CHECKS]:
+        if board not in capped or job_id in seen:
+            continue
+        time.sleep(DETAIL_DELAY)  # serial probes, including a gap after board fetching
+        status, retry = probe_job(board, job_id)
+        boards[board].setdefault('checks', {})[job_id] = status
+        cursor = job_id
+        if retry is not None:
+            blocked.set()
+            retry_at = retry
+            break
+    if candidates and not dry_run:
+        atomic_write(check_path, {'cursor': cursor})
+    counts = {status: sum(value == status for result in boards.values()
+                          for value in result.get('checks', {}).values())
+              for status in ('removed', 'live', 'unknown')}
+    print('Workday detail checks: ' + ', '.join(f'{count} {status}' for status, count in counts.items()))
+    return retry_at
+
+
+def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT_WORKERS,
+            database_url=None, check_path=CHECK_PATH):
     """Fetch every Workday board. Different companies run on up to `workers`
     threads (each board still pages sequentially with a 1s gap); use 1 to keep
     the laptop quiet, for example while gaming."""
@@ -62,6 +139,7 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
     if time.time() < state['retry_at']:
         print(f"Workday backoff active until {datetime.fromtimestamp(state['retry_at'], timezone.utc).isoformat()}")
         return None
+    fetched_at = datetime.now(timezone.utc).isoformat()
     blocked = threading.Event()
     results = {}
     with ThreadPoolExecutor(max_workers=max(1, min(workers, MAX_WORKERS))) as pool:
@@ -74,17 +152,18 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
             board, result, record = future.result()
             results[board] = (result, record)
     boards = {company_board(c): results[company_board(c)][0] for c in companies}
+    detail_retry = check_missing(boards, database_url, check_path, dry_run, blocked) if database_url else 0
     if blocked.is_set():
         retry_after = max((record.get('retry_at', 0) for _, record in results.values()), default=0)
         blocks = state['blocks'] + 1
         cooldown = min(BACKOFF_MAX, BACKOFF_INITIAL * 2 ** min(blocks - 1, 4))
-        retry_at = max(time.time() + cooldown, retry_after)
+        retry_at = max(time.time() + cooldown, retry_after, detail_retry)
         if not dry_run:
             atomic_write(backoff_path, {'blocks': blocks, 'retry_at': retry_at})
         print(f"Workday block: cooling down until {datetime.fromtimestamp(retry_at, timezone.utc).isoformat()}")
     elif all(result['ok'] for result in boards.values()) and state['blocks'] and not dry_run:
         atomic_write(backoff_path, {'blocks': 0, 'retry_at': 0})
-    data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(), 'boards': boards}
+    data = {'schema': 1, 'fetched_at': fetched_at, 'boards': boards}
     validate_results(data, [company_board(c) for c in companies])
     return data
 
@@ -121,7 +200,8 @@ def main(argv=None):
         parser.error('--db needs the WORKDAY_DATABASE_URL environment variable')
     config = json.loads(watcher.CONFIG_PATH.read_text(encoding='utf-8'))
     validate_config(config)
-    data = collect(config, dry_run=args.dry_run, workers=args.workers)
+    data = collect(config, dry_run=args.dry_run, workers=args.workers,
+                   database_url=os.environ['WORKDAY_DATABASE_URL'] if args.db else None)
     if data is None:
         return 0
     if args.dry_run:

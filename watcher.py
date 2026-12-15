@@ -4,10 +4,10 @@ Internship Watcher
 ------------------
 Polls company boards and the SimplifyJobs and Jobright feeds, filters matching
 internships, deduplicates against durable history, and queues delivery to
-Discord, email, and Notion.
+Discord and email.
 
 Designed to run on a schedule (GitHub Actions cron, or local cron). Each run
-checkpoints delivery, deduplication, and tracker state for safe retries.
+checkpoints delivery and deduplication state for safe retries.
 """
 
 import argparse
@@ -42,7 +42,7 @@ from source_health import (MAX_STALE_SOURCES, SOURCE_ALERT_AFTER, build_health,
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
 SEEN_PATH = ROOT / "seen.json"
-MSG_MAP_PATH = ROOT / "message_map.json"  # discord message id -> job, for 📌 tracking
+MSG_MAP_PATH = ROOT / "message_map.json"  # discord message id -> job
 LEGACY_BOARDS_PATH = Path(__file__).with_name("legacy_board_sources.json")
 
 SIMPLIFY_URL = (
@@ -82,6 +82,17 @@ SOURCE_ISSUE_LABEL = "source-down"
 NOT_MODIFIED = object()  # a conditional fetch found the feed unchanged
 CONDITIONAL_FETCH = True  # main() turns this off for dry runs so previews show the full feed
 FULL_FETCH_INTERVAL = 3600  # always refetch in full at least hourly as a safety net
+
+
+def _retry_after_seconds(value):
+    """Seconds to wait from a Retry-After header (delta or HTTP date), capped; None if absent/invalid."""
+    try:
+        return min(max(0, float(value)), MAX_RETRY_AFTER) if value is not None else None
+    except (TypeError, ValueError):
+        try:
+            return min(max(0, parsedate_to_datetime(value).timestamp() - time.time()), MAX_RETRY_AFTER)
+        except (TypeError, ValueError, OverflowError):
+            return None
 
 
 def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retries=3):
@@ -124,10 +135,12 @@ def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retri
             error = f"HTTP {r.status_code}"
             if r.status_code != 429 and r.status_code < 500:
                 break
+            wait = _retry_after_seconds(r.headers.get("Retry-After")) if r.status_code in (429, 503) else None
         except (requests.RequestException, ValueError) as exc:
             error = type(exc).__name__
+            wait = None
         if attempt < retries - 1:
-            time.sleep(2 ** attempt)
+            time.sleep(wait if wait is not None else 2 ** attempt)
     SOURCE_HEALTH[url] = {**previous, "ok": False, "error": error}
     print(f"  [warn] {url} -> {error}")
     return None
@@ -231,6 +244,7 @@ def fetch_ashby(org: str):
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
+MAX_RETRY_AFTER = 10  # cap a server-supplied Retry-After on ordinary fetches; keeps a mass 429 inside the 15-minute job timeout (16 threads)
 WORKDAY_MAX_RETRY_AFTER = 6 * 3600  # cap a server-supplied Retry-After
 WORKDAY_RESULTS_LOADER = None  # callable(boards) -> validated laptop results, set by pipeline.py
 
@@ -256,7 +270,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
     """Fetch up to max_pages relevance-ranked Workday pages, or fail the source."""
     tenant, site, host = board.split("/")
     url = board_url("workday", board)
-    previous = dict(SOURCE_HEALTH.get(url, {}))
+    previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
+    SOURCE_HEALTH[url] = dict(previous)
     jobs = []
     paths = set()
     total = None
@@ -321,17 +336,22 @@ def _filter_digest(cfg, feed="simplify"):
 
 class FeedJobs(list):
     """Filtered jobs and, when complete, IDs present before filtering."""
-    def __init__(self, jobs=(), present_ids=None):
+    def __init__(self, jobs=(), present_ids=None, inactive_ids=None):
         super().__init__(jobs)
         self.present_ids = present_ids
+        self.inactive_ids = inactive_ids or set()
 
 
-def _active_feed_ids(items, source):
-    # Missing IDs make the snapshot unsafe for closing, even if other rows parse.
-    if any(not isinstance(j, dict) or j.get("id") is None for j in items):
-        return None
-    return {f"{source}:{j['id']}" for j in items
-            if j.get("active") and j.get("is_visible", True)}
+def _feed_status_ids(items, source):
+    # Hidden is not inactive. A positive sighting wins if a feed repeats an ID.
+    present, inactive = set(), set()
+    for item in items:
+        if (not isinstance(item, dict) or type(item.get("id")) not in (str, int)
+                or not str(item["id"]).strip() or type(item.get("active")) is not bool):
+            return None, None  # ambiguous snapshot: do not advance closure timers
+        target = present if item["active"] else inactive
+        target.add(f"{source}:{item['id']}")
+    return present, inactive - present
 
 
 def fetch_simplify(cfg):
@@ -347,7 +367,7 @@ def fetch_simplify(cfg):
     if data is NOT_MODIFIED:
         # No raw snapshot was returned, so this run cannot close feed rows.
         return FeedJobs()
-    present_ids = _active_feed_ids(data, "simplify")
+    present_ids, inactive_ids = _feed_status_ids(data, "simplify")
     if SOURCE_HEALTH.get(url, {}).get("ok") and SOURCE_HEALTH[url].get("etag"):
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH[url], "filter_digest": digest, "full_fetch": time.time()}
     company_filter = [c.lower() for c in sim.get("company_keywords", [])]
@@ -390,7 +410,7 @@ def fetch_simplify(cfg):
         if not by_company:
             job["via_category"] = True  # wanted for its category, not a company you track
         out.append(job)
-    return FeedJobs(out, present_ids)
+    return FeedJobs(out, present_ids, inactive_ids)
 
 
 def vanshb03_terms(season, year):
@@ -410,7 +430,7 @@ def fetch_vanshb03(cfg):
     items = source_items(feed.get("url", VANSHB03_URL))
     if items is NOT_MODIFIED:
         return FeedJobs()
-    present_ids = _active_feed_ids(items, "vanshb03")
+    present_ids, inactive_ids = _feed_status_ids(items, "vanshb03")
     for j in items:
         if not j.get("active") or not j.get("is_visible", True):
             continue
@@ -425,7 +445,7 @@ def fetch_vanshb03(cfg):
             "url": j.get("url") or "",
             "date_posted": j.get("date_posted"),
         })
-    return FeedJobs(out, present_ids)
+    return FeedJobs(out, present_ids, inactive_ids)
 
 
 JOBRIGHT_ROW = re.compile(
@@ -500,8 +520,7 @@ def notify_discord(webhook_url, jobs):
         title = j["title"].replace("[", "(").replace("]", ")")
         link = j["url"].replace(")", "%29").replace("(", "%28").replace(" ", "%20")
         content = (f"**{j['company']}** — [{title}]({link})"
-                   + (f" · {j['location']}" if j.get("location") else "")
-                   + "\n-# 📌 react to add this to your Notion tracker")
+                   + (f" · {j['location']}" if j.get("location") else ""))
         # Avoid invalid payloads from unusually long feed fields.
         if len(content) > 2000:
             content = f"**{j['company'][:100]}** — {j['title'][:200]}\n{j['url']}"
@@ -557,18 +576,24 @@ def notify_email(cfg, jobs):
 
 class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
-    def __init__(self, jobs, boards, feeds=None, feed_present_ids=None):
+    def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
+                 feed_present_ids=None, feed_inactive_ids=None):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
+        self.workday_checks = workday_checks or {}
+        self.workday_checked_at = workday_checked_at
         self.feed_present_ids = feed_present_ids or {}
+        self.feed_inactive_ids = feed_inactive_ids or {}
 
 
 def discover(cfg):
     jobs = []
     boards = {}
     feeds = set()
+    workday_checks = {}
     feed_present_ids = {}
+    feed_inactive_ids = {}
     include = cfg.get("include_keywords", ["intern"])
     exclude = cfg.get("exclude_keywords", [])
 
@@ -589,10 +614,23 @@ def discover(cfg):
     use_laptop = WORKDAY_RESULTS_LOADER is not None
     laptop = None
     if use_laptop and workday:
+        laptop_health_url = "workday:laptop-results"
         try:
             laptop = WORKDAY_RESULTS_LOADER([company_board(c) for c in workday])
+            SOURCE_HEALTH[laptop_health_url] = {"ok": True, "last_success": time.time()}
         except Exception as exc:  # a missing table, stale row or DB error only skips Workday
             print(f"[warn] Laptop Workday results unavailable: {type(exc).__name__}")
+            previous_laptop = SOURCE_HEALTH.get(laptop_health_url, {})
+            unavailable_since = (getattr(exc, "unavailable_since", None)
+                                 or previous_laptop.get("laptop_unavailable_since")
+                                 or time.time())
+            SOURCE_HEALTH[laptop_health_url] = {
+                "ok": False,
+                "skipped": True,
+                "error": "Laptop Workday results unavailable",
+                "laptop_unavailable_since": unavailable_since,
+                "alert_only": True,
+            }
     blocked = False
     retry_at = max((SOURCE_HEALTH.get(board_url("workday", company_board(c)), {}).get("retry_at", 0) for c in workday), default=0)
     last_attempt = max((SOURCE_HEALTH.get(board_url("workday", company_board(c)), {}).get("last_attempt", 0) for c in workday), default=0)
@@ -600,12 +638,16 @@ def discover(cfg):
         nonlocal blocked
         board = company_board(c)
         url = board_url("workday", board)
-        previous = SOURCE_HEALTH.get(url, {})
+        previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
         now = time.time()
         if use_laptop:
             result = laptop["boards"].get(board) if laptop else None
             if result and result["ok"]:
-                SOURCE_HEALTH[url] = {"ok": True, "last_success": now}
+                SOURCE_HEALTH[url] = {"ok": True, "last_success": now,
+                                      "truncated": result.get("truncated",
+                                          result.get("total", float("inf")) > len(result["jobs"]))}
+                if result.get("truncated") is True:
+                    workday_checks.update(result.get("checks", {}))
                 return c, result["jobs"]
             SOURCE_HEALTH[url] = {**previous, "ok": False, "skipped": True,
                                   "error": "laptop results stale" if laptop is None else "laptop board skipped"}
@@ -654,13 +696,16 @@ def discover(cfg):
                     present_ids = getattr(found, "present_ids", None)
                     if present_ids is not None:
                         feed_present_ids[name] = present_ids
+                        feed_inactive_ids[name] = getattr(found, "inactive_ids", set())
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
     jobs = [clean_job(j) for j in jobs]
     return DiscoveredJobs([j for j in jobs if matches(j["title"], include, exclude)
                            and not location_excluded(j.get("location", ""), cfg.get("exclude_locations", []))
-                           and term_matches(j, terms, cfg.get("keep_unknown_terms", True))], boards, feeds, feed_present_ids)
+                           and term_matches(j, terms, cfg.get("keep_unknown_terms", True))], boards, feeds, workday_checks,
+                          laptop.get("fetched_at") if laptop else None,
+                          feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids)
 
 
 def seed_feed_changes(jobs, seen, ledger, cfg, last_scan, successful_feeds):
@@ -738,8 +783,6 @@ def destinations(job, cfg):
         result.append("discord:" + hook)
     if os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS"):
         result.append("email")
-    if os.environ.get("NOTION_TOKEN") and os.environ.get("NOTION_PARENT_PAGE_ID"):
-        result.append("notion")
     # Personal profiles and shared alert channels route the same way.
     for preferences in [*cfg.get("profiles", {}).values(), *cfg.get("alert_channels", [])]:
         hook = preferences.get("webhook_env")
@@ -754,6 +797,12 @@ def deliver(ledger, cfg, msg_map, checkpoint):
     max_attempts = cfg.get("max_delivery_attempts", DEFAULT_MAX_DELIVERY_ATTEMPTS)
     dead = ledger.setdefault("dead", {})
     for entry in list(ledger.setdefault("pending", {}).values()):
+        # Retire old tracker work without a retry or replaying completed alerts.
+        if "notion" in entry["destinations"]:
+            entry["destinations"] = [d for d in entry["destinations"] if d != "notion"]
+            entry.get("tries", {}).pop("notion", None)
+            if not entry.get("tries"):
+                entry.pop("error", None)
         for destination in list(entry["destinations"]):
             job = entry["job"]
             success = False
@@ -772,9 +821,6 @@ def deliver(ledger, cfg, msg_map, checkpoint):
                 elif destination == "email":
                     notify_email(cfg, [job])
                     success = True
-                elif destination == "notion":
-                    import notion_sync
-                    success = notion_sync.log_master(job)
             except Exception as exc:
                 # One malformed posting must never stop the jobs queued behind it.
                 error = type(exc).__name__
@@ -930,7 +976,7 @@ def main(argv=None):
     for j in new_jobs:
         print(f"  NEW: {j['company']} — {j['title']} ({j['url']})")
     if dry_run:
-        print("Dry run: no state changes, notifications, or Notion calls.")
+        print("Dry run: no state changes, notifications.")
         return 0
 
     queue_deliveries(ledger, new_jobs, seen, cfg, now)
@@ -946,9 +992,6 @@ def main(argv=None):
     sync_error = None
     try:
         deliver(ledger, cfg, msg_map, checkpoint)
-        if os.environ.get("NOTION_TOKEN") and os.environ.get("NOTION_PARENT_PAGE_ID"):
-            import notion_sync
-            notion_sync.run([], cfg=cfg)
     except Exception as exc:
         sync_error = type(exc).__name__
         print(f"[error] Sync failed: {sync_error}; checkpointed work will retry.")

@@ -4,6 +4,14 @@ __pycache__/
 .DS_Store
 .claude/
 
+# Personal agent/editor files (also rejected by planning-docs-guard on dev/main)
+AGENTS.md
+AGENTS.override.md
+.vscode/
+.idea/
+.cursor/
+*.local.md
+
 .wrangler/
 jobs.json
 node_modules/
@@ -21,4 +29,11 @@ notion_state.json
 
 # Laptop scheduler runtime files
 laptop/.workday_backoff.json
+laptop/.workday_checks.json
 laptop/workday.log*
+
+# Sai's working docs live on the `sai-dev` branch only; never commit them to main or PR branches
+sai_docs/
+
+# Supabase CLI local cache
+supabase/.temp/
