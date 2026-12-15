@@ -322,17 +322,22 @@ def _filter_digest(cfg, feed="simplify"):
 
 class FeedJobs(list):
     """Filtered jobs and, when complete, IDs present before filtering."""
-    def __init__(self, jobs=(), present_ids=None):
+    def __init__(self, jobs=(), present_ids=None, inactive_ids=None):
         super().__init__(jobs)
         self.present_ids = present_ids
+        self.inactive_ids = inactive_ids or set()
 
 
-def _active_feed_ids(items, source):
-    # Missing IDs make the snapshot unsafe for closing, even if other rows parse.
-    if any(not isinstance(j, dict) or j.get("id") is None for j in items):
-        return None
-    return {f"{source}:{j['id']}" for j in items
-            if j.get("active") and j.get("is_visible", True)}
+def _feed_status_ids(items, source):
+    # Hidden is not inactive. A positive sighting wins if a feed repeats an ID.
+    present, inactive = set(), set()
+    for item in items:
+        if (not isinstance(item, dict) or type(item.get("id")) not in (str, int)
+                or not str(item["id"]).strip() or type(item.get("active")) is not bool):
+            return None, None  # ambiguous snapshot: do not advance closure timers
+        target = present if item["active"] else inactive
+        target.add(f"{source}:{item['id']}")
+    return present, inactive - present
 
 
 def fetch_simplify(cfg):
@@ -348,7 +353,7 @@ def fetch_simplify(cfg):
     if data is NOT_MODIFIED:
         # No raw snapshot was returned, so this run cannot close feed rows.
         return FeedJobs()
-    present_ids = _active_feed_ids(data, "simplify")
+    present_ids, inactive_ids = _feed_status_ids(data, "simplify")
     if SOURCE_HEALTH.get(url, {}).get("ok") and SOURCE_HEALTH[url].get("etag"):
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH[url], "filter_digest": digest, "full_fetch": time.time()}
     company_filter = [c.lower() for c in sim.get("company_keywords", [])]
@@ -391,7 +396,7 @@ def fetch_simplify(cfg):
         if not by_company:
             job["via_category"] = True  # wanted for its category, not a company you track
         out.append(job)
-    return FeedJobs(out, present_ids)
+    return FeedJobs(out, present_ids, inactive_ids)
 
 
 def vanshb03_terms(season, year):
@@ -411,7 +416,7 @@ def fetch_vanshb03(cfg):
     items = source_items(feed.get("url", VANSHB03_URL))
     if items is NOT_MODIFIED:
         return FeedJobs()
-    present_ids = _active_feed_ids(items, "vanshb03")
+    present_ids, inactive_ids = _feed_status_ids(items, "vanshb03")
     for j in items:
         if not j.get("active") or not j.get("is_visible", True):
             continue
@@ -426,7 +431,7 @@ def fetch_vanshb03(cfg):
             "url": j.get("url") or "",
             "date_posted": j.get("date_posted"),
         })
-    return FeedJobs(out, present_ids)
+    return FeedJobs(out, present_ids, inactive_ids)
 
 
 JOBRIGHT_ROW = re.compile(
@@ -559,13 +564,14 @@ def notify_email(cfg, jobs):
 class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
-                 feed_present_ids=None):
+                 feed_present_ids=None, feed_inactive_ids=None):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
         self.workday_checks = workday_checks or {}
         self.workday_checked_at = workday_checked_at
         self.feed_present_ids = feed_present_ids or {}
+        self.feed_inactive_ids = feed_inactive_ids or {}
 
 
 def discover(cfg):
@@ -574,6 +580,7 @@ def discover(cfg):
     feeds = set()
     workday_checks = {}
     feed_present_ids = {}
+    feed_inactive_ids = {}
     include = cfg.get("include_keywords", ["intern"])
     exclude = cfg.get("exclude_keywords", [])
 
@@ -663,6 +670,7 @@ def discover(cfg):
                     present_ids = getattr(found, "present_ids", None)
                     if present_ids is not None:
                         feed_present_ids[name] = present_ids
+                        feed_inactive_ids[name] = getattr(found, "inactive_ids", set())
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
@@ -671,7 +679,7 @@ def discover(cfg):
                            and not location_excluded(j.get("location", ""), cfg.get("exclude_locations", []))
                            and term_matches(j, terms, cfg.get("keep_unknown_terms", True))], boards, feeds, workday_checks,
                           laptop.get("fetched_at") if laptop else None,
-                          feed_present_ids)
+                          feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids)
 
 
 def seed_feed_changes(jobs, seen, ledger, cfg, last_scan, successful_feeds):
