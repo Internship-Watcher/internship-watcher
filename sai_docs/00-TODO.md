@@ -1,6 +1,17 @@
-# To-do (updated Dec 15, 2026, ~5:40 PM PT)
+# To-do (updated Dec 14, 2026, 7:45 PM PT)
 
 Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audit-2026-12-14/`. Branch model: feature → `sai-dev` → promote (strip `sai_docs`, **squash-merge**) → `dev` → `main`.
+
+## New findings (Dec 14, 7:40 PM deep check)
+
+| # | Finding | Urgency | Action |
+|---|---|---|---|
+| A | **Website postings refresh has never run on GitHub.** The `posting_snapshot` is 34h old (published by hand Dec 13); it expires at 48h (~2 PM PT Dec 15), then pay/sponsorship filters turn off on the site. The 03:23 UTC schedule didn't fire. | **High, today** | Actions → "Refresh website postings" → Run workflow on `main`; add `postings.yml` to the Worker `TARGETS` so it's dispatched like the pipeline (GitHub cron is unreliable). |
+| B | **Dependabot alerts and secret scanning are off** on the public repo (both free). | Medium | Settings → Code security → enable Dependabot alerts + Secret scanning + Push protection. |
+| C | 2 ghost queued runs from Dec 7 still listed (can't be deleted; #34 ignores them). | Low | Optional: GitHub Support ticket. |
+| D | `sai-dev` is 14 commits behind `dev`; `status-page` (107) and `vansh-dedup` (103, 2 uncommitted files) are far behind. | Before next work | Sync `sai-dev` from `dev` (check `sai_docs` count stays 33); rebase/merge `dev` into the feature branches before resuming them. |
+| E | Avy's merged branch `cleanup/remove-notion` still on GitHub. | Low | Avy deletes it. |
+| F | Jobright jobs never close (2,450 open and growing) because its feed is a rolling window. | Low/medium | Later: close Jobright jobs older than N days, or once they leave the window for long enough. |
 
 ## Open now
 
