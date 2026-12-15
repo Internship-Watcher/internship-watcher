@@ -21,4 +21,11 @@ notion_state.json
 
 # Laptop scheduler runtime files
 laptop/.workday_backoff.json
+laptop/.workday_checks.json
 laptop/workday.log*
+
+# Sai's working docs live on the `sai-dev` branch only; never commit them to main or PR branches
+sai_docs/
+
+# Supabase CLI local cache
+supabase/.temp/

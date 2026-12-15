@@ -1,5 +1,5 @@
 -- Internship watcher: jobs, user accounts, per-user tracker and top-company lists.
--- See dbplan.md. Applied with scripts/db_apply.sh (psql, single transaction).
+-- Design: avy_docs/dbplan.md on the avy-dev branch. Applied with scripts/db_apply.sh (psql, single transaction).
 
 -- ---------------------------------------------------------------- jobs (pipeline writes, everyone reads)
 create table public.jobs (

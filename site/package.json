@@ -2,15 +2,27 @@
   "name": "internship-watcher-site",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "node --test src/lib/*.test.ts",
+    "verify:postings": "node --env-file-if-exists=.env.local scripts/verify-postings.mjs",
+    "index:postings": "node --env-file-if-exists=.env.local scripts/index-postings.mjs",
+    "refresh:due": "node --env-file-if-exists=.env.local scripts/refresh-due.mjs",
+    "refresh:mac": "node scripts/schedule-macos.mjs",
+    "test:feed": "node scripts/check-feed.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.57.0",
+    "entities": "^6.0.1",
     "next": "^15.5.3",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
@@ -22,6 +34,7 @@
     "@types/react-dom": "^19.1.9",
     "eslint": "^9.35.0",
     "eslint-config-next": "^15.5.3",
+    "playwright-core": "^1.66.0",
     "tailwindcss": "^4.1.13",
     "typescript": "^5.9.2"
   },

@@ -6,6 +6,8 @@ insert into public.jobs (id, identity, company, title, url, source)
 values ('greenhouse:acme:1', 'acme|swe intern', 'Acme', 'SWE Intern', 'https://example.com/1', 'greenhouse'),
        ('lever:beta:2', 'beta|ml intern', 'Beta', 'ML Intern', 'https://example.com/2', 'lever');
 insert into public.default_top_companies values ('Acme'), ('Gamma');
+insert into public.posting_snapshot (generated_ms, payload)
+values (1, '{"posting":{},"simplify":{},"vanshb03":{}}');
 
 -- Two sign-ups: A via Discord, B via Google.
 insert into auth.users (id, email, raw_user_meta_data) values
@@ -44,6 +46,17 @@ do $$ begin
   assert (select count(*) from public.jobs) = 2, 'jobs readable';
 end $$;
 
+-- A can dismiss, repeat the same request and undo without creating tracker events.
+insert into public.recommendation_dismissals values (auth.uid(), 'beta|ml intern');
+insert into public.recommendation_dismissals values (auth.uid(), 'beta|ml intern') on conflict do nothing;
+do $$ begin
+  assert (select count(*) from public.recommendation_dismissals) = 1, 'dismissal visible to owner';
+  delete from public.recommendation_dismissals where user_id = auth.uid() and identity = 'beta|ml intern';
+  assert found, 'owner can undo';
+  assert (select count(*) from public.user_job_events) = 2, 'undo does not change tracker';
+end $$;
+insert into public.recommendation_dismissals values (auth.uid(), 'beta|ml intern');
+
 -- A cannot write rows for B, set its own Discord ID, or touch pipeline tables.
 do $$ begin
   begin
@@ -67,10 +80,26 @@ end $$;
 -- ---------------------------------------------------------------- act as user B
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$ begin
+  assert not exists (select from public.recommendation_dismissals), 'B cannot read A dismissals';
+  delete from public.recommendation_dismissals;
+  assert not found, 'B cannot undo A dismissals';
+  begin
+    insert into public.recommendation_dismissals values ('00000000-0000-0000-0000-00000000000a', 'other');
+    raise exception 'FAIL: dismissed a role for another user';
+  exception when insufficient_privilege then null; end;
   assert (select count(*) from public.user_jobs) = 0, 'B cannot see A''s tracker';
   assert (select count(*) from public.user_job_events) = 0, 'B cannot see A''s history';
   assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Gamma}',
          'B gets the plain default list';
+  assert (select count(*) from public.posting_snapshot) = 1, 'signed-in users can read posting snapshot';
+  begin
+    update public.posting_snapshot set generated_ms = 2;
+    raise exception 'FAIL: signed-in user updated a posting snapshot';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.posting_snapshot;
+    raise exception 'FAIL: signed-in user deleted a posting snapshot';
+  exception when insufficient_privilege then null; end;
 end $$;
 update public.user_jobs set status = 'offer';   -- touches nothing: RLS hides A's rows
 
@@ -79,6 +108,24 @@ set role anon;
 select set_config('request.jwt.claim.sub', '', false);
 do $$ begin
   assert (select count(*) from public.jobs) = 2, 'anon can read jobs';
+  assert (select count(*) from public.posting_snapshot) = 1, 'anon can read posting snapshot';
+  begin
+    insert into public.posting_snapshot (generated_ms, payload)
+    values (2, '{"posting":{},"simplify":{},"vanshb03":{}}');
+    raise exception 'FAIL: anon inserted a posting snapshot';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.posting_snapshot set generated_ms = 2;
+    raise exception 'FAIL: anon updated a posting snapshot';
+  exception when insufficient_privilege then null; end;
+  begin
+    delete from public.posting_snapshot;
+    raise exception 'FAIL: anon deleted a posting snapshot';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform 1 from public.recommendation_dismissals;
+    raise exception 'FAIL: anon read dismissals';
+  exception when insufficient_privilege then null; end;
   begin
     perform 1 from public.user_jobs;
     raise exception 'FAIL: anon read trackers';
@@ -90,9 +137,35 @@ do $$ begin
   assert (select status from public.user_jobs where job_id = 'greenhouse:acme:1') = 'applied', 'B could not modify A''s row';
 end $$;
 
+-- Storage bounds: oversized preferences and too many overrides are rejected.
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+do $$ begin
+  begin
+    update public.user_preferences set roles = (select array_agg('role' || g) from generate_series(1, 51) g)
+     where user_id = '00000000-0000-0000-0000-00000000000a';
+    raise exception 'FAIL: oversized preferences accepted';
+  exception when check_violation then null; end;
+  insert into public.user_top_company_overrides (user_id, company, action)
+    select '00000000-0000-0000-0000-00000000000a', 'cap-co-' || g, 'add'
+      from generate_series(1, 500 - (select count(*) from public.user_top_company_overrides
+                                      where user_id = '00000000-0000-0000-0000-00000000000a')) g
+    on conflict do nothing;  -- fill up to exactly the 500 limit (A already has earlier overrides)
+  begin
+    insert into public.user_top_company_overrides (user_id, company, action)
+      values ('00000000-0000-0000-0000-00000000000a', 'one-too-many', 'add');
+    raise exception 'FAIL: override cap not enforced';
+  exception when program_limit_exceeded then null; end;
+  update public.user_top_company_overrides set action = 'remove'
+   where user_id = '00000000-0000-0000-0000-00000000000a' and company = 'cap-co-1';
+  delete from public.user_top_company_overrides where company like 'cap-co-%';
+end $$;
+reset role;
+
 -- Deleting an account cascades through all of its data.
 delete from auth.users where id = '00000000-0000-0000-0000-00000000000a';
 do $$ begin
+  assert not exists (select from public.recommendation_dismissals), 'dismissals deleted with account';
   assert (select count(*) from public.user_jobs) = 0, 'tracker deleted with account';
   assert (select count(*) from public.user_top_company_overrides) = 0, 'overrides deleted with account';
   assert (select count(*) from public.user_job_events) = 0, 'history deleted with account';

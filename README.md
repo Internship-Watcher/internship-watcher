@@ -186,7 +186,14 @@ The verifier uses the same endpoints and feed-shape checks as the watcher, repor
 
 Run the tests with `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`. The pipeline workflow does not upload private state artifacts; jobs and the compact health summary are stored in Supabase. Do not assume the scheduled workflow runs exactly every ten minutes.
 
-See [IMPROVEMENTS.md](IMPROVEMENTS.md) for prioritized maintenance suggestions and their tradeoffs.
+Prioritized maintenance suggestions are in `avy_docs/IMPROVEMENTS.md` on the [`avy-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/avy-dev/avy_docs) (Avy's planning docs, not on main).
+
+## Branches
+
+- `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` and `planning-docs` checks).
+- Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
+- Planning and research docs live only on the owner's dev branch: `sai_docs/` on `sai-dev`, `avy_docs/` on `avy-dev`. Never add them to `dev` or `main`; the `planning-docs` check fails any PR that adds or changes a top-level `*_docs/` folder. Promote work to `dev` from a branch with the `*_docs/` folder removed.
+- Docs on `dev`/`main` may only point to planning docs on the owner's dev branch (for example "`avy_docs/dbplan.md` on `avy-dev`"), not copy them.
 
 ## Troubleshooting
 

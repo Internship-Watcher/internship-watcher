@@ -30,4 +30,6 @@ jobs:
       - name: Sync jobs to Supabase
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PIPELINE_HEALTH_URL: ${{ vars.PIPELINE_HEALTH_URL }}
+          PIPELINE_HEALTH_TOKEN: ${{ secrets.PIPELINE_HEALTH_TOKEN }}
         run: python pipeline.py
