@@ -58,7 +58,12 @@ def validate_config(cfg):
     _non_negative_integers(cfg, ("max_discord_per_run", "dedup_days", "follow_up_days",
                                "max_delivery_attempts", "site_export_days"))
     _string_lists(cfg, ("terms", "include_keywords", "exclude_keywords", "exclude_locations",
-                          "allowed_user_ids"))
+                          "allowed_user_ids", "title_exclude"))
+    for pattern in cfg.get("title_exclude", []):
+        try:
+            re.compile(pattern, re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError("Invalid title_exclude regex: " + str(exc)) from exc
     _booleans(cfg, ("keep_unknown_terms",))
 
     for name, list_keys in (("simplify", ("terms", "company_keywords", "include_categories")),
