@@ -1,4 +1,4 @@
-# To-do (updated Dec 14, 2026, 9:00 PM PT)
+# To-do (updated Dec 14, 2026, ~10 PM PT)
 
 Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audit-2026-12-14/`. Branch model: feature → `sai-dev` → promote (strip `sai_docs`, **squash-merge**) → `dev` → `main`.
 
@@ -42,6 +42,13 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | #34 / status page | ~~No `/status.json`~~ added in PR #50 (needs Worker redeploy). Old note: the status page needs it (contract in `status-page/README.md` on branch `status-page`). |
 | #35 | Nothing to do; watch the laptop log for "detail checks: N removed" when a job drops off a capped board. |
 | Board audit | Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks. |
+
+## Tomorrow (Dec 15) first: Avy's review of PR #50 (keep exact vansh dedup + 24h rule; two perf fixes)
+1. **Shortlink resolution delays every new posting.** `pipeline.py` runs `resolve_jobs()` before `upsert_jobs()`; 40 uncached lookups at 0.5 s spacing = ~20 s before anything publishes (0 requests once cached). Fix (his suggestion): apply *cached* destinations before publishing, commit new jobs, then resolve cache misses + the historical backfill *after* publication (same limits, same original-URL guard). Accept a temporary duplicate; or at least move backfill after publish and give pre-publish resolution a small time budget. Test: a slow shortener never delays an unrelated board job.
+2. **Board closure is ~1,161 sequential SQL statements** (283 boards × 4 + 29 Workday) vs 1 on `dev`; his local bench: 177 ms → 349 ms, and 182 ms → 7.66 s with 5 ms/call latency (illustrative). Job lookup did a seq scan. Fix: bulk-create missing checkpoint rows, lock them together in a consistent order, fetch open jobs for all successful boards in one query, batch checkpoint writes + closures in one transaction; keep Workday rules, stale-snapshot guard, reappearance reset. Add a regression test that SQL call count is bounded for 1 vs 283 boards.
+- Worker: Codex terra (test-first, both on one branch off `sai-dev`, then update the promotion branch). Reply on #50 when pushed.
+- Also decide: Jobright grace 14 → 30 days (6 of 10 ~19-day-old jobs still live).
+- PR #51 (status + analytics) is stacked on #50: after #50 squash-merges, recreate `promote/analytics` from `dev` + the analytics commits and retarget to `dev`.
 
 ## Next (planned Dec 14 night; nothing starts until Sai OKs each)
 
