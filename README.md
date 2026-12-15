@@ -2,7 +2,7 @@
 
 This repository runs `pipeline.py` from GitHub Actions every 10 minutes on a best-effort schedule; GitHub may delay scheduled runs. The pipeline discovers matching jobs and writes them to Supabase project `mkphndqkihjanumsyrli`. Its `DATABASE_URL` is stored as a secret in the GitHub `production` environment.
 
-The Discord bot lives in the separate legacy repository, [`avyukthNarra/internship-watcher-discord`](https://github.com/avyukthNarra/internship-watcher-discord). This repository's pipeline does not send Discord, email, or Notion notifications.
+The Discord bot lives in the separate legacy repository, [`avyukthNarra/internship-watcher-discord`](https://github.com/avyukthNarra/internship-watcher-discord). This repository's pipeline does not send Discord or email notifications.
 
 ## Pipeline architecture
 
@@ -28,17 +28,7 @@ The Python modules have separate responsibilities:
 
 The workflow is `.github/workflows/pipeline.yml`. To run it manually, use the Actions tab's workflow dispatch button. For a local run, install dependencies and set `DATABASE_URL` to a development database before running `python pipeline.py`.
 
-The sections below about Discord, Notion, delivery queues, and private JSON state describe the legacy bot's behavior. The active bot and its state live in the legacy repository.
-
-## Notion and Discord workflow
-
-The shared Notion database is **All Internship Postings**. A member reacts 📌 to an individual Discord job post; the bot reads reactions through the Discord REST API and creates or updates that member's tracker. Pin work is durable in `pending_pins`.
-
-To record an application, paste a job URL in the configured applied channel. The parser uses ATS APIs where possible and fetches HTML metadata when it needs to identify the company, role, or location. The URL is preserved. Applied work is durable in `pending_applied`, and the channel cursor is checkpointed before processing advances.
-
-Applied tracker rows have `Status`, `Applied On`, and `Follow-up` properties. The default follow-up interval is 14 days (`follow_up_days`); a profile can override it, and `0` disables the due date. The Notion stats callout includes applied status counts and due follow-ups. Existing tracker rows are scanned by canonical job identity before an upsert, including rows created by the legacy schema. Existing history is retained; no reseed or migration is required. URLs that were already stripped by an older version cannot be repaired automatically.
-
-Personal routing preferences are optional entries in `config.json` under `profiles`, keyed by Discord user ID. A profile may define `roles`, `companies`, `locations`, `terms`, `keep_unknown_terms`, `webhook_env`, and `follow_up_days`. These preferences control that profile's optional notifications and follow-up behavior; they do not gate explicit saved or applied actions.
+The sections below about Discord, delivery queues, and private JSON state describe the legacy bot's behavior. The active bot and its state live in the legacy repository.
 
 ## Setup
 
@@ -60,30 +50,19 @@ Create one or two Discord webhooks and provide their URLs as repository secrets 
 
 For personal profile webhooks, set the `PERSONAL_WEBHOOKS_JSON` GitHub secret to a JSON object mapping `DISCORD_WEBHOOK_*` environment-variable names to webhook URLs. For example, use a placeholder value such as `{"DISCORD_WEBHOOK_URL_EXAMPLE":"https://discord.com/api/webhooks/REDACTED"}`; never commit a real token. The workflow imports these mappings before running the watcher. A profile's `webhook_env` must start with `DISCORD_WEBHOOK_`. This secret is already exposed by the workflow; adding or changing profiles only requires configuration and the matching secret mapping.
 
-The watcher posts individual messages. `DISCORD_BOT_TOKEN` is separate: it is needed to read 📌 reactions and the applied channel, and the bot uses REST only. Give it View Channels, Read Message History, and Add Reactions. Enable Message Content Intent if using the applied channel. Set `APPLIED_CHANNEL_ID` to that channel's ID.
-
-### Notion
-
-Create an internal integration at [notion.so/my-integrations](https://www.notion.so/my-integrations), share the parent page with it, and set:
-
-| Variable | Use |
-| --- | --- |
-| `NOTION_TOKEN` | Notion API access |
-| `NOTION_PARENT_PAGE_ID` | Parent page for the master log and trackers |
-
 ### Email
 
 Email is optional. Set `SMTP_USER`, `SMTP_PASS`, and optionally `ALERT_EMAIL`; `SMTP_HOST` and `SMTP_PORT` can be configured in `config.json` or the environment.
 
 ### Dry runs and credentials
 
-With no delivery credentials, or with `python watcher.py --dry-run`, the watcher fetches and previews matching boards and feeds but does not write state or call Discord, email, or Notion. Fetching public boards is the only external activity in this mode. A normal run requires at least one configured delivery destination.
+With no delivery credentials, or with `python watcher.py --dry-run`, the watcher fetches and previews matching boards and feeds but does not write state or call Discord or email. Fetching public boards is the only external activity in this mode. A normal run requires at least one configured delivery destination.
 
 ## Configuration
 
-`config.json` contains the `companies` entries plus explicit defaults for `terms`, `keep_unknown_terms`, `dedup_days` (30), `max_discord_per_run` (50), `follow_up_days` (14), and `profiles` (an empty object unless configured). It also contains the SimplifyJobs and Jobright feed settings. Add a board only after verifying its slug with `verify_boards.py`; unsupported or stale slugs can return 404. The configured `exclude_locations` list uses word-boundary matching and keeps locations that clearly contain a US state or USA. Empty or unknown locations are retained.
+`config.json` contains the `companies` entries plus explicit defaults for `terms`, `keep_unknown_terms`, `dedup_days` (30), `max_discord_per_run` (50), `follow_up_days` (14, retained for compatibility only), and `profiles` (an empty object unless configured). It also contains the SimplifyJobs and Jobright feed settings. Add a board only after verifying its slug with `verify_boards.py`; unsupported or stale slugs can return 404. The configured `exclude_locations` list uses word-boundary matching and keeps locations that clearly contain a US state or USA. Empty or unknown locations are retained.
 
-New or changed company boards are seeded silently on their first successful fetch: their current postings are recorded without Discord, email, or Notion delivery, and later postings can alert normally. A failed fetch is retried; dry runs do not save the seed. Existing boards retain their alert behavior, and aggregate feeds are unchanged.
+New or changed company boards are seeded silently on their first successful fetch: their current postings are recorded without Discord or email delivery, and later postings can alert normally. A failed fetch is retried; dry runs do not save the seed. Existing boards retain their alert behavior, and aggregate feeds are unchanged.
 
 To find boards you don't track yet, `discover_boards.py` tries likely Greenhouse, Lever, and Ashby slugs for a list of company names (`--names file.txt`) or for the open Y Combinator list of companies that are hiring (`--yc --min-team 10`). It prints boards with matching internship postings for you to review and never edits `config.json`; verify each pick with `verify_boards.py --candidate ATS BOARD` before adding it. A board listed under `[NAME DIFFERS - check]` may belong to a different company with a similar name.
 
@@ -124,8 +103,6 @@ Channels (and profiles) can also match on `categories`, the SimplifyJobs categor
 
 Add each channel's webhook URL to the `PERSONAL_WEBHOOKS_JSON` secret under the same name (for example `{"DISCORD_WEBHOOK_QUANT": "https://discord.com/api/webhooks/REDACTED"}`); no workflow change is needed. A channel whose webhook is not set is skipped.
 
-`allowed_user_ids` (optional list of Discord user IDs) restricts who the bot serves. When it is set, 📌 reactions and applied-channel links from anyone else are ignored; when it is absent or empty, everyone is served. Applied-channel intake is also bounded: at most 5 links per message (extras get a ⚠️ reaction) and 20 links read per run, with the rest picked up on later runs.
-
 For profiles, use Discord user IDs as keys, for example:
 
 ```json
@@ -156,11 +133,11 @@ These files describe the legacy Discord bot in the separate `internship-watcher-
 | --- | --- |
 | `seen.json` | Previously observed source posting IDs (private: kept in the `internship-watcher-state` repo) |
 | `delivery_state.json` | Known identities, 30-day fingerprints, legacy `norm:` entries ignored but retained, and pending per-destination queues (private: kept in the `internship-watcher-state` repo) |
-| `message_map.json` | Recent Discord message IDs and jobs used for 📌 scans (private: kept in the `internship-watcher-state` repo) |
-| `notion_state.json` | Notion database IDs, users, applied cursor, `pending_applied`, and `pending_pins` (private: kept in the `internship-watcher-state` repo) |
+| `message_map.json` | Recent Discord message IDs and jobs for delivery receipts (private: kept in the `internship-watcher-state` repo) |
+| `notion_state.json` | Archived tracker checkpoints retained for private snapshot compatibility. Do not delete or reseed. |
 | `health.json` | Last completed scan, source successes/failures, matching and new counts, pending deliveries, parked (given-up) deliveries, sync errors, and the SimplifyJobs ETag cache (an unchanged feed is skipped via HTTP 304, refetched in full at least hourly and whenever filter settings change) (private: kept in the `internship-watcher-state` repo) |
 
-In the legacy Discord bot, `health.json` is also the operational summary: source failures, pending delivery, and Notion sync errors are reported and retried through durable state. A failing source records `failing_since`; after 5 hours down, the bot opens a `source-down` GitHub issue and dispatches `source-doctor.yml`. These issue and Source Doctor details describe the legacy bot in the separate `internship-watcher-discord` repo. The current `pipeline.py` stores health in Supabase and does not open issues.
+In the legacy Discord bot, `health.json` is also the operational summary: source failures and pending deliveries are reported and retried through durable state. A failing source records `failing_since`; after 5 hours down, the bot opens a `source-down` GitHub issue and dispatches `source-doctor.yml`. These issue and Source Doctor details describe the legacy bot in the separate `internship-watcher-discord` repo. The current `pipeline.py` stores health in Supabase and does not open issues.
 
 ## Local run
 
@@ -201,6 +178,5 @@ Prioritized maintenance suggestions are in `avy_docs/IMPROVEMENTS.md` on the [`a
 - A nonzero pending count in `health.json` means a destination will be retried on a later run.
 - A duplicate Discord post can result from an accepted webhook request whose response timed out. The queue preserves work for retry; it does not claim exactly-once delivery.
 - Deleting state files causes history to be reconsidered. Preserve `seen.json`, `delivery_state.json`, `message_map.json`, and `notion_state.json` unless you intentionally want to reprocess work.
-- Old Notion rows and saved history remain valid. Rows whose URL was previously damaged by an older version are not automatically reconstructed.
 
 Workday company entries use `ats: "workday"` with `tenant`, `site`, and `host` (for example `wd5`). The verifier accepts `--candidate workday TENANT/SITE/HOST` and `--company NAME`. Workday searches for `intern` and is relevance-capped at the first 100 search results per tenant; enabled aggregate feeds provide backup coverage. Relative posting dates are approximate and may be unavailable.
