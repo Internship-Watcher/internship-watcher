@@ -8,7 +8,7 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 |---|---|---|---|
 | 1 | **healthchecks.io Worker check**: add `HEALTHCHECK_URL` secret to the Worker, confirm the check turns green | Sai | Check created; both emails assigned (2 of 2). |
 | 2 | **Redeploy the Worker** from `main` so #45's compact alerts take effect | Avy | Code is on main; Cloudflare doesn't auto-deploy. Also put `TARGETS` in `internship-pinger/wrangler.toml` `[vars]` (or `keep_vars`) so a deploy doesn't wipe the dashboard value. |
-| 3 | **No all-clear arrived** after the Dec 15 01:20 UTC alerts. `main`'s code sends it at 01:30 (replayed locally), so the deployed Worker is older than main or its delivery is stuck. Turn on Worker Logs (Settings → Observability), check Deployments date, **redeploy from main** | Sai/Avy | Redeploy also brings #45's compact format. Reword the all-clear text later ("All clear: …: failure — link" reads oddly). |
+| 3 | All-clear works (confirmed by Sai). Polish alert text: reword "All clear: …: failure — link" to "Resolved: … recovered" | Sai (after limits reset) | Worker redeploy also brings #45 compact format. Consider Cloudflare auto-deploy from `main` (Settings → Build, root `internship-pinger`). |
 | 4 | Rotate the Discord bot token (lived in two repos) | Avy | Skip if the new DM bot replaces it soon. |
 
 ## Follow-ups from merged PRs
@@ -23,6 +23,9 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | Board audit | Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks. |
 
 ## Projects (next)
+
+Start order suggestion: company-boards 24h closing rule (Sonnet), then duplicates (astra), then Vercel.
+
 
 | # | Project | Who | Notes |
 |---|---|---|---|
