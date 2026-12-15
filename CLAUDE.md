@@ -16,7 +16,7 @@ The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` 
 - `health.json` in `state_docs` records the last completed scan, source counts, and per-source ok/error status. The pipeline exits nonzero for a broad source outage or database error.
 - The legacy Discord bot retains its own delivery, message, and Notion state in its separate repository. Those files are not part of this pipeline.
 - GitHub runners are blocked by Workday's Cloudflare (HTTP 429), so the laptop is the only Workday fetch path: `workday_fetch.py --db` writes `public.workday_results` in Supabase through the restricted `workday_laptop` role, and `pipeline.py` reads it when `config.json` sets `"workday_source": "laptop"`. Never commit that role's password. `--out` (local file) and `--dry-run` remain available for debugging; the git results repo / `--push` handoff and `WORKDAY_RESULTS` override are removed.
-- Capped Workday boards close only on laptop detail confirmation (Workday JSON 403/S22 or 404/S21); unknown/blocked checks never close. The restricted laptop role reads open IDs from `public.workday_check_candidates` (migration `20261214000400`) and probes at most 50 per run, rotating via ignored local `laptop/.workday_checks.json`. Uncapped-board closure is unchanged. Update the pipeline reader before the laptop; see `sai_docs/09-workday-laptop.md`.
+- Capped Workday boards close only on laptop detail confirmation (Workday JSON 403/S22 or 404/S21); unknown/blocked checks never close. The restricted laptop role reads open IDs from `public.workday_check_candidates` (migration `20261214000400`) and probes at most 50 per run, rotating via ignored local `laptop/.workday_checks.json`. Uncapped-board closure is unchanged. Update the pipeline reader before the laptop; the laptop rollout steps are in `sai_docs/09-workday-laptop.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs) (Sai's working docs, not on main).
 - A Workday board belongs in config only if its site has relevant internships missing from the feeds; re-measure before adding one.
 - Company entries may set `"top": false`: the board is read for coverage, keeps only titles matching an `alert_channels` role keyword, and is excluded from the default top-company list.
 - Notion upserts query existing rows by canonical job identity, including legacy rows, so existing history does not need a reseed migration. Previously stripped URLs are not automatically repairable.
@@ -25,6 +25,13 @@ The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` 
 - Config defaults include explicit `terms`, `keep_unknown_terms`, `dedup_days` 30, `max_discord_per_run` 50, `follow_up_days` 14, and an empty `profiles` object. Personal `profiles` are keyed by Discord user ID and may specify roles, companies, locations, terms, unknown-term handling, webhook environment variable, and follow-up interval. Profiles affect optional notification routing and follow-up settings; they do not gate explicit saved/applied actions.
 - `PERSONAL_WEBHOOKS_JSON` is a GitHub secret containing a JSON mapping from `DISCORD_WEBHOOK_*` variable names to URLs. The workflow imports it into the environment before running the watcher; `profile.webhook_env` must use that prefix. Keep examples redacted and do not add workflow changes for ordinary profile configuration.
 - A webhook timeout can represent an accepted Discord request, so duplicate Discord posts remain possible. Do not claim exactly-once delivery. Existing Notion-row scans reduce duplicates.
+
+## Branches and planning docs
+
+- `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` and `planning-docs` checks).
+- Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
+- Planning and research docs live only on the owner's dev branch: `sai_docs/` on `sai-dev`, `avy_docs/` on `avy-dev`. Never add them to `dev` or `main`; the `planning-docs` check fails any PR that adds or changes a top-level `*_docs/` folder. Promote work to `dev` from a branch with the `*_docs/` folder removed.
+- Docs on `dev`/`main` may only point to planning docs on the owner's dev branch (for example "`avy_docs/dbplan.md` on `avy-dev`"), not copy them.
 
 ## Deployment facts
 

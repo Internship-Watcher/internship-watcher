@@ -8,9 +8,20 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Removed the legacy bot's unused `state_snapshot.py` and `trim_health_noise.py` (and their tests); nothing in the pipeline used them. `HANDOFF.md` now keeps only the current release handoff and useful commands; its Nov 29 historical notes moved to the developer's working docs.
+
+- Branch model documented in `CLAUDE.md` and `README.md`: `main` (production) ← `dev` ← `sai-dev` / `avy-dev` ← feature branches. Avy's planning docs (`dbplan.md`, `findings.md`, `todo.md`, `IMPROVEMENTS.md`, `docs/next-steps.md`) moved to `avy_docs/` on `avy-dev`; references now point there.
+
+- Removed `sai_docs/` from main: they are Sai's working docs and live on the `sai-dev` branch only. The folder is gitignored so it can't come back into main through another branch.
+
 - Keep the original discovery date across all copies of a listing, even after its earliest feed copy closes.
 
-- Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (see `sai_docs/09-workday-laptop.md`). Uncapped boards are unchanged.
+- Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (steps in `sai_docs/09-workday-laptop.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs) (Sai's working docs, not on main)). Uncapped boards are unchanged.
+
+- Late backup schedules log warnings while dispatched workflows are healthy. Ignore only three confirmed stuck GitHub queue records, not later attempts.
+- Worker monitoring now confirms problems on the next tick, persists incidents/outbox in an `INCIDENTS` SQLite Durable Object, retries failed Discord delivery, deduplicates incidents, reminds hourly and sends one confirmed all-clear. It catches failed/cancelled runs hidden by newer successes, stuck queues/runs, disabled workflows, missing schedules, API failures and unknown timestamps. Website/test/source-doctor workflows are monitor-only defaults. Owner provisioning and a sufficient Worker subrequest budget are required.
+- Pipeline source health can be sent to authenticated Worker `POST /health` using `PIPELINE_HEALTH_URL` and `PIPELINE_HEALTH_TOKEN` (optional for local runs). Individual failed/blocked sources alert after five hours; stale/missing laptop Workday results alert after next-tick confirmation without the additional 12-hour Supabase grace. Missing/stale health is explicit and never clears existing outages; no database credentials or private health artifacts are exposed. See `internship-pinger/README.md` for rollout.
+- The alert Worker supports an optional independent healthchecks.io heartbeat for missed ticks, failed checks and failed alert delivery.
 
 - Board and feed fetches now honor `Retry-After` (capped at 30 seconds) on HTTP 429 and 503 instead of retrying after a fixed 1–2 seconds.
 - The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
@@ -41,6 +52,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Workday scans no longer close unseen jobs when a board hits its page cap; fetched jobs still update. Capped boards require individual laptop removal checks before closing missing jobs; raising laptop `max_pages` can reduce that backlog. Direct scans retain their two-page limit. Legacy laptop results without completeness metadata defer closures until a fresh scan.
 - Close explicitly inactive SimplifyJobs and vanshb03 listings on a valid snapshot. Missing IDs require confirmation at least 24 hours later; reappearing IDs reset the timer. Skip malformed or unexpectedly small snapshots. Jobright's rolling recent window is excluded because older jobs can disappear while still open. Closed feed copies no longer hide other open copies; direct-board closures remain authoritative.
 
+- Laptop Workday results that remain unavailable for 12 hours after their three-hour freshness window (or missing/invalid for 12 hours) now appear as a nonfatal down source in the Supabase health summary. The pipeline does not open GitHub source-down issues. The laptop runner keeps its ignored `-ResultsDir` compatibility parameter for already-registered tasks; the installer no longer passes it.
 - The website feed shows each job once and hides closed jobs. A new `public.feed_jobs` view keeps one row per job identity (preferring the direct-board row, dated when the job was first seen anywhere, with season terms merged from every copy) and drops identities closed on their direct board; the main feed and `top_jobs` read it. Needs migration `20261130000000_feed_dedup.sql`.
 - Removed the git results-repository Workday handoff (`workday_fetch.py --push`, the `WORKDAY_RESULTS` file override and `run_workday.ps1`'s git fallback); Supabase is the only laptop path. `--out` and `--dry-run` remain for debugging, and `-ResultsDir` is accepted but ignored so already-installed tasks keep starting. Removed the unused `norm_key()` helper. Docs now describe Supabase as the only Workday path, and `sai_docs` written for the legacy bot are marked historical.
 - The `internship-pinger` Worker now dispatches and monitors several workflows: by default this repo's `pipeline.yml` and the Discord bot's `watch.yml`. It is configurable with `TARGETS` (`owner/repo:workflow.yml`, comma-separated) and falls back to the old `REPO` behaviour. This replaces GitHub's best-effort cron, which was running the pipeline only every 6–9 hours.
@@ -85,7 +97,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - `max_delivery_attempts` (default 20) and a `dead` ledger for parked deliveries.
 - ETag conditional requests for the SimplifyJobs feed.
 - Dependabot for pip and GitHub Actions; `requests` pinned.
-- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout.
+- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout (now kept on the `sai-dev` branch only).
 - `state_snapshot.py`: validates and captures immutable, checksummed state generations and restores them safely.
 
 ### Changed
@@ -106,4 +118,4 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Pinger alerts send `allowed_mentions: { parse: [] }`.
 
 ### Security
-- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. See `sai_docs/05-owner-checkout.md`.
+- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. Details: `sai_docs/archive/05-owner-checkout.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs).
