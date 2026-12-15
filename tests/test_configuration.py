@@ -19,6 +19,18 @@ class TopRoutingTests(unittest.TestCase):
         self.assertTrue(is_excluded_top("Motorola Solutions", cfg))
         self.assertFalse(is_excluded_top("Metalenz Inc", {"companies": [{"name": "Meta"}]}))
 
+    def test_job_company_exclusion_does_not_catch_other_companies(self):
+        # Real live-feed company names (Dec 15) against the real config.
+        with open("config.json") as f:
+            cfg = json.load(f)
+        for other in ("Sierra", "General Dynamics", "Pivotal", "Inversion",
+                      "APEX Analytix", "Apex Technology, Inc."):
+            self.assertFalse(is_excluded_top(other, cfg), other)
+        for same in ("Motorola Solutions", "Rockwell Automation", "Booz Allen Hamilton",
+                     "CACI International Inc", "DV Trading LLC", "Perpay Inc.", "Apex",
+                     "Schweitzer Engineering Laboratories (SEL)", "Sierra Nevada Corporation"):
+            self.assertTrue(is_excluded_top(same, cfg), same)
+
 
 class ConfigurationTests(unittest.TestCase):
     def test_bad_feed_options_fail_before_a_scan(self):
