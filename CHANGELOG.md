@@ -8,9 +8,12 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Removed `sai_docs/` from main: they are Sai's working docs and live on the `sai-dev` branch only. The folder is gitignored so it can't come back into main through another branch.
+
 - Keep the original discovery date across all copies of a listing, even after its earliest feed copy closes.
 
-- Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (see `sai_docs/09-workday-laptop.md`). Uncapped boards are unchanged.
+- Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (steps in `sai_docs/09-workday-laptop.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs) (Sai's working docs, not on main)). Uncapped boards are unchanged.
+
 - Worker monitoring now confirms problems on the next tick, persists incidents/outbox in an `INCIDENTS` SQLite Durable Object, retries failed Discord delivery, deduplicates incidents, reminds hourly and sends one confirmed all-clear. It catches failed/cancelled runs hidden by newer successes, stuck queues/runs, disabled workflows, missing schedules, API failures and unknown timestamps. Website/test/source-doctor workflows are monitor-only defaults. Owner provisioning and a sufficient Worker subrequest budget are required.
 - Pipeline source health can be sent to authenticated Worker `POST /health` using `PIPELINE_HEALTH_URL` and `PIPELINE_HEALTH_TOKEN` (optional for local runs). Individual failed/blocked sources alert after five hours; stale/missing laptop Workday results alert after next-tick confirmation without the additional 12-hour Supabase grace. Missing/stale health is explicit and never clears existing outages; no database credentials or private health artifacts are exposed. See `internship-pinger/README.md` for rollout.
 - The alert Worker supports an optional independent healthchecks.io heartbeat for missed ticks, failed checks and failed alert delivery.
@@ -88,7 +91,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - `max_delivery_attempts` (default 20) and a `dead` ledger for parked deliveries.
 - ETag conditional requests for the SimplifyJobs feed.
 - Dependabot for pip and GitHub Actions; `requests` pinned.
-- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout.
+- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout (now kept on the `sai-dev` branch only).
 - `state_snapshot.py`: validates and captures immutable, checksummed state generations and restores them safely.
 
 ### Changed
@@ -109,4 +112,4 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Pinger alerts send `allowed_mentions: { parse: [] }`.
 
 ### Security
-- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. See `sai_docs/05-owner-checkout.md`.
+- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. Details: `sai_docs/archive/05-owner-checkout.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs).

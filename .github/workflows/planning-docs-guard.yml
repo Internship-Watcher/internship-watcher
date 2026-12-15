@@ -1,0 +1,30 @@
+name: Planning docs guard
+# Planning and research docs (sai_docs/, avy_docs/, any top-level *_docs/ folder)
+# live only on each developer's own dev branch (sai-dev, avy-dev). They must never
+# be added or changed in the shared `dev` branch or in production `main`.
+# Deleting them is allowed, so a cleanup PR passes.
+on:
+  pull_request:
+    branches: [main, dev]
+permissions:
+  contents: read
+jobs:
+  planning-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Reject added or changed planning docs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          found=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" | grep -E '^[^/]+_docs/' || true)
+          if [ -n "$found" ]; then
+            echo "::error::Planning docs belong on your own dev branch (sai-dev / avy-dev), not in dev or main:"
+            echo "$found"
+            echo "Promote with a branch that has the *_docs/ folder removed."
+            exit 1
+          fi
+          echo "No planning docs added or changed."
