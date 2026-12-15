@@ -483,3 +483,21 @@ test("only known ghost queues are excluded; other old runs and retries remain mo
     assert.equal(problems.filter(p => p.includes("queued for")).length, 2);
   }
 });
+
+test("alerts are compact: no link preview cards and no internal event line", async () => {
+  const h = harness();
+  const inner = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (input, options = {}) => {
+    if (new URL(input).hostname === "discord.test") bodies.push(JSON.parse(options.body));
+    return inner(input, options);
+  };
+  h.runs = [run(3), run(2, { conclusion: "failure", updated_at: new Date(BASE - MIN).toISOString() })];
+  await h.tick(); await h.tick(10);
+  assert.ok(bodies.length >= 1);
+  for (const body of bodies) {
+    assert.equal(body.flags, 4, "SUPPRESS_EMBEDS keeps links clickable without GitHub preview cards");
+    assert.doesNotMatch(body.content, /\nEvent:/);
+    assert.match(body.content, /https:\/\/github\.com\/.+\/actions\/runs\/2/);
+  }
+});
