@@ -1,0 +1,55 @@
+# To-do (updated Dec 14, 2026, evening)
+
+Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audit-2026-12-14/`.
+
+## Now: blocking
+
+| # | What | Who | Notes |
+|---|---|---|---|
+| 1 | **New `GH_PAT`** in the Cloudflare Worker: classic token, scopes `repo` + `workflow` | Avy | The current token can't dispatch the org repo; the Worker only starts the bot. Sai's cover loop starts the pipeline every 10 min until then (only while his Claude session is open). Details in `HANDOFF-SAI-2026-12-14.md` on branch `laptop-alert`. |
+| 2 | Merge **#34** (alerts + heartbeat), then **#38** (Retry-After), then **#31** (psycopg) | Avy approves; Sai approves #31 | All up to date with main; tests green. Delete `HANDOFF-SAI-2026-12-14.md` before merging #34. |
+| 3 | **Ghost queued runs** (Dec 7: 47900841441, 47900093443, bot 47900093450) can't be cancelled or deleted, even by an org owner | Avy/Sai | #34's stuck-run check would alert on them forever. Either #34 ignores queued runs older than ~7 days, or GitHub Support purges them. Decide before #34 goes live. |
+
+## Alerts rollout (after #34 merges)
+
+1. Discord: create private `#alerts` (Sai + Avy) → webhook → Worker secret `DISCORD_WEBHOOK_URL`. The Worker has none today, so its alerts have never been delivered.
+2. Cloudflare: `INCIDENTS` SQLite Durable Object binding; `PIPELINE_HEALTH_TOKEN` (Worker secret + GitHub `production` secret); GitHub variable `PIPELINE_HEALTH_URL`.
+3. healthchecks.io: new check `internship-pinger` (period 10 min, grace 20 min, email Sai + Avy) → Worker secret `HEALTHCHECK_URL`.
+4. Put `TARGETS` in `internship-pinger/wrangler.toml` `[vars]` so a deploy doesn't wipe it.
+5. Deploy, then confirm: Worker-triggered runs appear, heartbeat goes green, a test alert reaches `#alerts`. Steps: `internship-pinger/README.md`.
+
+## Follow-ups left open by merged PRs
+
+| From | Follow-up |
+|---|---|
+| #36 feed close | Company boards (Greenhouse/Lever/Ashby, `db.close_missing_jobs`) still close a job the first time one scan misses it. Apply the same 24h + second-snapshot rule. Asked Avy; Sai does it if he doesn't. |
+| #36 | Closings are working (open SimplifyJobs 1,215 → 969, vanshb03 722 → 623 by Dec 15 00:20 UTC). Spot-check a few closed jobs after 24h. |
+| #37 site hardening | Not done: the watch client has no special handling for a 429; the invalid-date guard in `job-details.tsx` (c1 audit follow-up) was skipped. Small. |
+| #29 | `supabase/.temp/cli-latest` was committed by accident. Remove it and add `supabase/.temp/` to `.gitignore`. |
+| #35 Workday | Nothing to do. Detail checks run only when an open job drops off a capped board; the first run with the new code was clean. Watch the laptop log for "detail checks: N removed" when it happens. |
+| Board audit | Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks; remove any still empty. |
+
+## Projects (next)
+
+| # | Project | Worker | Notes |
+|---|---|---|---|
+| 1 | **Duplicates across sources** (vansh shortlinks) | Freehand + astra | Paused mid-way on branch `vansh-dedup` (main work committed). Resume the Freehand session `20261214-144132-d5942a` after the ChatGPT limit resets. |
+| 2 | **Status page** | Sonnet | Built on branch `status-page` (site theme). Decide: keep it, or rework to the Operations style (health strip + jobs table). Reads `/status.json` from the Worker, which #34 still needs to serve. |
+| 3 | **Site analytics** | — | Vercel Analytics (once hosting moves to Vercel) or a friend's Umami instance. |
+| 4 | **Frontend site design work** | Sai decides scope | |
+| 5 | **Discord** | — | Plan in `14-discord-bot-plan.md`: reset the existing server to `#general` / `#announcements` / private `#alerts`; stop the legacy bot's channel posting; then a new per-user DM bot driven by site preferences. Needs Avy (legacy bot repo; Sai has read-only). |
+
+## Waiting on Avy (from the emails)
+
+- Hosting: Vercel, managed by Sai?
+- Dependabot alerts on?
+- Write access on `internship-watcher-discord`, or move it into the org.
+- The two probe workflows ("checkout v7 probe", "Workday probe"): keep disabled or remove?
+- OK to email him from the heartbeat (healthchecks.io)?
+
+## Housekeeping
+
+- The repo lives in `~/Desktop`, which iCloud syncs; it created duplicate git files (`sai 2`, `index 2`) that broke a fetch. Move the repo out of Desktop (e.g. `~/Code`).
+- `origin/sai` is public with 3 old sai_docs commits (pushed Dec 14, 1:36 AM). Delete the remote branch if those notes shouldn't be public.
+- Tailscale on the Mac signed itself out once; keep it connected for laptop access.
+- Archive finished Panes and worktrees: `worker-heartbeat` (merged into #34), `workday-pages`, `site-hardening` and `feed-close` (merged), `status-page` and `vansh-dedup` (keep until done).
