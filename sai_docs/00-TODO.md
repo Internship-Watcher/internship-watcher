@@ -50,6 +50,6 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 ## Housekeeping
 
 - The repo lives in `~/Desktop`, which iCloud syncs; it created duplicate git files (`sai 2`, `index 2`) that broke a fetch. Move the repo out of Desktop (e.g. `~/Code`).
-- `origin/sai` is public with 3 old sai_docs commits (pushed Dec 14, 1:36 AM). Delete the remote branch if those notes shouldn't be public.
+- Done: `origin/sai` deleted; `sai` is local-only. **PR #39** removes `sai_docs/` from main (needs Avy's review). Never merge main into `sai` without keeping your sai_docs.
 - Tailscale on the Mac signed itself out once; keep it connected for laptop access.
 - Archive finished Panes and worktrees: `worker-heartbeat` (merged into #34), `workday-pages`, `site-hardening` and `feed-close` (merged), `status-page` and `vansh-dedup` (keep until done).
