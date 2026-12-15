@@ -199,3 +199,33 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             conn.execute("""update public.state_docs set value = %s, updated_at = now()
                             where name = %s""",
                          (Jsonb({"checked_at": stamp, "missing": pending}), key))
+
+
+def load_unresolved_vansh_jobs(now):
+    """Include the website's existing 45-day window, not just new feed entries.
+
+    Closed copies participate too: resolving them must retain board-authoritative
+    visibility and merged terms, without reopening or re-dating any row.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """select id, url from public.jobs
+               where source = 'vanshb03' and id like 'vanshb03:%%'
+                 and url ~* '^https?://go[.]vansh[.]nyc/'
+                 and first_seen >= %s - interval '45 days'
+               order by first_seen desc, id""", (_timestamp(now),),
+        ).fetchall()
+    return [{'id': job_id, 'url': url} for job_id, url in rows]
+
+
+def update_resolved_job_urls(jobs, original_urls):
+    """Backfill identity/URL only; retain IDs, saved history, dates and closure."""
+    rows = [(job['url'], job_identity(job), job['id'], original_urls[job['id']])
+            for job in jobs if job['url'] != original_urls[job['id']]]
+    if not rows:
+        return
+    with connect() as conn:
+        conn.cursor().executemany(
+            """update public.jobs set url = %s, identity = %s
+               where id = %s and url = %s and source = 'vanshb03'""", rows,
+        )

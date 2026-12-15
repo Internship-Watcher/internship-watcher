@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fetch matching internships and synchronize them to Supabase."""
+import copy
 import json
 import os
 import sys
@@ -11,6 +12,7 @@ import requests
 
 import db
 import state_db
+import shortlinks
 import watcher
 import workday_results
 from source_health import build_health, health_exit_code
@@ -80,6 +82,18 @@ def main():
     now = time.time()
 
     try:
+        if cfg.get("vanshb03", {}).get("enabled", False):
+            cache = state_db.load_shortlinks()
+            previous_cache = copy.deepcopy(cache)
+            stored_jobs = db.load_unresolved_vansh_jobs(now)
+            original_urls = {job["id"]: job["url"] for job in stored_jobs}
+            # Current discoveries first; backfill older visible rows with the
+            # remaining request budget. Do not upsert/reopen historical rows.
+            shortlinks.resolve_jobs([*all_jobs, *stored_jobs], cache)
+            if cache != previous_cache:
+                # Save before job writes: retries reuse successful resolutions.
+                state_db.save_shortlinks(cache)
+            db.update_resolved_job_urls(stored_jobs, original_urls)
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
         # Count prior open rows before upserting the current snapshot.
