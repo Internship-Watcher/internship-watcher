@@ -29,3 +29,7 @@ Your 24h + second-snapshot rule covers feeds. Company boards (Greenhouse/Lever/A
 - A new bot sends **per-user DMs** of jobs matching each user's site preferences (Discord sign-in gives `discord_user_id`). No spam on join.
 - Reset plan: stop the legacy bot's channel posting (drop `watch.yml` from `TARGETS` and disable it; first check whether the applied/Notion features are still used), delete the old job-posting webhooks, reset the channels. The DM bot is a separate project later.
 - Sai needs write access on `internship-watcher-discord` (or move it into the org).
+
+## 5. Ghost queued runs will trip #34's stuck-run alert
+Runs `47900841441` and `47900093443` (pipeline.yml, Dec 7) and `47900093450` (bot watch.yml) are stuck "queued" and cannot be cancelled or deleted, even by an org owner (API: "Cannot cancel a workflow run that has not been queued yet"; delete → 403). #34 queries `status=queued` runs regardless of age, so these would raise a permanent "queued for N minutes" incident.
+Options: ignore queued runs older than e.g. 7 days in #34 (log them as unknown instead of alerting), and/or ask GitHub Support to purge them. Decide before #34 goes live.
