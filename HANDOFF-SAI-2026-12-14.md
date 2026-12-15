@@ -33,3 +33,18 @@ Your 24h + second-snapshot rule covers feeds. Company boards (Greenhouse/Lever/A
 ## 5. Ghost queued runs will trip #34's stuck-run alert
 Runs `47900841441` and `47900093443` (pipeline.yml, Dec 7) and `47900093450` (bot watch.yml) are stuck "queued" and cannot be cancelled or deleted, even by an org owner (API: "Cannot cancel a workflow run that has not been queued yet"; delete → 403). #34 queries `status=queued` runs regardless of age, so these would raise a permanent "queued for N minutes" incident.
 Options: ignore queued runs older than e.g. 7 days in #34 (log them as unknown instead of alerting), and/or ask GitHub Support to purge them. Decide before #34 goes live.
+
+## 6. New branch model (agreed by Sai; please confirm)
+```
+main ───── production (Vercel deploys from here). Code + CHANGELOG + CLAUDE.md only.
+ └─ dev ── shared: finished work waiting for the next release (new; protected like main)
+     ├─ sai-dev ── Sai's dev branch (renamed from `sai`): his work + sai_docs/
+     └─ avy-dev ── your dev branch: your work + avy_docs/
+          └─ feature branches → merge back into avy-dev
+```
+- **Planning/research docs stay on your own dev branch.** Please put all of yours in `avy_docs/` on `avy-dev`. Never promote them into `dev`, and never into `main`.
+- Feature branches merge into their owner's dev branch, not straight into `dev` or `main`.
+- To promote work to `dev`: make a branch from your dev branch with `avy_docs/` removed, then PR it into `dev`. Releases are `dev` → `main`.
+- **Guard check (PR #40, into `dev`):** fails any PR into `dev` or `main` that adds or changes a top-level `*_docs/` folder. After it merges, add `planning-docs` as a required check in the ruleset (now named "Protect main and dev"; it covers both branches).
+- Main's docs may point at planning docs only by reference, e.g. "see `sai_docs/09-workday-laptop.md` on `sai-dev`" (PR #39 does this and removes `sai_docs/` from main).
+- **PRs #34, #38, #39 now target `dev`**; release `dev` → `main` when ready.
