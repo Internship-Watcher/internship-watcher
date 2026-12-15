@@ -1,5 +1,7 @@
 # INTRN next steps
 
+Before assigning workers, read the [Pane orchestration plan](orchestration.md).
+
 **Goal:** get students relevant internships quickly, even when the site is closed. The December 13 preview felt fast and polished. Keep the current feed design; prioritize delivery over another redesign.
 
 ## Resume here
