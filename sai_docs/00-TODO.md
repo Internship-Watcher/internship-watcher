@@ -72,15 +72,11 @@ Squash-merge, then the release `dev` → `main`. After `main`:
 - Dependabot alerts + secret scanning off (B); ghost queued runs (C).
 - Repo on `~/Desktop` (iCloud `* 2` duplicates; the guard now blocks them from PRs).
 
-### 2. Status page rework + analytics
-- **Status page**: branch `status-page` (pushed). It's the INTRN-theme version; rework it to the look of Sai's friend's stats page (`stats.nitheeshk.com`, an Umami-style dashboard; inspect read-only, never change it; `aggiesbp.com/admin` is behind Cloudflare Access, so Sai sends a screenshot if it should be matched too). Data comes from the Worker's new `/status.json`.
-- **Analytics**: recommended **Umami** (same tool as the friend's page, cookie-less, works on any host, has a share page and API so the status page can show visitor counts). Option A: ask the friend to add our site to his Umami. Option B: Umami Cloud free tier. Vercel Analytics stays a one-click fallback once on Vercel.
-- **Token plan (Sai wants efficiency over speed):**
-  1. Brain writes a tight brief with a screenshot of the friend's page and the exact files (`status-page/worker.js`, `preview.html`), so the worker doesn't explore.
-  2. Step 1 only: astra at `--effort medium` makes a static `preview.html` mockup from `sample-status.json`, then stops. Budget about $2; check `freehand stats`.
-  3. Sai reviews the screenshot. Iterate on the mockup in small steps, same session, short messages.
-  4. Wiring, tests and the Umami snippet go to Codex terra (medium) or Sonnet, not astra.
-  5. Fresh session per task; no long resumes; the brain reviews diffs, not transcripts.
+### 2. Status + analytics site (Sai's own, on Vercel; not Umami)
+- **Decision Dec 15:** Sai builds his own status + analytics site (look of the friend's Umami dashboard, INTRN brand), hosted on Vercel. Not Umami, not Vercel Analytics.
+- **Mockup v1 done** (astra, medium, ~cheap): branch `ops-mockup`, `ops-site/mockup/{status,analytics}.html` + `styles.css`. Umami reference screenshots (friend's data, never commit) in that worktree's `.pane/scratch/reference/`. Umami layout: metric cards (Visitors, Visits, Views, Bounce, Duration with % change) → visitors/views bar chart → tabbed ranked tables (Pages: Path/URL/Entry/Exit; Sources: Referrers/Channels; Environment: Browsers/OS/Devices; Location: Countries/Regions/Cities) → Traffic hour×weekday dot heatmap.
+- **Next, after Sai's mockup feedback:** iterate the mockup in small steps; then build: (a) own page-view tracking: a tiny cookie-less beacon on the main site → an insert-only Supabase RPC (path, referrer host, country/device from Vercel headers, daily-salted visitor hash, no PII), rate-limited; (b) aggregate RPCs; (c) Next.js app (or a route group in `site/`) with public `/status` (Worker `/status.json`) and owner-only `/analytics` (Supabase auth, Sai/Avy). Codex/Sonnet for wiring; astra only for design passes.
+- Old `status-page` branch (Cloudflare Worker, INTRN theme) is superseded once this ships; keep its `sanitize` whitelist idea.
 
 ### 3. Discord DM bot (with Avy)
 Plan: `14-discord-bot-plan.md`. First decide its 5 open questions with Avy (digest vs instant, daily cap, unsigned users, reuse legacy code, where it runs; recommended: hourly digest, cap 20/day, Cloudflare Worker with HTTP interactions + a cron for sends, start fresh on Supabase data). Then pieces in order: server reset (Sai/Avy) → bot app + token (Pane secret) → matching + send queue (Codex terra, test-first, never DM a job twice) → site toggle (Sonnet). Seed backlogs by `date_posted` so the first DM isn't a flood. Send Avy the plan (the Dec 14 night email said "plan below" but didn't include it).
