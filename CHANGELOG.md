@@ -8,6 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Site: the tracker marks saved roles whose posting has closed with a "Posting closed" badge (the link still works), adds an All / Open / Closed postings filter, and the CSV export gains a `postingClosed` column.
 - Exclude configured non-tech job titles across sources, close existing matches through source-specific rules, and avoid assigning a tech category to titles without a technical signal.
 
 - Company-board jobs now close only after a second successful scan confirms they have been missing for at least 24 hours.

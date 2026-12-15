@@ -3,7 +3,7 @@
 .tr-title-line { display: flex; align-items: baseline; gap: 10px; }
 .tr-title-line h1 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -.02em; }
 .tr-row-count { color: var(--muted); font-size: 12px; }
-.tr-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
+.tr-toolbar { flex-wrap: wrap; display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
 .tr-filters { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
 .tr-filters .chip { height: 34px; padding: 0 10px; font-size: 12px; }
 .tr-export { flex: none; }
@@ -30,6 +30,7 @@
 .tr-company-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-role { min-width: 0; }
 .tr-role a { display: block; overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.tr-closed { display: inline-block; margin-top: 3px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .tr-role a:hover { color: var(--accent-text); text-decoration: underline; }
 .tr-role a span { color: var(--muted); }
 .tr-status { position: relative; display: inline-flex; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; background: transparent; }
