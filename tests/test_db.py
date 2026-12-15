@@ -2,7 +2,7 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import psycopg
 
@@ -11,6 +11,21 @@ import state_db
 
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
+
+
+class BoardClosureUnitTests(unittest.TestCase):
+    def test_first_missing_board_snapshot_does_not_close_job(self):
+        conn = MagicMock()
+        conn.__enter__.return_value = conn
+        conn.execute.return_value.fetchone.return_value = ({},)
+        conn.execute.return_value.__iter__.return_value = iter([
+            ("greenhouse:acme:123", datetime(2026, 11, 25, tzinfo=timezone.utc))
+        ])
+        with patch.object(db, "connect", return_value=conn):
+            db.close_missing_jobs({"greenhouse:acme"}, set(),
+                                  datetime(2026, 11, 25, tzinfo=timezone.utc))
+        statements = [call.args[0].lower() for call in conn.execute.call_args_list]
+        self.assertFalse(any("update public.jobs" in statement for statement in statements))
 
 
 @unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
@@ -102,31 +117,32 @@ class JobsDatabaseTests(unittest.TestCase):
             self.job(id="simplify:3", source="simplify", company="FeedCo"),
             self.job(id="greenhouse:acme:4", title="Still open"),
         ], now)
-        raw_conn = psycopg.connect(TEST_URL)
-
-        class CountingConnection:
-            calls = 0
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc_info):
-                return raw_conn.__exit__(*exc_info)
-
-            def execute(self, *args, **kwargs):
-                self.calls += 1
-                return raw_conn.execute(*args, **kwargs)
-
-        counted = CountingConnection()
-        with patch.object(db, "connect", return_value=counted):
-            db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now)
-        self.assertEqual(counted.calls, 1)
+        db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now)
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id = %s",
+                                           ("greenhouse:acme:123",)).fetchone()[0])
+        db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
             rows = dict(conn.execute("select id, closed_at from public.jobs").fetchall())
-        self.assertEqual(rows["greenhouse:acme:123"], now)
+        self.assertEqual(rows["greenhouse:acme:123"], now + timedelta(hours=24))
         self.assertIsNone(rows["greenhouse:other:2"])
         self.assertIsNone(rows["simplify:3"])
         self.assertIsNone(rows["greenhouse:acme:4"])
+
+    def test_board_reappearance_resets_grace_and_failed_fetch_cannot_confirm(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        job = self.job()
+        db.upsert_jobs([job], now)
+        source = {"greenhouse:acme"}
+        db.close_missing_jobs(source, set(), now)
+        db.close_missing_jobs(source, {job["id"]}, now + timedelta(hours=20))
+        db.close_missing_jobs(source, set(), now + timedelta(hours=25))
+        db.close_missing_jobs(set(), set(), now + timedelta(hours=51))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()[0])
+        db.close_missing_jobs(source, set(), now + timedelta(hours=52))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertEqual(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()[0], now + timedelta(hours=52))
 
     def test_successful_feed_closes_missing_and_guards_large_drops(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)
