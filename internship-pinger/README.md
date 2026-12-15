@@ -19,8 +19,12 @@ or notification guarantee**.
 All targets default to branch `main`, a **20-minute queue/wait deadline** and a
 **30-minute running deadline**. Checks are independent: a newer success cannot
 hide a failed/cancelled/timed-out run, an older stuck run, a disabled workflow,
-or missing GitHub schedule events. A successful dispatch does not prove GitHub
-cron works. Failure runs are keyed by run ID **and attempt**. Completed `skipped`
+or an unhealthy primary schedule. A missing or late fallback GitHub cron is a
+Worker log warning, not a Discord incident, while dispatch succeeds, the workflow
+is enabled and a recent completion is healthy. The postings schedule still alerts.
+Only the original queued attempts of the three Dec 7 GitHub ghost runs listed in
+`GHOST_QUEUES` are ignored; remove those exceptions when GitHub clears them.
+Failure runs are keyed by run ID **and attempt**. Completed `skipped`
 and `neutral` runs are not failures: source-doctor's opt-in condition can
 legitimately skip it. Monitoring does not prove that variable is enabled.
 Website CI checks are **not hosting-provider deployment monitoring**.
@@ -105,6 +109,8 @@ cannot notify through a broken webhook or a stopped cron. `runScheduled()` retur
 scheduled handler remains compatible with a heartbeat wrapper around that call.
 
 ## Target configuration
+
+Deploys preserve dashboard variables (`keep_vars = true`). Review `TARGETS` before rollout: a two-workflow override will not monitor the four additional default workflows.
 
 `TARGETS` replaces defaults: comma-separated `owner/repo:workflow.yml` entries.
 If only legacy `REPO` is set, only its `watch.yml` is targeted and dispatched.

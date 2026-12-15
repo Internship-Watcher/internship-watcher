@@ -10,6 +10,13 @@ const DEFAULT_TARGETS = [
 ];
 const TARGET_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*:[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml$/;
 const HOUR = 60 * MINUTE;
+// GitHub reports these Dec 7 first attempts as queued but cannot cancel them.
+// Remove when GitHub clears them. Other old jobs and new attempts must still alert.
+const GHOST_QUEUES = new Set([
+  `${DEFAULT_REPO}:pipeline.yml:47900841441`,
+  `${DEFAULT_REPO}:pipeline.yml:47900093443`,
+  "avyukthNarra/internship-watcher-discord:watch.yml:47900093450",
+]);
 const HISTORY_MS = 24 * HOUR;
 const MAX_PAGES = 5;
 const IN_FLIGHT = ["queued", "in_progress", "waiting", "pending", "requested"];
@@ -94,12 +101,14 @@ async function checkTarget(target, headers, now, state) {
     key: `${prefix}/${kind}`, scope, message: `**${target.label}**: ${message}`, ...extra });
   const base = `https://api.github.com/repos/${target.repo}/actions/workflows/${target.workflow}`;
   for (const name of ["workflow-api", "runs-api", "dispatch"]) checked.add(`${prefix}/${name}`);
+  let enabled = false;
   // Workflow enabled state is independent of both run freshness and dispatch.
   try {
     const workflow = await github(base, headers);
     if (typeof workflow?.state !== "string") throw new Error("unknown workflow state");
     checked.add(`${prefix}/workflow`);
-    if (workflow.state !== "active") add("disabled", `workflow is ${workflow.state}`, `${prefix}/workflow`);
+    enabled = workflow.state === "active";
+    if (!enabled) add("disabled", `workflow is ${workflow.state}`, `${prefix}/workflow`);
   } catch (e) { monitorOk = false; add("workflow-api", e.message, `${prefix}/workflow-api`); }
   if (target.dispatch) {
     try {
@@ -128,11 +137,19 @@ async function checkTarget(target, headers, now, state) {
       else if (successAt === null) add("success-timestamp", "unknown successful completion timestamp");
       else if (now - successAt >= target.staleMs) add("freshness", `latest successful completion is ${Math.floor((now - successAt) / MINUTE)} minutes old`);
       const scheduleAt = schedules[0] ? timestamp(schedules[0].created_at, now) : null;
-      if (!schedules.length) add("schedule", "no schedule-triggered run found (dispatch does not prove GitHub cron works)");
-      else if (scheduleAt === null) add("schedule-timestamp", "unknown schedule timestamp");
-      else if (now - scheduleAt >= target.scheduleMinutes * MINUTE) add("schedule", `GitHub schedule is ${Math.floor((now - scheduleAt) / MINUTE)} minutes old`);
+      // The native cron is only a fallback for a healthy dispatched workflow.
+      // For monitor-only postings.yml, the native schedule is the primary trigger.
+      const fallback = target.dispatch && enabled && monitorOk && successAt !== null && now - successAt < target.staleMs;
+      if (schedules.length && scheduleAt === null) add("schedule-timestamp", "unknown schedule timestamp");
+      else if (!schedules.length || now - scheduleAt >= target.scheduleMinutes * MINUTE) {
+        const message = !schedules.length ? "no schedule-triggered run found"
+          : `GitHub schedule is ${Math.floor((now - scheduleAt) / MINUTE)} minutes old`;
+        if (fallback) console.warn(`[fallback schedule] ${target.label}: ${message}`);
+        else add("schedule", message);
+      }
     }
     for (const run of runs) {
+      if (run.status === "queued" && (run.run_attempt ?? 1) === 1 && GHOST_QUEUES.has(`${prefix}:${run.id}`)) continue;
       const id = `${run.id}:${run.run_attempt || 1}`;
       // Construct links rather than echo arbitrary response URLs into Discord.
       const link = `https://github.com/${target.repo}/actions/runs/${run.id}`;

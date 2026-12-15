@@ -448,3 +448,38 @@ test("a stalled heartbeat times out and the tick continues", async () => {
   assert.equal(result.monitorOk, true);
   assert.equal(signal.aborted, true);
 });
+
+test("late or absent fallback cron only warns during healthy dispatch; a dispatch outage escalates", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const h = harness();
+  h.runs = [run(1, { event: "workflow_dispatch" })];
+  assert.deepEqual((await h.tick()).problems, []);
+  h.schedule = [run(2, { created_at: new Date(BASE - 600 * MIN).toISOString() })];
+  assert.deepEqual((await h.tick(10)).problems, []);
+  assert.equal(warn.mock.calls.length, 2);
+  assert.equal(h.messages.length, 0);
+  h.dispatchStatus = 403;
+  await h.tick(11); await h.tick(21);
+  assert.ok(h.messages.some(m => m.includes("GitHub schedule")));
+  assert.ok(h.messages.some(m => m.includes("dispatch failed")));
+});
+
+test("monitor-only postings still alerts when its schedule disappears", async () => {
+  const h = harness({ TARGETS: "Internship-Watcher/internship-watcher:postings.yml", TARGET_CONFIG: "{}" });
+  h.schedule = [];
+  await h.tick(); await h.tick(10);
+  assert.ok(h.messages.some(m => m.includes("no schedule-triggered")));
+});
+
+test("only known ghost queues are excluded; other old runs and retries remain monitored", async () => {
+  for (const [target, ids] of [["Internship-Watcher/internship-watcher:pipeline.yml", [47900841441, 47900093443]],
+    ["avyukthNarra/internship-watcher-discord:watch.yml", [47900093450]]]) {
+    const h = harness({ TARGETS: target, TARGET_CONFIG: "{}", SOURCE_HEALTH_ENABLED: "false" });
+    const queued = { status: "queued", conclusion: null, created_at: "2026-12-07T19:20:13Z" };
+    h.runs.push(...ids.map(id => run(id, queued)));
+    assert.deepEqual((await h.tick()).problems, []);
+    h.runs.push(run(ids[0], { ...queued, run_attempt: 2 }), run(999, queued));
+    const { problems } = await h.tick(10);
+    assert.equal(problems.filter(p => p.includes("queued for")).length, 2);
+  }
+});
