@@ -8,12 +8,30 @@ import db
 
 
 class FeedClosureEligibilityTests(unittest.TestCase):
-    def test_jobright_missing_from_latest_window_remains_open(self):
-        # 100 of 101 previously open jobs remain in the rolling window, so the
-        # 50% guard alone would allow the older job to be closed.
-        with patch.object(db, "connect") as connect:
-            db.close_missing_feed_jobs({"jobright": {f"jobright:{i}" for i in range(100)}}, 0)
-            connect.assert_not_called()
+    def test_jobright_missing_waits_fourteen_days_and_reappearance_resets(self):
+        from datetime import datetime, timezone
+        from unittest.mock import MagicMock
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        conn = MagicMock()
+        conn.__enter__.return_value = conn
+        def run(stamp, state, present):
+            conn.reset_mock()
+            conn.execute.side_effect = [None, MagicMock(fetchone=lambda: (state,)),
+                [("jobright:old", now)], None, None]
+            with patch.object(db, "connect", return_value=conn):
+                db.close_missing_feed_jobs({"jobright": present}, stamp)
+            return [c for c in conn.execute.call_args_list if "set closed_at" in c.args[0]]
+        self.assertEqual(run(now.timestamp(), {}, {"jobright:current"}), [])
+        self.assertEqual(run(now.timestamp() + 13 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"}), [])
+        self.assertEqual(len(run(now.timestamp() + 14 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"})), 1)
+        self.assertEqual(run(now.timestamp() + 15 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:old"}), [])
+
+    def test_partial_jobright_repo_cannot_supply_closure_snapshot(self):
+        cfg = {"jobright": {"repos": ["one", "two"]}}
+        def rows(n):
+            return "\n".join(f"| **[Acme](https://acme.test)** | **[Intern](https://jobright.ai/jobs/info/{i:024x})** | Remote | x | Dec 01 |" for i in range(n))
+        with patch.object(watcher, "get_text", side_effect=[rows(100), rows(99)]):
+            self.assertIsNone(watcher.fetch_jobright(cfg).present_ids)
 
 
 class FeedClosingPipelineTests(unittest.TestCase):
