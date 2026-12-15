@@ -9,7 +9,7 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | A | **Website postings refresh has never run on GitHub.** The `posting_snapshot` is 34h old (published by hand Dec 13); it expires at 48h (~2 PM PT Dec 15), then pay/sponsorship filters turn off on the site. The 03:23 UTC schedule didn't fire. | **High, today** | Actions → "Refresh website postings" → Run workflow on `main`; add `postings.yml` to the Worker `TARGETS` so it's dispatched like the pipeline (GitHub cron is unreliable). |
 | B | **Dependabot alerts and secret scanning are off** on the public repo (both free). | Medium | Settings → Code security → enable Dependabot alerts + Secret scanning + Push protection. |
 | C | 2 ghost queued runs from Dec 7 still listed (can't be deleted; #34 ignores them). | Low | Optional: GitHub Support ticket. |
-| D | `sai-dev` is 14 commits behind `dev`; `status-page` (107) and `vansh-dedup` (103, 2 uncommitted files) are far behind. | Before next work | Sync `sai-dev` from `dev` (check `sai_docs` count stays 33); rebase/merge `dev` into the feature branches before resuming them. |
+| D | ~~`sai-dev` behind~~ synced with `main` Dec 14 night; `status-page` (107) and `vansh-dedup` (103, 2 uncommitted files) are far behind. | Before next work | Sync `sai-dev` from `dev` (check `sai_docs` count stays 33); rebase/merge `dev` into the feature branches before resuming them. |
 | E | Avy's merged branch `cleanup/remove-notion` still on GitHub. | Low | Avy deletes it. |
 | F | Jobright jobs never close (2,450 open and growing) because its feed is a rolling window. | Low/medium | Later: close Jobright jobs older than N days, or once they leave the window for long enough. |
 
@@ -21,6 +21,7 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | 2 | **Redeploy the Worker** from `main` so #45's compact alerts take effect | Avy | Code is on main; Cloudflare doesn't auto-deploy. Also put `TARGETS` in `internship-pinger/wrangler.toml` `[vars]` (or `keep_vars`) so a deploy doesn't wipe the dashboard value. |
 | 3 | All-clear works (confirmed by Sai). Polish alert text: reword "All clear: …: failure — link" to "Resolved: … recovered" | Sai (after limits reset) | Worker redeploy also brings #45 compact format. Consider Cloudflare auto-deploy from `main` (Settings → Build, root `internship-pinger`). |
 | 4 | Rotate the Discord bot token (lived in two repos) | Avy | Skip if the new DM bot replaces it soon. |
+| 5 | **PR #48 stricter planning guard** (blocks AGENTS.md, .vscode/, iCloud `* 2` copies too) → `dev`, then release `dev` → `main` | Avy reviews | Needs 1 approval (can't self-approve; auto-merge is off in repo settings). Squash into `dev`. |
 
 ## Follow-ups from merged PRs
 
