@@ -19,11 +19,11 @@
 3. Run `npm test`, `npm run lint`, `npx tsc --noEmit` and `npm run build` in `site/`. With a production preview running, run `npm run test:feed` against it. Check Google sign-in from a filtered URL, a save and reload, and For you with a test account before a public rollout.
 4. Review the next pipeline run after merge. The alert change takes effect when the Cloudflare Worker is deployed. Confirm the alert destination before deployment. No Worker deployment or production account writes were part of PR preparation.
 
-See [INTRN next steps](docs/next-steps.md) for the preview status, Discord pilot and release priorities.
+The preview status, Discord pilot and release priorities are in `avy_docs/next-steps.md` on the [`avy-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/avy-dev/avy_docs).
 
 ## Historical pipeline notes
 
-The pipeline notes below are from 2026-11-29. See `dbplan.md` for the original design.
+The pipeline notes below are from 2026-11-29. The original design is `avy_docs/dbplan.md` on the [`avy-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/avy-dev/avy_docs).
 
 ## Where things stand
 
