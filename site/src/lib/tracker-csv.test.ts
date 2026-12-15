@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { trackerCsv, type CsvRow } from './tracker-csv.ts';
 
-const HEADER = 'company,title,status,appliedAt,followUpOn,notes,url';
+const HEADER = 'company,title,status,appliedAt,followUpOn,notes,postingClosed,url';
 
 function makeRow(index: number, overrides: Partial<CsvRow> = {}): CsvRow {
   return {
@@ -13,6 +13,7 @@ function makeRow(index: number, overrides: Partial<CsvRow> = {}): CsvRow {
     appliedAt: '2026-01-01',
     followUpOn: '2026-01-15',
     notes: `Note ${index}`,
+    postingClosed: false,
     url: `https://example.com/jobs/${index}`,
     ...overrides,
   };
@@ -40,7 +41,7 @@ test('loads 250 ordered rows in pages of 100 with CRLF and no trailing newline',
     HEADER,
     ...allRows.map(
       (r) =>
-        `"${r.company}","${r.title}","${r.status}","${r.appliedAt ?? ''}","${r.followUpOn ?? ''}","${r.notes ?? ''}","${r.url}"`,
+        `"${r.company}","${r.title}","${r.status}","${r.appliedAt ?? ''}","${r.followUpOn ?? ''}","${r.notes ?? ''}","false","${r.url}"`,
     ),
   ];
 
@@ -83,7 +84,7 @@ test('allows shorter nonempty intermediate and final pages', async () => {
     HEADER,
     ...allRows.map(
       (r) =>
-        `"${r.company}","${r.title}","${r.status}","${r.appliedAt ?? ''}","${r.followUpOn ?? ''}","${r.notes ?? ''}","${r.url}"`,
+        `"${r.company}","${r.title}","${r.status}","${r.appliedAt ?? ''}","${r.followUpOn ?? ''}","${r.notes ?? ''}","false","${r.url}"`,
     ),
   ].join('\r\n');
 
@@ -99,6 +100,7 @@ test('quotes every value, doubles embedded quotes, preserves newlines, and rende
     appliedAt: null,
     followUpOn: null,
     notes: 'line1\n"line2"\r\nline3',
+    postingClosed: true,
     url: '',
   };
 
@@ -106,7 +108,7 @@ test('quotes every value, doubles embedded quotes, preserves newlines, and rende
 
   assert.equal(
     csv,
-    `${HEADER}\r\n"Acme, ""Inc.""","Senior ""Dev""","active","","","line1\n""line2""\r\nline3",""`,
+    `${HEADER}\r\n"Acme, ""Inc.""","Senior ""Dev""","active","","","line1\n""line2""\r\nline3","true",""`,
   );
 });
 
@@ -120,6 +122,7 @@ test('prefixes apostrophe only before values starting with optional whitespace f
       appliedAt: '@SUM',
       followUpOn: '  \t=1+1',
       notes: ' \n+2',
+      postingClosed: false,
       url: '  -https://example.com',
     },
     {
@@ -130,6 +133,7 @@ test('prefixes apostrophe only before values starting with optional whitespace f
       appliedAt: null,
       followUpOn: '',
       notes: "'already",
+      postingClosed: false,
       url: 'https://user@example.com/a+b-c=1',
     },
   ];
@@ -138,8 +142,8 @@ test('prefixes apostrophe only before values starting with optional whitespace f
 
   const expected = [
     HEADER,
-    `"'=CMD()","'+1+2","'-danger","'@SUM","'  \t=1+1","' \n+2","'  -https://example.com"`,
-    `"' @mention","  safe text","a=b+c-d@e","","","'already","https://user@example.com/a+b-c=1"`,
+    `"'=CMD()","'+1+2","'-danger","'@SUM","'  \t=1+1","' \n+2","false","'  -https://example.com"`,
+    `"' @mention","  safe text","a=b+c-d@e","","","'already","false","https://user@example.com/a+b-c=1"`,
   ].join('\r\n');
 
   assert.equal(csv, expected);
