@@ -470,7 +470,8 @@ test("postings dispatches every twelve hours, including across restarts", async 
   assert.equal(h.requests.filter(u => u.includes("/dispatches")).length, 2);
 });
 
-test("public status reports safe persisted run state without invoking GitHub", async () => {
+test("public status reports safe persisted run state without invoking GitHub", async (t) => {
+  t.mock.method(Date, "now", () => BASE);
   const h = harness({ GH_PAT: "secret-token", SOURCE_HEALTH_ENABLED: "false" });
   await h.tick();
   const count = h.requests.length;
@@ -524,4 +525,20 @@ test("alerts are compact: no link preview cards and no internal event line", asy
     assert.doesNotMatch(body.content, /\nEvent:/);
     assert.match(body.content, /https:\/\/github\.com\/.+\/actions\/runs\/2/);
   }
+});
+
+test("public status distinguishes missing, stale, failed and unavailable checks", async (t) => {
+  let now = BASE;
+  t.mock.method(Date, "now", () => now);
+  const h = harness({ SOURCE_HEALTH_ENABLED: "false" });
+  const status = async () => (await (await worker.fetch(new Request("https://monitor.test/status.json"), h.env)).json()).components[0];
+  assert.equal((await status()).state, "unknown");
+  h.runs = [run(1, { conclusion: "failure" })];
+  await h.tick();
+  assert.equal((await status()).state, "outage");
+  h.fresh(10); await h.tick(10);
+  now = BASE + 41 * MIN;
+  assert.equal((await status()).state, "unknown");
+  h.apiStatus = 503; await h.tick(50); now = BASE + 50 * MIN;
+  assert.equal((await status()).state, "unknown");
 });
