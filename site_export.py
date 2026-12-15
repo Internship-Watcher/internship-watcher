@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from job_utils import canonical_url, clean_job, job_identity, preference_matches
-from project_config import DEFAULT_SITE_EXPORT_DAYS
+from project_config import DEFAULT_SITE_EXPORT_DAYS, is_excluded_top
 
 MAX_SITE_EXPORT_JOBS = 5000
 EXPORT_FIELDS = frozenset({
@@ -76,6 +76,8 @@ def _public_url(value):
 
 
 def _top_job(job, cfg):
+    if is_excluded_top(str(job.get("company", "")), cfg):
+        return False
     job_id = str(job.get("id", ""))
     source = job_id.split(":", 1)[0].lower()
     if source in {"greenhouse", "lever", "ashby", "simplify"} and not job.get("via_category"):

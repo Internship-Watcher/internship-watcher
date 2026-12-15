@@ -147,3 +147,49 @@ def notifications_enabled(cfg, environ=None):
 def follow_up_days(cfg, user_id):
     return cfg.get("profiles", {}).get(user_id, {}).get(
         "follow_up_days", cfg.get("follow_up_days", DEFAULT_FOLLOW_UP_DAYS))
+
+
+_CORPORATE_SUFFIXES = {"inc", "llc", "ltd", "co", "corp", "corporation", "company", "international"}
+
+
+def _company_key(name):
+    words = re.sub(r"\([^)]*\)", " ", str(name).lower())
+    words = re.sub(r"[^a-z0-9&]+", " ", words).split()
+    while len(words) > 1 and words[-1] in _CORPORATE_SUFFIXES:
+        words.pop()
+    return " ".join(words)
+
+
+def _same_company(keyword, name):
+    """Config-to-config match: a keyword and a company name, either one a longer form."""
+    keyword, name = keyword.lower().strip(), name.lower().strip()
+    short, long_ = sorted((keyword, name), key=len)
+    return bool(short) and (long_ == short or long_.startswith(short + " "))
+
+
+def _job_company_matches(company, name):
+    """A job's company is a configured company: same name after dropping corporate
+    suffixes, or a longer form of a multi-word name ("Booz Allen" -> "Booz Allen
+    Hamilton"). Never the reverse, so "Sierra" is not "Sierra Nevada Corporation"."""
+    company, name = _company_key(company), _company_key(name)
+    if not company or not name:
+        return False
+    return company == name or (" " in name and company.startswith(name + " "))
+
+
+def _top_false_names(cfg):
+    return [str(c.get("name", "")) for c in cfg.get("companies", []) if not c.get("top", True)]
+
+
+def is_excluded_top(name, cfg):
+    """True when a job's company `name` is a configured `"top": false` company."""
+    return any(_job_company_matches(name, n) for n in _top_false_names(cfg))
+
+
+def default_top_names(cfg):
+    """Names for the default top-company list: `top: false` wins over keyword matches."""
+    excluded = _top_false_names(cfg)
+    names = [c["name"] for c in cfg.get("companies", []) if c.get("top", True)]
+    names.extend(k for k in cfg.get("simplify", {}).get("company_keywords", [])
+                 if not any(_same_company(k, n) for n in excluded))
+    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
