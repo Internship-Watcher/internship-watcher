@@ -1,7 +1,8 @@
 """Build and format scan health without performing network or state writes."""
 
 SOURCE_ALERT_AFTER = 5 * 3600
-# One dead board gets a GitHub issue, not a failed run. Either limit counts as a broad outage.
+LAPTOP_RESULTS_ALERT_AFTER = 12 * 3600
+# Individual failures are monitored separately, not necessarily failed runs. Either limit counts as a broad outage.
 MAX_STALE_SOURCES = 5
 BROAD_OUTAGE_FRACTION = 0.10  # stale share of sources that counts as an outage
 
@@ -10,7 +11,28 @@ def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
                  pending_deliveries, sync_error, dead_deliveries=0):
     sources = {url: dict(record) for url, record in sources.items()}
     for url, source in sources.items():
-        if source.get("ok"):
+        unavailable_since = source.get("laptop_unavailable_since")
+        if unavailable_since is not None:
+            source["ok"] = False
+            if now - unavailable_since >= LAPTOP_RESULTS_ALERT_AFTER:
+                source.pop("skipped", None)
+                source["alert_only"] = True
+                source["failing_since"] = unavailable_since
+            else:
+                source["skipped"] = True
+        # Expected hourly throttling is not downtime. Other skipped boards
+        # (blocked or absent from laptop results) still need individual monitoring,
+        # without turning a partial outage into a failed pipeline run.
+        if source.get("skipped") and source.get("error") != "Workday hourly throttle":
+            source["unavailable_since"] = (source.get("unavailable_since")
+                                           or previous_sources.get(url, {}).get("unavailable_since") or now)
+        elif source.get("ok"):
+            source.pop("unavailable_since", None)
+        if source.get("skipped"):
+            source.pop("failing_since", None)
+            if previous_sources.get(url, {}).get("issue"):
+                source["issue"] = previous_sources[url]["issue"]
+        elif source.get("ok"):
             # Fetchers copy the previous record, so drop outage fields on recovery.
             source.pop("failing_since", None)
             source.pop("issue", None)
@@ -19,13 +41,15 @@ def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
             source["failing_since"] = source.get("failing_since") or previous.get("failing_since") or now
             if previous.get("issue"):
                 source["issue"] = previous["issue"]
-    failures = sum(not source.get("ok") for source in sources.values())
-    stale = sum(not source.get("ok") and now - source["failing_since"] >= SOURCE_ALERT_AFTER
+    failures = sum(not source.get("ok") and not source.get("skipped") for source in sources.values())
+    skipped = sum(bool(source.get("skipped")) for source in sources.values())
+    stale = sum(not source.get("ok") and not source.get("skipped") and now - source["failing_since"] >= SOURCE_ALERT_AFTER
                 for source in sources.values())
     return {
         "last_completed_scan": now,
         "sources": sources,
-        "successful_sources": len(sources) - failures,
+        "successful_sources": len(sources) - failures - skipped,
+        "skipped_sources": skipped,
         "failed_sources": failures,
         "stale_failed_sources": stale,
         "matching_jobs": matching_jobs,
@@ -44,7 +68,9 @@ def health_summary(health):
         f"{', parked: ' + str(health['dead_deliveries']) if health.get('dead_deliveries') else ''}; sync: {health['sync_error'] or 'OK'}"
     ]
     for url, source in sorted(health["sources"].items()):
-        if not source.get("ok"):
+        if source.get("skipped"):
+            lines.append(f"- {url}: skipped ({source.get('error')})")
+        elif not source.get("ok"):
             hours = (health["last_completed_scan"] - source["failing_since"]) / 3600
             lines.append(f"- {url}: {source.get('error')} for {hours:.1f}h")
     return "\n".join(lines)
@@ -54,6 +80,12 @@ def health_exit_code(health):
     """Stale sources are tracked as issues and shown in the summary; a broad outage
     (more than MAX_STALE_SOURCES, or BROAD_OUTAGE_FRACTION of sources), stuck
     deliveries, or a sync error fail the run."""
-    stale, total = health["stale_failed_sources"], health["successful_sources"] + health["failed_sources"]
+    alert_only = [source for source in health["sources"].values() if source.get("alert_only")]
+    stale = health["stale_failed_sources"] - sum(
+        not source.get("ok") and not source.get("skipped")
+        and health["last_completed_scan"] - source.get("failing_since", health["last_completed_scan"]) >= SOURCE_ALERT_AFTER
+        for source in alert_only
+    )
+    total = health["successful_sources"] + health["failed_sources"] - len(alert_only)
     broad_outage = stale > MAX_STALE_SOURCES or (bool(total) and stale / total >= BROAD_OUTAGE_FRACTION)
     return int(broad_outage or bool(health["sync_error"] or health["pending_deliveries"]))

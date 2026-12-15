@@ -128,6 +128,67 @@ class JobsDatabaseTests(unittest.TestCase):
         self.assertIsNone(rows["simplify:3"])
         self.assertIsNone(rows["greenhouse:acme:4"])
 
+    def test_successful_feed_closes_missing_and_guards_large_drops(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        jobs = [self.job(id=f"simplify:{i}", source="simplify") for i in range(4)]
+        db.upsert_jobs(jobs, now)
+        db.close_missing_feed_jobs({"simplify": {"simplify:0"}}, now)
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
+        db.close_missing_feed_jobs({"simplify": set()}, now)
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
+        partial = {"simplify": {"simplify:0", "simplify:1"}}
+        db.close_missing_feed_jobs(partial, now)
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=23, minutes=59))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=24))
+        with psycopg.connect(TEST_URL) as conn:
+            closed = {row[0] for row in conn.execute("select id from public.jobs where closed_at is not null")}
+        self.assertEqual(closed, {"simplify:2", "simplify:3"})
+
+    def test_reappearance_resets_grace_and_failed_fetch_cannot_confirm(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        ids = {"vanshb03:1", "vanshb03:2"}
+        db.upsert_jobs([self.job(id=i, source="vanshb03") for i in ids], now)
+        partial = {"vanshb03": {"vanshb03:1"}}
+        db.close_missing_feed_jobs(partial, now)
+        db.close_missing_feed_jobs({"vanshb03": ids}, now + timedelta(hours=20))
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=25))
+        db.close_missing_feed_jobs({}, now + timedelta(hours=51))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchone()[0])
+        db.close_missing_feed_jobs(partial, now + timedelta(hours=52))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNotNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchone()[0])
+
+    def test_raw_presence_keeps_old_and_filtered_jobs_and_only_closes_explicit_inactive_immediately(self):
+        import time
+        import watcher
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        ids = ("old", "filtered", "removed", "inactive")
+        db.upsert_jobs([self.job(id=f"simplify:{i}", source="simplify") for i in ids], now)
+        raw = [
+            {"id": "old", "active": True, "date_posted": time.time() - 30 * 86400},
+            {"id": "filtered", "active": True, "title": "Marketing", "date_posted": time.time()},
+            {"id": "inactive", "active": False},
+        ]
+        cfg = {"simplify": {"enabled": True, "url": "feed", "max_age_days": 14},
+               "include_keywords": ["software"]}
+        def fetch(*args, **kwargs):
+            watcher.SOURCE_HEALTH["feed"] = {"ok": True}
+            return raw
+        watcher.SOURCE_HEALTH.clear()
+        self.addCleanup(watcher.SOURCE_HEALTH.clear)
+        with patch.object(watcher, "source_items", side_effect=fetch):
+            result = watcher.discover(cfg)
+        self.assertEqual(result, [])
+        db.close_missing_feed_jobs(result.feed_present_ids, now, result.feed_inactive_ids)
+        with psycopg.connect(TEST_URL) as conn:
+            closed = {row[0] for row in conn.execute("select id from public.jobs where closed_at is not null")}
+        self.assertEqual(closed, {"simplify:inactive"})
+
     def test_default_top_company_sync_replaces_table(self):
         db.sync_default_top_companies({
             "companies": [{"name": "Acme"}, {"name": "Beta"}],
@@ -155,3 +216,50 @@ class JobsDatabaseTests(unittest.TestCase):
         self.assertEqual(state_db.load_health(), {})
         state_db.save_health(health)
         self.assertEqual(state_db.load_health(), health)
+
+
+@unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
+class WorkdayResultsDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1]
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("drop schema if exists public cascade")
+            conn.execute("create schema public")
+            conn.execute("drop schema if exists auth cascade")
+            conn.execute("drop role if exists anon")
+            conn.execute("drop role if exists authenticated")
+            conn.execute("drop role if exists service_role")
+            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
+            for name in ("20261126000000_init.sql", "20261129000000_workday_results.sql"):
+                conn.execute((root / "supabase/migrations" / name).read_text())
+
+    def results(self):
+        board = "nvidia/NVIDIAExternalCareerSite/wd5"
+        path = "/job/US-CA-Santa-Clara/Software-Intern_JR1"
+        return board, {"schema": 1, "fetched_at": datetime.now(timezone.utc).isoformat(), "boards": {board: {
+            "ok": True, "error": None, "jobs": [{
+                "id": f"workday:{board}:{path}", "title": "Software Intern", "location": "Santa Clara, CA",
+                "url": f"https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite{path}",
+                "posted_date": None}]}}}
+
+    def test_round_trip_and_freshness(self):
+        import workday_results
+        board, data = self.results()
+        workday_results.write_results_db(TEST_URL, data)
+        self.assertEqual(workday_results.read_results_db(TEST_URL, [board])["boards"][board]["jobs"][0]["title"],
+                         "Software Intern")
+        with self.assertRaises(ValueError):
+            workday_results.read_results_db(TEST_URL, [board], now=datetime.now(timezone.utc) + timedelta(hours=4))
+
+    def test_laptop_role_can_only_touch_workday_results(self):
+        import workday_results
+        board, data = self.results()
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("set role workday_laptop")
+            conn.execute("insert into public.workday_results (id, fetched_at, data) values (1, now(), '{}')")
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("select count(*) from public.jobs")
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("select count(*) from public.state_docs")
+            with self.assertRaises(psycopg.Error):
+                conn.execute("delete from public.workday_results")

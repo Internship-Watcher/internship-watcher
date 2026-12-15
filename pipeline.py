@@ -1,22 +1,71 @@
 #!/usr/bin/env python3
 """Fetch matching internships and synchronize them to Supabase."""
 import json
+import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import requests
 
 import db
 import state_db
 import watcher
+import workday_results
 from source_health import build_health, health_exit_code
 
 
 CONFIG_PATH = Path(__file__).with_name("config.json")
 
 
+def publish_monitor_health(health):
+    """Send only source status/timestamps, never jobs, error bodies or credentials.
+
+    Unconfigured local runs keep working. Partial configuration or failed delivery
+    is a pipeline failure; the Worker also detects absence of fresh snapshots.
+    """
+    url = os.environ.get("PIPELINE_HEALTH_URL", "")
+    token = os.environ.get("PIPELINE_HEALTH_TOKEN", "")
+    if not url and not token:
+        return True
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        print("Monitor health handoff URL is invalid.", file=sys.stderr)
+        return False
+    if not url or not token or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        print("Monitor health handoff is not configured correctly (HTTPS URL and token required).", file=sys.stderr)
+        return False
+    fields = ("ok", "skipped", "failing_since", "laptop_unavailable_since", "unavailable_since")
+    payload = {
+        "last_completed_scan": health.get("last_completed_scan"),
+        "sources": {source: {key: record[key] for key in fields if key in record}
+                    for source, record in health.get("sources", {}).items()},
+    }
+    for attempt in range(3):
+        try:
+            response = requests.post(url, json=payload, headers={"Authorization": f"Bearer {token}"},
+                                     timeout=20, allow_redirects=False)
+            # An older concurrent scan cannot replace a newer snapshot.
+            if 200 <= response.status_code < 300 or response.status_code == 409:
+                return True
+        except (requests.RequestException, OSError):
+            pass  # Exception strings can contain the URL or authentication details.
+        if attempt < 2:
+            time.sleep(2 ** attempt)
+    print("Monitor health handoff failed after 3 attempts.", file=sys.stderr)
+    return False
+
+
 def main():
     cfg = json.loads(CONFIG_PATH.read_text())
     watcher.validate_config(cfg)
+
+    if cfg.get("workday_source") == "laptop":
+        # Workday is fetched by the laptop (GitHub runners are blocked) and read from Supabase.
+        watcher.WORKDAY_RESULTS_LOADER = lambda boards: workday_results.read_results_db(
+            os.environ["DATABASE_URL"], boards)
 
     previous_health = state_db.load_health()
     previous_sources = previous_health.get("sources", {})
@@ -32,6 +81,9 @@ def main():
 
     try:
         db.sync_default_top_companies(cfg)
+        feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
+        # Count prior open rows before upserting the current snapshot.
+        db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}))
         new_ids = db.upsert_jobs(all_jobs, now)
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {
@@ -41,11 +93,18 @@ def main():
                 and watcher.SOURCE_HEALTH.get(
                     watcher.board_url(company["ats"], watcher.company_board(company)), {}
                 ).get("ok")
+                and not watcher.SOURCE_HEALTH.get(
+                    watcher.board_url(company["ats"], watcher.company_board(company)), {}
+                ).get("truncated")
                 for company in cfg.get("companies", [])
             )
         }
         board_seen_ids = {job["id"] for board in boards.values() for job in board}
         db.close_missing_jobs(board_sources_ok, board_seen_ids, now)
+        removed = {job_id for job_id, status in getattr(all_jobs, "workday_checks", {}).items()
+                   if status == "removed"}
+        if removed:
+            db.close_confirmed_workday_jobs(removed, board_seen_ids, now, all_jobs.workday_checked_at)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
@@ -60,7 +119,10 @@ def main():
         sync_error=None,
     )
     source_records = {
-        url: {key: record[key] for key in ("ok", "error", "failing_since") if key in record}
+        # skipped/last_attempt/retry_at keep the Workday hourly throttle and block cooldown working.
+        url: {key: record[key] for key in ("ok", "error", "failing_since", "skipped", "last_attempt", "retry_at",
+                                           "laptop_unavailable_since", "alert_only", "unavailable_since", "truncated")
+              if key in record}
         for url, record in health["sources"].items()
     }
     health_doc = {
@@ -84,9 +146,12 @@ def main():
         f"({health['stale_failed_sources']} stale); database sync OK."
     )
     for url, record in sorted(source_records.items()):
-        if not record.get("ok"):
+        if record.get("skipped"):
+            print(f"  SKIPPED: {url} — {record.get('error', 'skipped')}")
+        elif not record.get("ok"):
             print(f"  FAILED: {url} — {record.get('error', 'unknown error')}")
-    return health_exit_code(health)
+    monitor_ok = publish_monitor_health(health_doc)
+    return health_exit_code(health) or int(not monitor_ok)
 
 
 if __name__ == "__main__":

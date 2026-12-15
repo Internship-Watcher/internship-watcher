@@ -5,6 +5,15 @@ export type ApplicationStatus = "saved" | "applied" | "interviewing" | "offer" |
 export type Database = {
   public: {
     Tables: {
+      recommendation_dismissals: {
+        Row: { user_id: string; identity: string };
+        Insert: { user_id: string; identity: string };
+        Update: never; Relationships: [];
+      };
+      posting_snapshot: {
+        Row: { id: boolean; generated_ms: number; payload: Json };
+        Insert: never; Update: never; Relationships: [];
+      };
       jobs: {
         Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; closed_at: string | null };
         Insert: { id: string; identity: string; company: string; title: string; location?: string; url: string; terms?: string[]; source: string; category?: string | null; first_seen?: string; last_seen?: string; closed_at?: string | null };
@@ -38,6 +47,7 @@ export type Database = {
     };
     Views: {
       user_top_companies: { Row: { user_id: string; company: string }; Relationships: [] };
+      feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string }; Relationships: [] };
     };
     Functions: {
       top_jobs: {

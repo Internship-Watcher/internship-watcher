@@ -4,7 +4,7 @@
 
 This repository runs a website data pipeline. `pipeline.py` uses `watcher.discover()` to read configured company boards and feeds, then syncs jobs and source health to Supabase. The GitHub `*/10` schedule is best effort and must not be documented as a ten-minute guarantee. The Discord bot lives in the separate legacy repository `avyukthNarra/internship-watcher-discord`.
 
-The `internship-pinger` Cloudflare Worker code remains in this repository for the legacy Discord bot. It is separate from the Supabase pipeline; do not assume its current `watch.yml` target is part of this repo's deployment.
+The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` and the legacy Discord bot's `watch.yml` (`internship-watcher-discord`) every 10 minutes, and alerts on failed or stale runs for each. GitHub's `schedule:` trigger is only a best-effort fallback. Targets are configurable with `TARGETS`; check what is deployed before assuming the Worker is live.
 
 ## Architecture facts
 
@@ -15,6 +15,10 @@ The `internship-pinger` Cloudflare Worker code remains in this repository for th
 - `job_utils.py` canonicalizes URLs while preserving meaningful query parameters. Exact job identities persist. Cross-source fuzzy fingerprints expire after `dedup_days` (default 30). Legacy `norm:` entries in state are ignored for matching, not removed.
 - `health.json` in `state_docs` records the last completed scan, source counts, and per-source ok/error status. The pipeline exits nonzero for a broad source outage or database error.
 - The legacy Discord bot retains its own delivery, message, and Notion state in its separate repository. Those files are not part of this pipeline.
+- GitHub runners are blocked by Workday's Cloudflare (HTTP 429), so the laptop is the only Workday fetch path: `workday_fetch.py --db` writes `public.workday_results` in Supabase through the restricted `workday_laptop` role, and `pipeline.py` reads it when `config.json` sets `"workday_source": "laptop"`. Never commit that role's password. `--out` (local file) and `--dry-run` remain available for debugging; the git results repo / `--push` handoff and `WORKDAY_RESULTS` override are removed.
+- Capped Workday boards close only on laptop detail confirmation (Workday JSON 403/S22 or 404/S21); unknown/blocked checks never close. The restricted laptop role reads open IDs from `public.workday_check_candidates` (migration `20261214000400`) and probes at most 50 per run, rotating via ignored local `laptop/.workday_checks.json`. Uncapped-board closure is unchanged. Update the pipeline reader before the laptop; the laptop rollout steps are in `sai_docs/09-workday-laptop.md` on the [`sai-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai-dev/sai_docs) (Sai's working docs, not on main).
+- A Workday board belongs in config only if its site has relevant internships missing from the feeds; re-measure before adding one.
+- Company entries may set `"top": false`: the board is read for coverage, keeps only titles matching an `alert_channels` role keyword, and is excluded from the default top-company list.
 - Notion upserts query existing rows by canonical job identity, including legacy rows, so existing history does not need a reseed migration. Previously stripped URLs are not automatically repairable.
 - Applied-link parsing may fetch HTML metadata after trying ATS APIs. Do not claim that the project never fetches HTML.
 - Notion pin and applied-link collection is separate from delivery; preserve the queue/cursor checkpoints when changing these helpers. Notion retry errors are recorded only when a request finally fails; ambiguous creates are not blindly retried.
@@ -22,9 +26,16 @@ The `internship-pinger` Cloudflare Worker code remains in this repository for th
 - `PERSONAL_WEBHOOKS_JSON` is a GitHub secret containing a JSON mapping from `DISCORD_WEBHOOK_*` variable names to URLs. The workflow imports it into the environment before running the watcher; `profile.webhook_env` must use that prefix. Keep examples redacted and do not add workflow changes for ordinary profile configuration.
 - A webhook timeout can represent an accepted Discord request, so duplicate Discord posts remain possible. Do not claim exactly-once delivery. Existing Notion-row scans reduce duplicates.
 
+## Branches and planning docs
+
+- `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` and `planning-docs` checks).
+- Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
+- Planning and research docs live only on the owner's dev branch: `sai_docs/` on `sai-dev`, `avy_docs/` on `avy-dev`. Never add them to `dev` or `main`; the `planning-docs` check fails any PR that adds or changes a top-level `*_docs/` folder. Promote work to `dev` from a branch with the `*_docs/` folder removed.
+- Docs on `dev`/`main` may only point to planning docs on the owner's dev branch (for example "`avy_docs/dbplan.md` on `avy-dev`"), not copy them.
+
 ## Deployment facts
 
-- This repository is `github.com/avyukthNarra/-internship-watcher` (public, including the leading `-`). Its `.github/workflows/pipeline.yml` runs `pipeline.py` every 10 minutes on a best-effort schedule and writes to Supabase project `mkphndqkihjanumsyrli`.
+- This repository is `github.com/Internship-Watcher/internship-watcher` (public; moved on 2026-12-14 from `avyukthNarra/-internship-watcher`, which now redirects for web and git but not for workflow dispatches). Its `.github/workflows/pipeline.yml` runs `pipeline.py` every 10 minutes on a best-effort schedule and writes to Supabase project `mkphndqkihjanumsyrli`.
 - The Discord bot runs from `github.com/avyukthNarra/internship-watcher-discord`, the legacy bot repository.
 - `DATABASE_URL` is a secret in this repository's GitHub `production` environment. Do not print or commit its value.
 
