@@ -7,13 +7,13 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | # | Finding | Urgency | Action |
 |---|---|---|---|
 | A | **Website postings refresh has never run on GitHub.** The `posting_snapshot` is 34h old (published by hand Dec 13); it expires at 48h (~2 PM PT Dec 15), then pay/sponsorship filters turn off on the site. The 03:23 UTC schedule didn't fire. | **High** | ~~Run on `main`~~ done Dec 15 03:59 UTC (success). Still: add `postings.yml` to the Worker `TARGETS` so it's dispatched like the pipeline (GitHub cron is unreliable). |
-| B | **Dependabot alerts and secret scanning are off** on the public repo (both free). | Medium | Settings → Code security → enable Dependabot alerts + Secret scanning + Push protection. |
+| B | ~~Dependabot/secret scanning off~~ **on since Dec 15.** on the public repo (both free). | Medium | Settings → Code security → enable Dependabot alerts + Secret scanning + Push protection. |
 | C | 2 ghost queued runs from Dec 7 still listed (can't be deleted; #34 ignores them). | Low | Optional: GitHub Support ticket. |
 | D | ~~`sai-dev` behind~~ synced with `main` Dec 14 night; `status-page` (107) and `vansh-dedup` (103, 2 uncommitted files) are far behind. | Before next work | Sync `sai-dev` from `dev` (check `sai_docs` count stays 33); rebase/merge `dev` into the feature branches before resuming them. |
 | E | Avy's merged branch `cleanup/remove-notion` still on GitHub. | Low | Avy deletes it. |
-| F | Jobright jobs never close (2,450 open and growing) because its feed is a rolling window. | Low/medium | Later: close Jobright jobs older than N days, or once they leave the window for long enough. |
+| F | ~~Jobright never closes~~ handled in PR #50 (time rule) + laptop page check planned. Was: Jobright jobs never close (2,450 open and growing) because its feed is a rolling window. | Low/medium | Later: close Jobright jobs older than N days, or once they leave the window for long enough. |
 
-## Done tonight on `sai-dev` (local, not pushed; needs a `dev` PR with `sai_docs` stripped)
+## Done Dec 14–15 night on `sai-dev` (promoted in PR #50 → `dev`, awaiting Avy)
 
 - Duplicates: vansh shortlinks resolved to real URLs (Freehand astra). Live: 319 duplicate sets now merge exactly (fuzzy missed 179). New migration `20261214000500_vansh_feed_dedup.sql`; the view was 13–27s at 3x prod rows, fixed to ~0.2s.
 - Company boards: 24h + second-snapshot rule before closing (#36 follow-up done).
@@ -39,7 +39,7 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | From | Follow-up |
 |---|---|
 | #36 | Spot-check a few closed feed jobs after 24h (open SimplifyJobs went 1,215 → 969, vanshb03 722 → 623). |
-| #34 / status page | The Worker has no public `GET /status.json` yet; the status page needs it (contract in `status-page/README.md` on branch `status-page`). |
+| #34 / status page | ~~No `/status.json`~~ added in PR #50 (needs Worker redeploy). Old note: the status page needs it (contract in `status-page/README.md` on branch `status-page`). |
 | #35 | Nothing to do; watch the laptop log for "detail checks: N removed" when a job drops off a capped board. |
 | Board audit | Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks. |
 
@@ -53,7 +53,7 @@ Squash-merge, then the release `dev` → `main`. After `main`:
 
 ### 1. Job lists: what's still wrong (from live data Dec 15)
 **User-facing**
-- **Non-tech roles leak in.** SimplifyJobs files retail roles under "AI/ML/Data" (e.g. Tiffany & Co. "Retail Performance Intern", "Global Retail Client Experience Intern"), and the site falls back to that column when the title matches no rule. Fix: a title exclude list (retail, store, merchandis*, marketing-only, sales associate…) in the pipeline (`category_exclude`/a new `title_exclude`), measured on live data first. Worker: Codex terra.
+- ~~**Non-tech roles leak in.** SimplifyJobs files retail roles under "AI/ML/Data" (e.g. Tiffa…~~ done Dec 15 (`title_exclude`, in PR #50).
 - **Categories are guesses.** Only Simplify rows carry a category (833 of 5,536); boards, Workday, vansh and Jobright have none, and the site infers from titles (`site/src/lib/classify.ts`). Option: store an inferred category in the pipeline so filters and counts agree. Medium task.
 - **Duplicates visible until PR #50 + the migration ship** (e.g. Tiffany "Digital Product Analytics Intern" twice).
 - **Stale Jobright rows** (2,293 out of the feed) stay open until #50 ships + 14 days.
@@ -69,7 +69,7 @@ Squash-merge, then the release `dev` → `main`. After `main`:
 **Owner/pipeline**
 - Spot-check closed jobs after the new rules: board jobs after 24h, Jobright after 14 days.
 - Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks.
-- Dependabot alerts + secret scanning off (B); ghost queued runs (C).
+- ~~Dependabot alerts + secret scanning off (B); ghost queued runs (C).…~~ Dependabot alerts, secret scanning and push protection on Dec 15; 4 dev-only alerts fixed in PR #50. Ghost runs (C) still listed.
 - Repo on `~/Desktop` (iCloud `* 2` duplicates; the guard now blocks them from PRs).
 
 ### 2. Status + analytics site (Sai's own, on Vercel; not Umami)
