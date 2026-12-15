@@ -122,6 +122,24 @@ def close_missing_jobs(board_sources_ok, seen_ids, now):
         )
 
 
+def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
+    """Close only explicitly removed IDs, never a whole capped board.
+
+    A newer sighting/reopening or a listing in this snapshot wins over a probe.
+    checked_at is the start of the laptop scan, not the pipeline read time.
+    """
+    ids = sorted(set(removed_ids) - set(seen_ids))
+    if not ids or checked_at is None:
+        return
+    with connect() as conn:
+        conn.execute(
+            """update public.jobs set closed_at = %s
+               where id = any(%s::text[]) and id like 'workday:%%'
+                 and closed_at is null and last_seen < %s::timestamptz""",
+            (_timestamp(now), ids, checked_at),
+        )
+
+
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
 # Jobright publishes a rolling recent window, not a complete active listing.

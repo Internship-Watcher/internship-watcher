@@ -25,6 +25,8 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
     if (inFlight) return inFlight;
     if (now() < retryAt) return Promise.reject(lastError ?? new Error("Public feed refresh is cooling down"));
     const request = load().then((next) => {
+      // An empty refresh over good data means a broken upstream, not 45 quiet days: keep serving what we have.
+      if (snapshot?.jobs.length && !next.jobs.length) throw new Error("Public feed refresh returned no jobs");
       snapshot = next;
       loadedAt = now();
       lastError = undefined;
@@ -41,17 +43,21 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
     return request;
   };
 
-  return async function publicFeed(): Promise<PublicFeedSnapshot> {
+  async function publicFeed(): Promise<PublicFeedSnapshot> {
     const age = snapshot ? now() - loadedAt : Infinity;
     if (snapshot && age < FRESH_MS) return snapshot;
     if (snapshot && age <= MAX_STALE_MS) {
       if (!inFlight && now() >= retryAt) void refresh().catch(() => {});
       return snapshot;
     }
+    // Past the stale window, still prefer the last good data over an error page; only a cold start can fail.
+    if (snapshot) return (inFlight ?? (now() < retryAt ? Promise.reject(lastError) : refresh())).catch(() => snapshot!);
     if (inFlight) return inFlight;
     if (now() < retryAt) throw lastError ?? new Error("Public feed refresh is cooling down");
     return refresh();
-  };
+  }
+  /** When the data being served was last loaded successfully (ms), or null before the first load. */
+  return Object.assign(publicFeed, { loadedAt: () => (snapshot ? loadedAt : null) });
 }
 
 function configuredClient() {
@@ -133,3 +139,5 @@ const cachedPublicFeed = shared.__internshipWatcherPublicFeedCache ??= createPub
 export function publicFeed(): Promise<PublicFeedSnapshot> {
   return cachedPublicFeed();
 }
+
+export const publicFeedLoadedAt = () => cachedPublicFeed.loadedAt();
