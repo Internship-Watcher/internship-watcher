@@ -23,3 +23,6 @@ notion_state.json
 laptop/.workday_backoff.json
 laptop/.workday_checks.json
 laptop/workday.log*
+
+# Developer working-branch notes; never commit to main
+sai_docs/

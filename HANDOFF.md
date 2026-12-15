@@ -77,7 +77,7 @@ The pipeline notes below are from 2026-11-29. See `dbplan.md` for the original d
 6. **Top routing.** A company marked `"top": false` that also matches `simplify.company_keywords` (Rockwell Automation, Sierra Nevada, Motorola Solutions) still routes to the top webhook and stays in `default_top_companies`.
 7. **Smaller items:**
    - `public.top_jobs` is still executable by everyone; harmless, since it runs with the caller's permissions.
-   - `laptop/README.md` opens with the older git-results-repo setup; the Supabase path is in `sai_docs/09-workday-laptop.md`.
+   - `laptop/README.md` opens with the older git-results-repo setup; the Supabase path is described in a developer's working-branch notes (not in this repository; ask Sai for access if needed).
    - `workday_fetch.py --db` errors are logged with full tracebacks to `laptop/workday.log`.
 
 ## Housekeeping
