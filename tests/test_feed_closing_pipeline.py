@@ -25,6 +25,12 @@ class FeedClosureEligibilityTests(unittest.TestCase):
         self.assertEqual(run(now.timestamp() + 13 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"}), [])
         self.assertEqual(len(run(now.timestamp() + 14 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"})), 1)
         self.assertEqual(run(now.timestamp() + 15 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:old"}), [])
+        checkpoint = conn.execute.call_args_list[-1].args[1][0].obj
+        self.assertEqual(checkpoint["missing"], {})
+        with patch.object(db, "connect") as connect:
+            db.close_missing_feed_jobs({}, now)
+            db.close_missing_feed_jobs({"jobright": set()}, now)
+            connect.return_value.__enter__.return_value.execute.assert_not_called()
 
     def test_partial_jobright_repo_cannot_supply_closure_snapshot(self):
         cfg = {"jobright": {"repos": ["one", "two"]}}
@@ -46,7 +52,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
                                      "vanshb03": {"vanshb03:kept"}}
         scans[0].feed_inactive_ids = {"simplify": {"simplify:closed"}}
         scans[1].feed_present_ids = {"simplify": {"simplify:filtered"}}
-        cfg = {"companies": [], "simplify": {"enabled": True}}
+        cfg = {"companies": [], "simplify": {"enabled": True}, "jobright": {"missing_grace_days": 21}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
              patch.object(watcher, "validate_config"), \
              patch.object(watcher, "discover", side_effect=scans), \
@@ -61,6 +67,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
         self.assertEqual(close.call_args_list[0].args[0], {"simplify": {"simplify:kept", "simplify:filtered"},
                                                         "vanshb03": {"vanshb03:kept"}})
         self.assertEqual(close.call_args_list[0].args[2], scans[0].feed_inactive_ids)
+        self.assertEqual(close.call_args_list[0].kwargs["jobright_missing_grace_days"], 21)
         self.assertEqual(close.call_args_list[1].args[0], {"simplify": {"simplify:filtered"}})
 
 
@@ -136,6 +143,7 @@ class RawFeedPresenceTests(unittest.TestCase):
         def fetch_j(url):
             watcher.SOURCE_HEALTH[url] = {"ok": True}
             return row
-        with patch.object(watcher, "source_items", side_effect=fetch_v), patch.object(watcher, "get_text", side_effect=fetch_j):
+        with patch.object(watcher, "source_items", side_effect=fetch_v), patch.object(watcher, "get_text", side_effect=fetch_j), \
+             patch.object(watcher, "JOBRIGHT_MIN_ROWS_PER_REPO", 1):
             result = watcher.discover(cfg)
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})

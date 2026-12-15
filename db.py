@@ -7,6 +7,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from job_utils import job_identity
+from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS
 
 
 def connect():
@@ -143,15 +144,15 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
 
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
-# Jobright publishes a rolling recent window, not a complete active listing.
-FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03"})
+FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60
 
 
-def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
-    """Close explicit removals or confirmed absences spanning at least 24 hours."""
+def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
+                            jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS):
+    """Close explicit removals or absences confirmed after the source grace period."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     if not sources:
         return
@@ -175,9 +176,10 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
             previous = dict(conn.execute(
                 """select id, last_seen from public.jobs where source = %s
                    and closed_at is null and id like %s""", (source, source + ':%')))
-            if len(previous.keys() & present) < len(previous) * MIN_FEED_RETAINED_FRACTION:
+            if source != "jobright" and len(previous.keys() & present) < len(previous) * MIN_FEED_RETAINED_FRACTION:
                 continue
 
+            grace = jobright_missing_grace_days * 86400 if source == "jobright" else MISSING_GRACE_SECONDS
             pending = {}
             close = []
             prior = state.get("missing", {})
@@ -185,7 +187,7 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
                 since = prior.get(job_id, stamp)
                 if previous[job_id].timestamp() > since:
                     since = stamp  # seen again since the previous absence
-                if job_id in inactive or stamp - since >= MISSING_GRACE_SECONDS:
+                if job_id in inactive or stamp - since >= grace:
                     close.append(job_id)
                 else:
                     pending[job_id] = since
