@@ -8,7 +8,7 @@ import db
 
 
 class FeedClosureEligibilityTests(unittest.TestCase):
-    def test_jobright_missing_waits_fourteen_days_and_reappearance_resets(self):
+    def test_jobright_missing_waits_thirty_days_by_default_and_reappearance_resets(self):
         from datetime import datetime, timezone
         from unittest.mock import MagicMock
         now = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -22,9 +22,9 @@ class FeedClosureEligibilityTests(unittest.TestCase):
                 db.close_missing_feed_jobs({"jobright": present}, stamp)
             return [c for c in conn.execute.call_args_list if "set closed_at" in c.args[0]]
         self.assertEqual(run(now.timestamp(), {}, {"jobright:current"}), [])
-        self.assertEqual(run(now.timestamp() + 13 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"}), [])
-        self.assertEqual(len(run(now.timestamp() + 14 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"})), 1)
-        self.assertEqual(run(now.timestamp() + 15 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:old"}), [])
+        self.assertEqual(run(now.timestamp() + 29 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"}), [])
+        self.assertEqual(len(run(now.timestamp() + 30 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"})), 1)
+        self.assertEqual(run(now.timestamp() + 31 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:old"}), [])
         checkpoint = conn.execute.call_args_list[-1].args[1][0].obj
         self.assertEqual(checkpoint["missing"], {})
         with patch.object(db, "connect") as connect:
