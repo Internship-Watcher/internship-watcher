@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowIcon, PinIcon } from "@/components/shell/icons";
 import type { FeedRow } from "@/lib/feed";
+import { formatFirstSeen } from "@/lib/first-seen";
 import { boardReference } from "@/lib/job-link";
 import { PostingHighlights } from "./posting-highlights";
 import { CompanyMark } from "./company-mark";
@@ -81,7 +82,7 @@ export function JobDetails({ row, url, category, seasons, moreHref, actions, err
     }
   }
 
-  const found = new Date(row.firstSeen);
+  const found = formatFirstSeen(row.firstSeen);
   const ref = boardReference(row.id, row.url);
   return <dialog className="job-details" ref={dialog} aria-labelledby={title}
     onKeyDown={(event) => {
@@ -114,7 +115,7 @@ export function JobDetails({ row, url, category, seasons, moreHref, actions, err
         <dl className="detail-facts">
           {category && <div><dt>Category</dt><dd>{category}</dd></div>}
           {!!seasons.length && <div><dt>Term</dt><dd>{seasons.join(" · ")}</dd></div>}
-          <div><dt>First seen</dt><dd><time dateTime={found.toISOString()}>{found.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</time></dd></div>
+          {found && <div><dt>First seen</dt><dd><time dateTime={found.iso}>{found.label}</time></dd></div>}
           <div><dt>Source</dt><dd>{sources.get(row.source) ?? row.source}</dd></div>
         </dl>
         {row.signals?.viaFeed && <p className="detail-message">The listing feed reports sponsorship is available. Check the employer’s requirements before applying.</p>}

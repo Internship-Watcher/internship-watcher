@@ -69,3 +69,27 @@ export function clearReadOnPage(watch: Watch, filters: FeedFilters, pageNow: num
   const unread = watch.unread.filter(hit => Date.parse(hit.firstSeen) > pageNow);
   return { ...watch, unread, unreadOverflow: unread.length > 0 && watch.unreadOverflow };
 }
+
+const DEFAULT_BACKOFF_MS = 60_000;
+const MIN_BACKOFF_MS = 5_000;
+const MAX_BACKOFF_MS = 600_000;
+
+/** Thrown for HTTP 429 so the poller waits until `retryAt` instead of retrying or showing an error. */
+export class RateLimitedError extends Error {
+  retryAt: number;
+  constructor(retryAt: number) {
+    super('Watch check rate limited');
+    this.retryAt = retryAt;
+  }
+}
+
+/** Null for an ok response; a RateLimitedError (Retry-After honored, bounded) for 429; an Error otherwise. */
+export function checkResponse(response: Response, now: number): Error | null {
+  if (response.ok) return null;
+  if (response.status !== 429) return new Error('Watch check unavailable');
+  const header = response.headers.get('Retry-After')?.trim() ?? '';
+  let wait = DEFAULT_BACKOFF_MS;
+  if (/^\d+$/.test(header)) wait = Number(header) * 1000;
+  else if (header && Number.isFinite(Date.parse(header))) wait = Date.parse(header) - now;
+  return new RateLimitedError(now + Math.min(MAX_BACKOFF_MS, Math.max(MIN_BACKOFF_MS, wait)));
+}
