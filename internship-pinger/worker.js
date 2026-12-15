@@ -1,200 +1,326 @@
+import { emptyState, reconcile, deliverPending, MINUTE } from "./monitor.js";
+import { heartbeat } from "./heartbeat.js";
+
 const DEFAULT_REPO = "Internship-Watcher/internship-watcher";
 const WORKFLOW = "watch.yml";
-// Each target is "owner/repo:workflow.yml". The posting refresh is monitored
-// on its own schedule; other targets are dispatched on each tick.
 const DEFAULT_TARGETS = [
-  "Internship-Watcher/internship-watcher:pipeline.yml",
-  "Internship-Watcher/internship-watcher:postings.yml",
+  `${DEFAULT_REPO}:pipeline.yml`, `${DEFAULT_REPO}:postings.yml`,
   "avyukthNarra/internship-watcher-discord:watch.yml",
+  `${DEFAULT_REPO}:website.yml`, `${DEFAULT_REPO}:test.yml`, `${DEFAULT_REPO}:source-doctor.yml`,
 ];
-// Owner, repo and workflow file names; none may start with "." (no path traversal).
 const TARGET_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*:[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml$/;
-const RUNS_PER_REQUEST = 10;
-const STALE_AFTER_MS = 30 * 60 * 1000;
-const POSTINGS_STALE_MS = 14 * 60 * 60 * 1000;
-const PIPELINE_STALE_MS = 25 * 60 * 1000;
-const TICK_MS = 10 * 60 * 1000;
-
-function githubHeaders(env) {
-  return {
-    ...(env.GH_PAT ? { Authorization: `Bearer ${env.GH_PAT}` } : {}),
-    Accept: "application/vnd.github+json",
-    "User-Agent": "internship-watcher-pinger",
-  };
-}
-
-function isHourlyReminder(scheduledTime) {
-  const date = new Date(scheduledTime);
-  return !Number.isNaN(date.valueOf()) && date.getUTCMinutes() < 10;
-}
-
-function scheduledTimestamp(scheduledTime) {
-  const timestamp = new Date(scheduledTime).getTime();
-  return Number.isNaN(timestamp) ? Date.now() : timestamp;
-}
-
-function timeoutSignal() {
-  return globalThis.AbortSignal?.timeout?.(20_000);
-}
-
-function runAge(run, now) {
-  const timestamp = run.completed_at || run.updated_at || run.created_at;
-  const parsed = Date.parse(timestamp || "");
-  return Number.isNaN(parsed) ? null : Math.max(0, now - parsed);
-}
-
-function failureStreak(runs) {
-  let count = 0;
-  for (const run of runs) {
-    if (run.conclusion === "success") break;
-    count += 1;
-  }
-  return count;
-}
+const HOUR = 60 * MINUTE;
+// GitHub reports these Dec 7 first attempts as queued but cannot cancel them.
+// Remove when GitHub clears them. Other old jobs and new attempts must still alert.
+const GHOST_QUEUES = new Set([
+  `${DEFAULT_REPO}:pipeline.yml:47900841441`,
+  `${DEFAULT_REPO}:pipeline.yml:47900093443`,
+  "avyukthNarra/internship-watcher-discord:watch.yml:47900093450",
+]);
+const HISTORY_MS = 24 * HOUR;
+const MAX_PAGES = 5;
+const IN_FLIGHT = ["queued", "in_progress", "waiting", "pending", "requested"];
+const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
 
 function parseTargets(env) {
-  // TARGETS (comma-separated) wins; a lone legacy REPO keeps dispatching its watch.yml.
-  const raw = env.TARGETS ? env.TARGETS.split(",")
-    : env.REPO ? [`${env.REPO}:${WORKFLOW}`] : DEFAULT_TARGETS;
-  const targets = [];
-  const invalid = [];
-  for (const entry of raw.map((value) => value.trim()).filter(Boolean)) {
-    if (!TARGET_PATTERN.test(entry)) {
-      invalid.push(entry);
-      continue;
-    }
+  const raw = env.TARGETS ? env.TARGETS.split(",") : env.REPO ? [`${env.REPO}:${WORKFLOW}`] : DEFAULT_TARGETS;
+  const targets = [], invalid = [];
+  let config = {};
+  try {
+    config = JSON.parse(env.TARGET_CONFIG || "{}");
+    if (!config || Array.isArray(config) || typeof config !== "object") throw new Error();
+  } catch { invalid.push("TARGET_CONFIG must be a JSON object"); config = {}; }
+  for (const entry of new Set(raw.map((v) => v.trim()).filter(Boolean))) {
+    if (!TARGET_PATTERN.test(entry)) { invalid.push("invalid TARGETS entry"); continue; }
     const [repo, workflow] = entry.split(":");
-    targets.push({ repo, workflow, label: `${repo.split("/")[1]}/${workflow}` });
+    const frequent = workflow === "pipeline.yml" || workflow === "watch.yml";
+    const scheduled = frequent || workflow === "postings.yml";
+    const options = { scheduled, dispatch: frequent, branch: "main",
+      staleMinutes: workflow === "pipeline.yml" ? 25 : workflow === "postings.yml" ? 840 : 30,
+      scheduleMinutes: workflow === "postings.yml" ? 840 : 30,
+      queueMinutes: 20, runningMinutes: 30, ...config[entry] };
+    const keys = new Set(["scheduled", "dispatch", "branch", "staleMinutes", "scheduleMinutes", "queueMinutes", "runningMinutes"]);
+    if (Object.keys(options).some((k) => !keys.has(k)) ||
+        typeof options.scheduled !== "boolean" || typeof options.dispatch !== "boolean" ||
+        typeof options.branch !== "string" || !/^[\w./-]+$/.test(options.branch) ||
+        ["staleMinutes", "scheduleMinutes", "queueMinutes", "runningMinutes"].some((k) =>
+          !Number.isFinite(options[k]) || options[k] <= 0)) {
+      invalid.push(`invalid metadata for ${entry}`); continue;
+    }
+    targets.push({ repo, workflow, key: entry, label: `${repo.split("/")[1]}/${workflow}`,
+      ...options, staleMs: options.staleMinutes * MINUTE });
   }
   return { targets, invalid };
 }
 
-async function requestRuns(target, headers) {
-  const { repo, workflow } = target;
-  const url = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/runs?status=completed&branch=main&per_page=${RUNS_PER_REQUEST}`;
+function githubHeaders(env) {
+  return { ...(env.GH_PAT ? { Authorization: `Bearer ${env.GH_PAT}` } : {}),
+    Accept: "application/vnd.github+json", "User-Agent": "internship-watcher-pinger" };
+}
+
+async function github(url, headers, options = {}) {
   let response;
-  try {
-    response = await fetch(url, { headers, signal: timeoutSignal() });
-  } catch (error) {
-    return { error: `could not read workflow runs (${errorMessage(error)})` };
-  }
-  if (!response.ok) {
-    return { error: `workflow run lookup failed (HTTP ${response.status})` };
-  }
-  let payload;
-  try {
-    payload = await response.json();
-  } catch (error) {
-    return { error: `workflow run lookup returned invalid JSON (${errorMessage(error)})` };
-  }
-  if (!Array.isArray(payload.workflow_runs)) {
-    return { error: "workflow run lookup returned no workflow_runs array" };
-  }
-  return { runs: payload.workflow_runs };
+  try { response = await fetch(url, { headers, signal: AbortSignal.timeout(20_000), ...options }); }
+  catch { throw new Error("GitHub network error or timeout"); }
+  if (!response.ok) throw new Error(`GitHub API failed (HTTP ${response.status})`);
+  if (options.method === "POST") return null;
+  try { return await response.json(); } catch { throw new Error("GitHub returned invalid JSON"); }
 }
 
-function errorMessage(error) {
-  return error instanceof Error ? error.message : String(error);
+function timestamp(value, now) {
+  const n = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(n) && n <= now + 5 * MINUTE ? n : null;
 }
 
-async function dispatchWorkflow(target, headers) {
-  const { repo, workflow } = target;
-  const url = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`;
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: "main" }),
-      signal: timeoutSignal(),
-    });
-    if (!response.ok) {
-      return `workflow dispatch failed (HTTP ${response.status})`;
+async function getRuns(base, target, headers, now, filter = {}, paginate = false) {
+  const result = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const query = new URLSearchParams({ branch: target.branch, per_page: paginate ? "100" : "1", ...filter, page: String(page) });
+    const payload = await github(`${base}/runs?${query}`, headers);
+    if (!Array.isArray(payload?.workflow_runs) || payload.workflow_runs.some((r) =>
+      !r || !Number.isSafeInteger(r.id) || typeof r.status !== "string" ||
+      (r.status === "completed" && typeof r.conclusion !== "string"))) {
+      throw new Error("malformed workflow run data");
     }
-    return null;
-  } catch (error) {
-    return `workflow dispatch failed (${errorMessage(error)})`;
+    result.push(...payload.workflow_runs);
+    if (!paginate || payload.workflow_runs.length < 100) return result;
+    // Include all in-flight pages regardless of age. Recent history is bounded;
+    // reporting an incomplete read is preferable to silently dropping failures.
+    if (!filter.status && payload.workflow_runs.every((r) => {
+      const at = timestamp(r.created_at, now); return at !== null && now - at > HISTORY_MS;
+    })) return result;
   }
+  throw new Error("workflow run pagination limit reached; history is incomplete");
 }
 
-async function deliverAlert(env, content) {
-  if (!env.DISCORD_WEBHOOK_URL) {
-    console.log("alert delivery skipped: DISCORD_WEBHOOK_URL is not configured");
-    return false;
+async function checkTarget(target, headers, now, state) {
+  const observations = [], checked = new Set();
+  let monitorOk = true;
+  const prefix = target.key;
+  const add = (kind, message, scope = `${prefix}/runs`, extra = {}) => observations.push({
+    key: `${prefix}/${kind}`, scope, message: `**${target.label}**: ${message}`, ...extra });
+  const base = `https://api.github.com/repos/${target.repo}/actions/workflows/${target.workflow}`;
+  for (const name of ["workflow-api", "runs-api", "dispatch"]) checked.add(`${prefix}/${name}`);
+  let enabled = false;
+  // Workflow enabled state is independent of both run freshness and dispatch.
+  try {
+    const workflow = await github(base, headers);
+    if (typeof workflow?.state !== "string") throw new Error("unknown workflow state");
+    checked.add(`${prefix}/workflow`);
+    enabled = workflow.state === "active";
+    if (!enabled) add("disabled", `workflow is ${workflow.state}`, `${prefix}/workflow`);
+  } catch (e) { monitorOk = false; add("workflow-api", e.message, `${prefix}/workflow-api`); }
+  if (target.dispatch) {
+    try {
+      await github(`${base}/dispatches`, { ...headers, "Content-Type": "application/json" }, {
+        method: "POST", body: JSON.stringify({ ref: target.branch }),
+      });
+    } catch (e) { monitorOk = false; add("dispatch", `workflow dispatch failed: ${e.message}`, `${prefix}/dispatch`); }
   }
   try {
-    const response = await fetch(env.DISCORD_WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-      signal: timeoutSignal(),
-    });
-    if (!response.ok) {
-      console.log("alert delivery failed:", response.status);
-      return false;
-    }
-    return true;
-  } catch (error) {
-    console.log("alert delivery failed:", errorMessage(error));
-    return false;
-  }
-}
-
-async function checkTarget(target, headers, now) {
-  const problems = [];
-  let firstStaleAlert;
-  const name = `**${target.label}**`;
-  const postings = target.repo === DEFAULT_REPO && target.workflow === "postings.yml";
-  const dispatchProblem = postings ? null : await dispatchWorkflow(target, headers);
-  if (dispatchProblem) problems.push(`⚠️ ${name}: ${dispatchProblem}.`);
-
-  const result = await requestRuns(target, headers);
-  if (result.error) {
-    problems.push(`⚠️ ${name}: ${result.error}.`);
-  } else if (result.runs.length === 0) {
-    problems.push(`⚠️ ${name}: no completed runs were found.`);
-  } else {
-    const [latest] = result.runs;
-    const streak = failureStreak(result.runs);
-    if (streak > 0) {
-      problems.push(`⚠️ ${name}: ${streak} consecutive completed run(s) ` +
-        `are not successful — ${latest.conclusion} — ${latest.html_url || "(no URL)"}.`);
-    } else {
-      const age = runAge(latest, now);
-      const pipeline = target.workflow === "pipeline.yml";
-      if (age !== null && (pipeline ? age >= PIPELINE_STALE_MS : age > (postings ? POSTINGS_STALE_MS : STALE_AFTER_MS))) {
-        const message = `⚠️ ${name}: latest successful run is ` +
-          `${Math.round(age / 60000)} minutes old — ${latest.html_url || "(no URL)"}.`;
-        problems.push(message);
-        // One normal cron tick falls in this window, even if the outage ends before :00.
-        if (pipeline && age < PIPELINE_STALE_MS + TICK_MS) firstStaleAlert = message;
+    const groups = await Promise.all([
+      getRuns(base, target, headers, now, {}, true),
+      getRuns(base, target, headers, now, { status: "success" }),
+      ...(target.scheduled ? [getRuns(base, target, headers, now, { event: "schedule" })] : [Promise.resolve([])]),
+      // Recent history (100 newest runs) already holds running and waiting runs; only a
+      // queued run can sit far older than that (e.g. a runner that never picked it up).
+      // One status query per target keeps a tick inside Workers Free's 50 subrequests.
+      getRuns(base, target, headers, now, { status: "queued" }, true),
+    ]);
+    const [recent, successes, schedules, ...inFlight] = groups;
+    const runs = [...new Map([...recent, ...inFlight.flat()].map((r) => [`${r.id}:${r.run_attempt || 1}`, r])).values()];
+    checked.add(`${prefix}/runs`);
+    const success = successes[0];
+    const successAt = success ? timestamp(success.completed_at || success.updated_at, now) : null;
+    if (target.scheduled) {
+      if (!success) add("freshness", "no successful completion found");
+      else if (successAt === null) add("success-timestamp", "unknown successful completion timestamp");
+      else if (now - successAt >= target.staleMs) add("freshness", `latest successful completion is ${Math.floor((now - successAt) / MINUTE)} minutes old`);
+      const scheduleAt = schedules[0] ? timestamp(schedules[0].created_at, now) : null;
+      // The native cron is only a fallback for a healthy dispatched workflow.
+      // For monitor-only postings.yml, the native schedule is the primary trigger.
+      const fallback = target.dispatch && enabled && monitorOk && successAt !== null && now - successAt < target.staleMs;
+      if (schedules.length && scheduleAt === null) add("schedule-timestamp", "unknown schedule timestamp");
+      else if (!schedules.length || now - scheduleAt >= target.scheduleMinutes * MINUTE) {
+        const message = !schedules.length ? "no schedule-triggered run found"
+          : `GitHub schedule is ${Math.floor((now - scheduleAt) / MINUTE)} minutes old`;
+        if (fallback) console.warn(`[fallback schedule] ${target.label}: ${message}`);
+        else add("schedule", message);
       }
     }
+    for (const run of runs) {
+      if (run.status === "queued" && (run.run_attempt ?? 1) === 1 && GHOST_QUEUES.has(`${prefix}:${run.id}`)) continue;
+      const id = `${run.id}:${run.run_attempt || 1}`;
+      // Construct links rather than echo arbitrary response URLs into Discord.
+      const link = `https://github.com/${target.repo}/actions/runs/${run.id}`;
+      const created = timestamp(run.created_at, now);
+      const completed = timestamp(run.completed_at || run.updated_at, now);
+      if (created === null || (run.status === "completed" && completed === null)) {
+        add(`timestamp/${id}`, `unknown timestamp for run ${link}`);
+      }
+      if (run.status === "completed") {
+        if (FAILED.has(run.conclusion) && (completed === null || now - completed <= HISTORY_MS)) {
+          add(`failed/${id}`, `${run.conclusion} — ${link}`, `${prefix}/runs`, {
+            historical: true, historicalAt: completed, resolved: successAt !== null && completed !== null && successAt > completed,
+          });
+        } else if (!["success", "neutral", "skipped", ...FAILED].includes(run.conclusion)) {
+          add(`conclusion/${id}`, `unknown run conclusion — ${link}`);
+        }
+      } else if (IN_FLIGHT.includes(run.status)) {
+        const started = run.status === "in_progress" ? timestamp(run.run_started_at, now) : created;
+        const limit = (run.status === "in_progress" ? target.runningMinutes : target.queueMinutes) * MINUTE;
+        if (started === null) add(`timestamp/${id}`, `unknown ${run.status} timestamp — ${link}`);
+        else if (now - started >= limit) add(`stuck/${id}`, `${run.status} for ${Math.floor((now - started) / MINUTE)} minutes — ${link}`);
+      } else add(`status/${id}`, `unknown run status — ${link}`);
+    }
+    // A run disappearing from recent history is NOT recovery. Keep its incident
+    // until a later successful completion is actually observed. This also keeps
+    // failed delivery pending across the 24-hour initial backfill boundary.
+    for (const [key, incident] of Object.entries(state.incidents)) {
+      if (!key.startsWith(`${prefix}/failed/`) || incident.closedAt != null || observations.some((p) => p.key === key)) continue;
+      observations.push({ key, scope: `${prefix}/runs`, message: incident.message, historical: true,
+        historicalAt: incident.historicalAt,
+        resolved: successAt !== null && incident.historicalAt != null && successAt > incident.historicalAt });
+    }
+  } catch (e) { monitorOk = false; add("runs-api", e.message, `${prefix}/runs-api`); }
+  if (observations.some((p) => p.message.includes("unknown"))) monitorOk = false;
+  return { observations, checked, monitorOk };
+}
+
+function checkHealth(health, env, now) {
+  const observations = [], checked = new Set(["health-summary"]);
+  const add = (key, message, scope = "health-summary") => observations.push({ key, message, scope });
+  const at = health?.last_completed_scan * 1000;
+  if (!Number.isFinite(at) || now - at >= 30 * MINUTE || at > now + 5 * MINUTE) {
+    add("health-summary", "Pipeline health summary is missing, stale (30m+), or has an unknown timestamp");
+    return { observations, checked, monitorOk: false };
   }
-  return { problems, firstStaleAlert };
+  const laptopDown = health.sources["workday:laptop-results"]?.ok === false;
+  for (const [source, record] of Object.entries(health.sources)) {
+    const scope = `source/${source}`;
+    if (record.ok) { checked.add(scope); continue; }
+    const laptop = source === "workday:laptop-results";
+    const since = (laptop ? record.laptop_unavailable_since : record.failing_since ?? record.unavailable_since) * 1000;
+    // Avoid one duplicate incident per Workday board for the same laptop outage.
+    if (laptopDown && !laptop && source.includes("myworkdayjobs.com")) continue;
+    // Throttling is not failure, but laptop unavailability always is. Per-board
+    // laptop skips are tracked too (pipeline preserves a failure start for them).
+    if (record.skipped && !laptop && record.failing_since == null && record.unavailable_since == null) continue;
+    checked.add(scope);
+    if (!Number.isFinite(since) || since > now + 5 * MINUTE) {
+      add(`source/${source}`, `${source}: source down with unknown failure timestamp`, scope);
+    } else if (now - since >= (laptop ? 0 : 5 * HOUR)) {
+      add(`source/${source}`, `${source}: ${laptop ? "laptop Workday feed stale or missing" : "source down (5h+)"}`, scope);
+    }
+  }
+  return { observations, checked, monitorOk: !observations.some((p) => p.message.includes("unknown")) };
+}
+
+async function checkAll(event, env, state, health) {
+  const now = Number(event.scheduledTime);
+  if (!Number.isFinite(now)) throw new Error("Invalid scheduled timestamp");
+  const { targets, invalid } = parseTargets(env);
+  const observations = invalid.map((message, i) => ({ key: `config/${i}`, scope: "config", message }));
+  if (!targets.length) observations.push({ key: "config/empty", scope: "config", message: "No valid monitoring targets configured" });
+  const checked = new Set(["config"]);
+  let monitorOk = !observations.length;
+  const results = await Promise.all(targets.map((target) => checkTarget(target, githubHeaders(env), now, state)));
+  const healthEnabled = env.SOURCE_HEALTH_ENABLED === "true" ||
+    (env.SOURCE_HEALTH_ENABLED !== "false" && targets.some((t) => t.repo === DEFAULT_REPO && t.workflow === "pipeline.yml"));
+  if (healthEnabled) results.push(checkHealth(health, env, now));
+  for (const result of results) {
+    observations.push(...result.observations);
+    for (const scope of result.checked) checked.add(scope);
+    monitorOk &&= result.monitorOk;
+  }
+  reconcile(state, observations, checked, now);
+  return { problems: observations.map((p) => p.message), targets: targets.map((t) => t.label), monitorOk };
+}
+
+function monitor(env) {
+  if (!env.INCIDENTS) throw new Error("INCIDENTS Durable Object binding is required");
+  return env.INCIDENTS.get(env.INCIDENTS.idFromName("monitor-v1"));
 }
 
 export async function runScheduled(event, env = {}) {
-  const headers = githubHeaders(env);
-  const reminder = isHourlyReminder(event?.scheduledTime ?? new Date().toISOString());
-  const now = scheduledTimestamp(event?.scheduledTime ?? Date.now());
-  const { targets, invalid } = parseTargets(env);
-  const problems = invalid.map((entry) => `⚠️ **internship-pinger**: ignoring invalid target "${entry}".`);
-  if (!targets.length) problems.push("⚠️ **internship-pinger**: no valid targets are configured.");
-
-  // One target failing never stops the others from being checked.
-  const results = await Promise.all(targets.map((target) => checkTarget(target, headers, now)));
-  for (const result of results) problems.push(...result.problems);
-
-  const alerts = reminder ? problems : results.map((result) => result.firstStaleAlert).filter(Boolean);
-  if (alerts.length) {
-    await deliverAlert(env, alerts.join("\n"));
+  // The independent heartbeat reports the monitor's own health, not target incidents:
+  // known incidents are Discord's job; a failed check, failed delivery or crash pings /fail.
+  await heartbeat(env.HEALTHCHECK_URL, "start");
+  try {
+    const parsed = new Date(event?.scheduledTime ?? Date.now()).getTime();
+    const response = await monitor(env).fetch("https://internal/tick", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scheduledTime: parsed }),
+    });
+    if (!response.ok) throw new Error(`Incident monitor failed (HTTP ${response.status})`);
+    const result = await response.json();
+    const failure = result.monitorOk === false ? "Monitor checks failed"
+      : result.deliveryOk === false ? "Alert delivery failed" : "";
+    await heartbeat(env.HEALTHCHECK_URL, failure ? "fail" : "success", failure);
+    return result;
+  } catch (error) {
+    await heartbeat(env.HEALTHCHECK_URL, "fail", "Worker tick failed");
+    throw error;
   }
-  return { reminder, problems, targets: targets.map((target) => target.label) };
 }
 
-export { DEFAULT_REPO, DEFAULT_TARGETS, WORKFLOW, STALE_AFTER_MS, isHourlyReminder, failureStreak, parseTargets };
+// One named object, one queue for both tick and intake. A JS promise queue is
+// necessary: Durable Object requests can otherwise interleave across fetch awaits.
+// Durable storage survives restarts; writes precede delivery and include tick ID.
+export class IncidentMonitor {
+  constructor(ctx, env) { this.storage = ctx.storage; this.env = env; this.queue = Promise.resolve(); }
+  fetch(request) {
+    const work = this.queue.then(() => this.handle(request));
+    this.queue = work.catch(() => {});
+    return work;
+  }
+  async handle(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/health" && request.method === "POST") {
+      let health;
+      try {
+        const text = await request.text();
+        if (text.length > 250_000) return new Response(null, { status: 413 });
+        health = JSON.parse(text);
+      } catch { return new Response(null, { status: 400 }); }
+      if (!validHealth(health)) return new Response(null, { status: 400 });
+      const previous = await this.storage.get("health");
+      if (previous && health.last_completed_scan < previous.last_completed_scan) return new Response(null, { status: 409 });
+      await this.storage.put("health", health);
+      return new Response(null, { status: 204 });
+    }
+    if (path !== "/tick" || request.method !== "POST") return new Response(null, { status: 404 });
+    const event = await request.json();
+    const state = await this.storage.get("state") || emptyState();
+    if (state.lastTick != null && event.scheduledTime <= state.lastTick) return Response.json(state.result);
+    const result = await checkAll(event, this.env, state, await this.storage.get("health"));
+    state.lastTick = event.scheduledTime;
+    state.result = { ...result, deliveryOk: false };
+    const save = () => this.storage.put("state", state);
+    await save(); // Outbox and tick replay protection are durable before any POST.
+    state.result.deliveryOk = await deliverPending(state, this.env, event.scheduledTime, save);
+    await save();
+    return Response.json(state.result);
+  }
+}
 
+function validHealth(health) {
+  return health && typeof health.last_completed_scan === "number" && Number.isFinite(health.last_completed_scan) &&
+    health.last_completed_scan > 0 && health.last_completed_scan * 1000 <= Date.now() + 5 * MINUTE &&
+    health.sources && typeof health.sources === "object" && !Array.isArray(health.sources) &&
+    Object.keys(health.sources).length > 0 && Object.keys(health.sources).length <= 1000 &&
+    Object.entries(health.sources).every(([key, r]) => key.length <= 500 && r && typeof r.ok === "boolean" &&
+      ["failing_since", "laptop_unavailable_since", "unavailable_since"].every((k) => r[k] == null || (typeof r[k] === "number" && Number.isFinite(r[k]) && r[k] > 0)));
+}
+
+export { DEFAULT_REPO, DEFAULT_TARGETS, WORKFLOW, parseTargets };
 export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname !== "/health" || request.method !== "POST") return new Response(null, { status: 404 });
+    if (!env.PIPELINE_HEALTH_TOKEN || request.headers.get("Authorization") !== `Bearer ${env.PIPELINE_HEALTH_TOKEN}`) {
+      return new Response(null, { status: 401 });
+    }
+    return monitor(env).fetch(request);
+  },
   async scheduled(event, env, ctx) {
     const work = runScheduled(event, env);
     if (ctx?.waitUntil) ctx.waitUntil(work);
