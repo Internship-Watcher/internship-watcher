@@ -103,14 +103,22 @@ def resolve_jobs(jobs, cache):
         url = 'https://go.vansh.nyc/' + key
         target = None
         attempted = False
+        deferred = False
         visited = set()
         try:
             for _ in range(3):
                 if url in visited:
                     break
                 visited.add(url)
+                hop = links.get(shortlink_id(url), {})
+                if hop.get('url'):
+                    target = hop['url']
+                    break
+                if now < hop.get('retry_at', 0):
+                    break
                 result = request('HEAD', url)
                 if result is None:
+                    deferred = True
                     break
                 attempted = True
                 status, headers = result
@@ -119,6 +127,7 @@ def resolve_jobs(jobs, cache):
                 if status in (200, 405, 501):
                     result = request('GET', url)
                     if result is None:
+                        deferred = True
                         break
                     status, headers = result
                 if status == 429:
@@ -142,7 +151,8 @@ def resolve_jobs(jobs, cache):
         except (requests.RequestException, ValueError):
             attempted = True
         if target:
-            links[key] = {'url': target}
+            for hop_url in visited:
+                links[shortlink_id(hop_url)] = {'url': target}
             job['url'] = target
-        elif attempted:
+        elif attempted and not deferred:
             links[key] = {'retry_at': now + FAILURE_BACKOFF}
