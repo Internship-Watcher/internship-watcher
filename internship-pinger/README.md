@@ -62,12 +62,16 @@ then configure email integrations for Sai and Avy. Store its private ping URL as
 the Worker secret `HEALTHCHECK_URL` using `wrangler secret put HEALTHCHECK_URL`.
 Do not commit or share the URL. If the secret is unset, heartbeat requests are disabled.
 
-Each tick sends a start ping, followed by success after dispatches, checks, and
-any required Discord alert delivery succeed. A dispatch, check, or delivery
-failure sends a failure ping. Heartbeat requests have a short timeout; failed
-pings do not interrupt the Worker, and a missing heartbeat can alert after the
-grace period. A successful heartbeat confirms the monitor ran and delivered any
-required alert, not that every monitored workflow is healthy. Verify the email
+Healthchecks only covers a dead or mute Worker; Discord `#alerts` is the one
+place for failures. Each tick sends a start ping, then success once the tick has
+run and any required Discord alert was delivered, even if a check failed (for
+example a one-off dispatch error): the incident monitor confirms that on the next
+tick and alerts in Discord. A failure ping is sent only when Discord can't tell
+anyone: the tick crashing or the incident monitor erroring ("Worker tick failed"),
+or Discord delivery failing ("Alert delivery failed"). Heartbeat requests have a
+short timeout; failed pings do not interrupt the Worker, and a missing heartbeat
+can alert after the grace period. A successful heartbeat confirms the monitor ran
+and delivered any required alert, not that every monitored workflow is healthy. Verify the email
 destinations and missed-heartbeat alert after configuring the check.
 
 
@@ -87,6 +91,16 @@ destinations and missed-heartbeat alert after configuring the check.
   `SOURCE_HEALTH_ENABLED=true` enables them for custom target lists; `false`
   explicitly disables them for staged rollout. Without the handoff configured,
   enabled source monitoring correctly reports health as missing.
+
+### Alert wording
+
+Messages in `#alerts` use one of three prefixes: `🔴 Problem:`, `⏰ Still failing:`
+(the hourly reminder, with how long it has lasted) and `✅ Resolved:` (with how long
+it lasted, or "a later run succeeded" for a failed run). Targets show friendly
+names (`Pipeline`, `Website postings refresh`, `Discord bot (legacy)`, `Job sources`,
+`Alert Worker config`); the map is `ALERT_NAMES` in `alert-text.js`, and targets
+not in it keep their `repo/workflow.yml` label. Times use Discord's `<t:…>` markup,
+so each reader sees their own time zone.
 
 ### Confirmation, delivery and recovery
 
