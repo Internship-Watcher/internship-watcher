@@ -1,6 +1,44 @@
-# To-do (updated Dec 14, 2026, ~10 PM PT)
+# To-do (updated Dec 14, 2026, ~10:30 PM PT)
 
 Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audit-2026-12-14/`. Branch model: feature → `sai-dev` → promote (strip `sai_docs`, **squash-merge**) → `dev` → `main`.
+
+## ▶ Start here tomorrow (Dec 15), in order
+
+Details for each are further down. Brain = Opus in the `sai-dev` home Pane; workers per [token plan]: astra only for design passes (medium effort, small steps), Codex terra for backend, Sonnet for small site work.
+
+**A. PR #50 (release to `dev`): Avy's review** (see "Tomorrow (Dec 15) first" below)
+1. Publish new jobs before resolving shortlinks (≈20 s delay today); resolve misses + backfill after publish. Codex.
+2. Batch board closure (≈1,161 SQL statements → a handful, one transaction), with a bounded-SQL-count test. Codex.
+3. Decide Jobright grace 14 → 30 days (6 of 10 ~19-day-old jobs still live). Sai.
+4. Fix alert messages (Sai to screenshot what reads wrong; "Resolved: … recovered" already in #50). Sonnet.
+5. Update the promotion branch, reply to Avy on #50, get it merged, release `dev` → `main`.
+
+**B. After #50 reaches `main`** (rollout)
+6. Apply migration `20261214000500` (Supabase SQL editor, or a Pane secret).
+7. `! npx wrangler login` (link → Safari), Worker redeploy, add `postings.yml` to dashboard `TARGETS`, add `HEALTHCHECK_URL`, check `/status.json`.
+8. Spot-check closures (boards after 24 h, non-tech titles, Jobright later).
+
+**C. PR #51: status + analytics site — Sai doesn't like the current look; redesign before merging**
+9. Sai says what's wrong (screenshot/notes). Inputs: the approved calm mockup (branch `ops-mockup`), Umami reference shots (in that worktree's `.pane/scratch/reference/`, never commit), live page at `/status`.
+10. Design pass with astra (medium, one step, mockup only) → Sai approves → Sonnet ports it.
+11. Polish: friendly names, Workday laptop + alert Worker components, 30-day bars / sources / incidents (needs Worker daily history in `/status.json`).
+12. Harden analytics (service-role-only `track_page_view`, retention). After #50: rebuild `promote/analytics` from `dev`, retarget #51; after merge: migration `20261215000100`, seed `site_owners`, `ANALYTICS_SALT` in Vercel.
+
+**D. Discord + the DM bot** (plan: `14-discord-bot-plan.md`; draft email to Avy is in Gmail, unsent)
+13. Send Avy the Discord plan draft (Sai says when), agree the 5 open questions (my picks: hourly digest, 20/day cap, start fresh on Supabase data, Cloudflare Worker + HTTP interactions).
+14. Server reset: `#general`, `#announcements`, private `#alerts`; stop legacy channel posting. Sai/Avy.
+15. Bot app + token (Pane secret) → matching + send queue (Codex, test-first, never DM a job twice, seed backlog by `date_posted`) → site "Discord notifications" toggle (Sonnet).
+
+**E. Job-list fixes still open** (section 1 below)
+16. Categories for every source (pipeline stores an inferred category). Codex.
+17. 45-day window misses jobs first seen long ago in a feed. Codex.
+18. Source filter hides jobs that also exist on a board. Sonnet.
+19. Tracker "closed" badge should check all copies (identity). Sonnet.
+20. Jobright laptop page check on `saidesktop` (`isDeleted`, ~8/run, stop on challenge), after #50. Codex.
+21. Nissan Motor Corporation still top (tiny).
+
+**F. Later / housekeeping**
+22. Vercel deploy (`15-vercel-deploy.md`). 23. Scope `GH_PAT` + Avy removes the old deploy key. 24. Move the repo off `~/Desktop`. 25. Optional purge of closed, untracked rows > 90 days. 26. Ghost queued runs (support ticket, optional).
 
 ## New findings (Dec 14, 7:40 PM deep check)
 
