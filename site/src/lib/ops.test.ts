@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { delta, formatCount, formatDuration, formatPercent, heatmapGrid, overallStatus, parseRange, parseStatus, rankWidths, rangeWindow } from "./ops.ts";
+
+test("parseRange accepts known ranges and defaults to 7d", () => {
+  assert.equal(parseRange("24h"), "24h");
+  assert.equal(parseRange("90d"), "90d");
+  assert.equal(parseRange("1y"), "7d");
+  assert.equal(parseRange(undefined), "7d");
+});
+
+test("rangeWindow gives from/to/bucket", () => {
+  const now = new Date("2026-12-14T21:20:00Z");
+  const day = rangeWindow("24h", now);
+  assert.equal(day.bucket, "hour");
+  assert.equal(day.to, "2026-12-14T21:20:00.000Z");
+  assert.equal(day.from, "2026-12-13T21:20:00.000Z");
+  const week = rangeWindow("7d", now);
+  assert.equal(week.bucket, "day");
+  assert.equal(week.from, "2026-12-07T21:20:00.000Z");
+  assert.equal(rangeWindow("90d", now).from, "2026-09-15T21:20:00.000Z");
+});
+
+test("delta computes percent change with tone", () => {
+  assert.deepEqual(delta(120, 100), { text: "↑ 20.0%", tone: "good" });
+  assert.deepEqual(delta(80, 100), { text: "↓ 20.0%", tone: "bad" });
+  assert.deepEqual(delta(5, 0), { text: "new", tone: "good" });
+  assert.deepEqual(delta(0, 0), { text: "–", tone: "flat" });
+  assert.deepEqual(delta(100, 100), { text: "–", tone: "flat" });
+});
+
+test("delta for bounce rate is in points and lower is better", () => {
+  assert.deepEqual(delta(0.328, 0.37, "points", true), { text: "↓ 4.2 pp", tone: "good" });
+  assert.deepEqual(delta(0.4, 0.37, "points", true), { text: "↑ 3.0 pp", tone: "bad" });
+});
+
+test("formatters", () => {
+  assert.equal(formatCount(12684), "12,684");
+  assert.equal(formatCount(null), "–");
+  assert.equal(formatDuration(222), "3m 42s");
+  assert.equal(formatDuration(42), "42s");
+  assert.equal(formatDuration(3700), "1h 1m");
+  assert.equal(formatDuration(null), "–");
+  assert.equal(formatPercent(0.328), "32.8%");
+  assert.equal(formatPercent(undefined), "–");
+});
+
+test("rankWidths scales to the largest value", () => {
+  assert.deepEqual(rankWidths([{ key: "a", visitors: 200 }, { key: "b", visitors: 50 }], "visitors"), ["100.0%", "25.0%"]);
+  assert.deepEqual(rankWidths([{ key: "a", n: 0 }], "n"), ["0.0%"]);
+  assert.deepEqual(rankWidths([], "n"), []);
+});
+
+test("heatmapGrid fills a 7x24 grid and finds the max", () => {
+  const g = heatmapGrid([{ dow: 1, hour: 9, visitors: 4 }, { dow: 1, hour: 9, visitors: 1 }, { dow: 9, hour: 0, visitors: 7 }]);
+  assert.equal(g.cells.length, 7);
+  assert.equal(g.cells[0].length, 24);
+  assert.equal(g.cells[1][9], 5);
+  assert.equal(g.max, 5);
+});
+
+const sample = {
+  version: 1, generated_at: "2026-12-14T21:20:00Z", last_check_at: "2026-12-14T21:20:00Z", days: {},
+  components: [
+    { id: "pipeline", name: "Pipeline", state: "operational", last_run_at: "2026-12-14T21:10:00Z", last_success_at: "2026-12-14T21:12:00Z", stale: false, last_check_at: null, detail: "Last run succeeded" },
+    { id: "discord-bot", name: "Legacy Discord bot", state: "outage", last_run_at: null, last_success_at: null, stale: false, last_check_at: null, detail: "Last run failed" },
+  ],
+};
+
+test("parseStatus validates the worker shape", () => {
+  const s = parseStatus(sample);
+  assert.ok(s);
+  assert.equal(s.components.length, 2);
+  assert.equal(s.components[1].lastRunAt, null);
+  assert.equal(parseStatus(null), null);
+  assert.equal(parseStatus({ version: 1 }), null);
+  assert.equal(parseStatus({ ...sample, components: [{ id: 1 }] }), null);
+});
+
+test("parseStatus coerces unknown states to unknown", () => {
+  const s = parseStatus({ ...sample, components: [{ ...sample.components[0], state: "weird" }] });
+  assert.equal(s?.components[0].state, "unknown");
+});
+
+test("overallStatus is the worst component state", () => {
+  assert.equal(overallStatus(parseStatus(sample)!.components), "outage");
+  assert.equal(overallStatus([{ state: "operational" }, { state: "degraded" }]), "degraded");
+  assert.equal(overallStatus([{ state: "operational" }, { state: "unknown" }]), "unknown");
+  assert.equal(overallStatus([{ state: "operational" }]), "operational");
+  assert.equal(overallStatus([]), "unknown");
+});
