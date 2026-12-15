@@ -8,7 +8,7 @@ import { selectFeed } from "./feed-selection";
 import { pageWindow, type Cursor } from "./feed-pagination";
 import { fetchTracking } from "./feed-tracking";
 import { readFeedIndex } from "./posting-index";
-import { publicFeed } from "./public-feed";
+import { publicFeed, publicFeedLoadedAt } from "./public-feed";
 import { PAGE_SIZE } from "./utils";
 
 export async function userCompanies(db: DB, userId: string) {
@@ -37,7 +37,7 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
     moreCount: Math.max(0, (companyCounts.get(job.company.toLowerCase()) ?? 1) - 1),
   }));
   return { rows, hasMore, counts, alternatives, digest: hasActiveFilters(filters) ? null : digest,
-    topCompanies, coverage: coverage(index) };
+    topCompanies, coverage: coverage(index), updatedAt: publicFeedLoadedAt() };
 }
 
 function coverage(index: { checked: number; total: number } | null) {
@@ -51,7 +51,7 @@ export async function feedPage(db: DB, filters: FeedFilters, userId: string | nu
 
   const empty = {
     ...base, rows: [] as FeedRow[], hasMore: false, topCompanies: [] as string[],
-    counts: { bs: null, grad: null, newSince: null }, digest: null, coverage: null, topOnly: false,
+    counts: { bs: null, grad: null, newSince: null }, digest: null, coverage: null, topOnly: false, updatedAt: null as number | null,
   };
   if (!userId) return { ...empty, state: "signed-out" as const };
   const [topCompanies, { index, closed }, profile, dismissed] = await Promise.all([

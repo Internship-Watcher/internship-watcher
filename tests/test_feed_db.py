@@ -123,6 +123,17 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             "select id, terms from public.top_jobs(45, 24, 0, null, 'Summer 2027', null, null) order by id")
         self.assertEqual(rows, [("greenhouse:acme:123", ["Summer 2027"]), ("greenhouse:acme:789", ["Summer 2027"])])
 
+    def test_closed_feed_copy_does_not_hide_open_board_copy(self):
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (self.feed_copy["id"],))
+        relation = main_feed_relation()
+        rows = self.anon_rows(f"select id, first_seen from public.{relation}")
+        self.assertEqual(sorted(r[0] for r in rows), ["greenhouse:acme:123", "greenhouse:acme:789"])
+        self.assertEqual(dict(rows)[self.board_copy["id"]], self.feed_seen)
+        rows = self.anon_rows("select id, first_seen from public.top_jobs(45, 24, 0, null, null, null, null)")
+        self.assertEqual(dict(rows)[self.board_copy["id"]], self.feed_seen)
+        self.assertEqual(sorted(r[0] for r in rows), ["greenhouse:acme:123", "greenhouse:acme:789"])
+
     def test_job_closed_on_its_board_is_hidden_even_if_a_feed_still_lists_it(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("update public.jobs set closed_at = now() where id = %s", (self.board_copy["id"],))

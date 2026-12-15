@@ -2,8 +2,14 @@ import type { NextRequest } from "next/server";
 import { parseFilters } from "@/lib/feed";
 import { feedPage, latestPage, visitTime } from "@/lib/feed-server";
 import { createClient } from "@/lib/supabase/server";
+import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
+
+// Per network address: a campus or office NAT can put many readers behind one IP.
+const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 
 export async function GET(request: NextRequest) {
+  const limited = rejectIfLimited(limiter, request);
+  if (limited) return limited;
   const params = new URL(request.url).searchParams;
   const filters = parseFilters(Object.fromEntries(params));
   const id = params.get("after");
