@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Add privacy-conscious page-view collection and owner-only site and product analytics.
+
 - Exclude configured non-tech job titles across sources, close existing matches through source-specific rules, and avoid assigning a tech category to titles without a technical signal.
 
 - Company-board jobs now close only after a second successful scan confirms they have been missing for at least 24 hours.
