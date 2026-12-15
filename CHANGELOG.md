@@ -9,6 +9,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ## [Unreleased]
 
 - Retired Notion tracker sync, pin prompts and applied-link collection. Legacy delivery queues skip retired destinations without replaying successful alerts. Historical records and Notion employer listings are unchanged.
+- Discord alerts are compact: links no longer expand into GitHub preview cards, and the internal event ID line is gone (still kept in the Worker's state for deduplication).
 
 - Removed the legacy bot's unused `state_snapshot.py` and `trim_health_noise.py` (and their tests); nothing in the pipeline used them. `HANDOFF.md` now keeps only the current release handoff and useful commands; its Nov 29 historical notes moved to the developer's working docs.
 
@@ -25,6 +26,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Pipeline source health can be sent to authenticated Worker `POST /health` using `PIPELINE_HEALTH_URL` and `PIPELINE_HEALTH_TOKEN` (optional for local runs). Individual failed/blocked sources alert after five hours; stale/missing laptop Workday results alert after next-tick confirmation without the additional 12-hour Supabase grace. Missing/stale health is explicit and never clears existing outages; no database credentials or private health artifacts are exposed. See `internship-pinger/README.md` for rollout.
 - The alert Worker supports an optional independent healthchecks.io heartbeat for missed ticks, failed checks and failed alert delivery.
 
+- Board and feed fetches now honor `Retry-After` (capped at 30 seconds) on HTTP 429 and 503 instead of retrying after a fixed 1–2 seconds.
 - The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
 - Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
 

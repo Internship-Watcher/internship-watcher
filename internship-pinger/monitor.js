@@ -74,13 +74,15 @@ export async function deliverPending(state, env, now, save) {
       if (attempted >= 30) return false;
       attempted++;
       const notification = incident.outbox[0];
-      const content = `${notification.kind}: ${notification.message}\nEvent: ${notification.id}`.slice(0, 1950);
+      // The event id stays in durable state for dedupe; readers only need the alert itself.
+      const content = `${notification.kind}: ${notification.message}`.slice(0, 1950);
       let delivered = false;
       if (env.DISCORD_WEBHOOK_URL) {
         try {
           const response = await fetch(env.DISCORD_WEBHOOK_URL, {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+            // flags 4 = SUPPRESS_EMBEDS: links stay clickable without large GitHub preview cards.
+            body: JSON.stringify({ content, flags: 4, allowed_mentions: { parse: [] } }),
             signal: AbortSignal.timeout(20_000),
           });
           delivered = response.ok;
