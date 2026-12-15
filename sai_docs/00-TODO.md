@@ -8,10 +8,8 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 |---|---|---|---|
 | 1 | **healthchecks.io Worker check**: add `HEALTHCHECK_URL` secret to the Worker, confirm the check turns green | Sai | Check created; both emails assigned (2 of 2). |
 | 2 | **Redeploy the Worker** from `main` so #45's compact alerts take effect | Avy | Code is on main; Cloudflare doesn't auto-deploy. Also put `TARGETS` in `internship-pinger/wrangler.toml` `[vars]` (or `keep_vars`) so a deploy doesn't wipe the dashboard value. |
-| 3 | **Merge #44** (retire Notion) | Avy or Sai | Approved by Sai, conflict resolved, all checks green. Then release `dev` → `main`. |
-| 4 | Confirm the **all-clear** after the Dec 15 01:20 UTC alerts arrived in `#alerts` | Sai | Proves the incident lifecycle end to end. |
-| 5 | Delete `NOTION_TOKEN` from the `production` environment | Avy | The other 6 legacy secrets are already gone. |
-| 6 | Rotate the Discord bot token (lived in two repos) | Avy | Skip if the new DM bot replaces it soon. |
+| 3 | **No all-clear arrived** after the Dec 15 01:20 UTC alerts. `main`'s code sends it at 01:30 (replayed locally), so the deployed Worker is older than main or its delivery is stuck. Turn on Worker Logs (Settings → Observability), check Deployments date, **redeploy from main** | Sai/Avy | Redeploy also brings #45's compact format. Reword the all-clear text later ("All clear: …: failure — link" reads oddly). |
+| 4 | Rotate the Discord bot token (lived in two repos) | Avy | Skip if the new DM bot replaces it soon. |
 
 ## Follow-ups from merged PRs
 
@@ -60,9 +58,9 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 
 ## Done Dec 14–15
 
-- PR wave merged: #29 (site redesign), #30, #31, #32, #33, #34 (alerts + heartbeat + ghost-run fix), #35 (Workday), #36 (feed close + 24h rule), #37 (site hardening), #38 (Retry-After), #39–#42 (docs out of main, guard, branch model, legacy cleanup), #45 (compact alerts). Releases #43 and #46 to `main`.
+- PR wave merged: #29 (site redesign), #30, #31, #32, #33, #34 (alerts + heartbeat + ghost-run fix), #35 (Workday), #36 (feed close + 24h rule), #37 (site hardening), #38 (Retry-After), #39–#42 (docs out of main, guard, branch model, legacy cleanup), #44 (retire Notion), #45 (compact alerts). Releases #43, #46, #47 to `main`.
 - Worker: `TARGETS` fixed, new `GH_PAT` (dispatches back since 00:30 UTC), health handoff live, `#alerts` webhook live; first real alerts arrived 5:20 PM.
-- Supabase DB password rotated (Avy, 01:07 UTC); 6 of 7 legacy secrets deleted.
+- Supabase DB password rotated (Avy, 01:07 UTC); all 7 legacy secrets deleted.
 - Branch model: `dev` created and protected; `sai` → `sai-dev`; planning-docs guard required on `dev`/`main`; Avy's docs in `avy_docs/` on `avy-dev`.
 - Workday laptop: repointed to the org repo; runs on the new #35 code.
 - Board audit: no dead boards.
