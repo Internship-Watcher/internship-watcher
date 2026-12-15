@@ -9,7 +9,13 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ## [Unreleased]
 
 - Add a separate `status-page/` Cloudflare Worker that renders component status, 30-day bars, source health and incidents from the pinger's `GET /status.json` (contract documented in `status-page/README.md`), with a static preview, themed like the INTRN site (dark first, light by system setting).
+- Site: the search watch now backs off on HTTP 429 (honoring `Retry-After`, bounded to 5 s–10 min) instead of retrying right away or showing an error; job details hide "First seen" when the date is missing or invalid instead of throwing.
+- The pinger exposes a public, safe status feed, dispatches website postings every 12 hours, and labels recovery alerts as resolved.
+- Close Jobright listings after 14 days absent from complete rolling-window snapshots; configure the delay with `jobright.missing_grace_days`. Invalid or unexpectedly small snapshots cannot trigger closure, and reappearance resets the timer.
+
 - Docs: `laptop/README.md` now explains the Supabase-only Workday path (data flow, detail checks, debugging flags, troubleshooting).
+- Resolve vanshb03 shortlinks to canonical job identities with a bounded, paced HEAD/GET resolver and a durable private `state_docs` cache. Backfill the website’s 45-day window without changing IDs, history, timestamps, or closure state; failures retain the existing conservative fuzzy fallback. The feed view aggregates identity/group metadata once instead of rescanning it per output row. Apply `20261214000500_vansh_feed_dedup.sql` after the existing migrations for that fallback; no new table, dependency, or secret is required.
+
 - Retired Notion tracker sync, pin prompts and applied-link collection. Legacy delivery queues skip retired destinations without replaying successful alerts. Historical records and Notion employer listings are unchanged.
 - Discord alerts are compact: links no longer expand into GitHub preview cards, and the internal event ID line is gone (still kept in the Worker's state for deduplication).
 

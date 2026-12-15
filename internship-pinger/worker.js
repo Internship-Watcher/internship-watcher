@@ -35,7 +35,7 @@ function parseTargets(env) {
     const [repo, workflow] = entry.split(":");
     const frequent = workflow === "pipeline.yml" || workflow === "watch.yml";
     const scheduled = frequent || workflow === "postings.yml";
-    const options = { scheduled, dispatch: frequent, branch: "main",
+    const options = { scheduled, dispatch: scheduled, branch: "main",
       staleMinutes: workflow === "pipeline.yml" ? 25 : workflow === "postings.yml" ? 840 : 30,
       scheduleMinutes: workflow === "postings.yml" ? 840 : 30,
       queueMinutes: 20, runningMinutes: 30, ...config[entry] };
@@ -110,11 +110,14 @@ async function checkTarget(target, headers, now, state) {
     enabled = workflow.state === "active";
     if (!enabled) add("disabled", `workflow is ${workflow.state}`, `${prefix}/workflow`);
   } catch (e) { monitorOk = false; add("workflow-api", e.message, `${prefix}/workflow-api`); }
-  if (target.dispatch) {
+  state.dispatches ||= {};
+  const interval = target.workflow === "postings.yml" ? 12 * HOUR : 0;
+  if (target.dispatch && (state.dispatches[prefix] == null || now - state.dispatches[prefix] >= interval)) {
     try {
       await github(`${base}/dispatches`, { ...headers, "Content-Type": "application/json" }, {
         method: "POST", body: JSON.stringify({ ref: target.branch }),
       });
+      state.dispatches[prefix] = now;
     } catch (e) { monitorOk = false; add("dispatch", `workflow dispatch failed: ${e.message}`, `${prefix}/dispatch`); }
   }
   try {
@@ -132,13 +135,20 @@ async function checkTarget(target, headers, now, state) {
     checked.add(`${prefix}/runs`);
     const success = successes[0];
     const successAt = success ? timestamp(success.completed_at || success.updated_at, now) : null;
+    const latest = recent[0];
+    const lastRunAt = latest ? timestamp(latest.created_at, now) : null;
+    const runState = !latest || lastRunAt === null ? "unknown" : latest.status !== "completed" ? "degraded"
+      : latest.conclusion === "success" ? "operational" : FAILED.has(latest.conclusion) ? "outage" : "unknown";
+    state.targetStatus ||= {};
+    state.targetStatus[prefix] = { lastRunAt, successAt, runState: !monitorOk ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
+
     if (target.scheduled) {
       if (!success) add("freshness", "no successful completion found");
       else if (successAt === null) add("success-timestamp", "unknown successful completion timestamp");
       else if (now - successAt >= target.staleMs) add("freshness", `latest successful completion is ${Math.floor((now - successAt) / MINUTE)} minutes old`);
       const scheduleAt = schedules[0] ? timestamp(schedules[0].created_at, now) : null;
       // The native cron is only a fallback for a healthy dispatched workflow.
-      // For monitor-only postings.yml, the native schedule is the primary trigger.
+      // Without dispatch, the native schedule is the primary trigger.
       const fallback = target.dispatch && enabled && monitorOk && successAt !== null && now - successAt < target.staleMs;
       if (schedules.length && scheduleAt === null) add("schedule-timestamp", "unknown schedule timestamp");
       else if (!schedules.length || now - scheduleAt >= target.scheduleMinutes * MINUTE) {
@@ -182,7 +192,8 @@ async function checkTarget(target, headers, now, state) {
         historicalAt: incident.historicalAt,
         resolved: successAt !== null && incident.historicalAt != null && successAt > incident.historicalAt });
     }
-  } catch (e) { monitorOk = false; add("runs-api", e.message, `${prefix}/runs-api`); }
+  } catch (e) { monitorOk = false; add("runs-api", e.message, `${prefix}/runs-api`);
+    state.targetStatus ||= {}; state.targetStatus[prefix] = { runState: "unknown", checkedAt: now }; }
   if (observations.some((p) => p.message.includes("unknown"))) monitorOk = false;
   return { observations, checked, monitorOk };
 }
@@ -275,6 +286,24 @@ export class IncidentMonitor {
   }
   async handle(request) {
     const path = new URL(request.url).pathname;
+    if (path === "/status" && request.method === "GET") {
+      const state = await this.storage.get("state") || emptyState();
+      const now = Date.now();
+      const components = parseTargets(this.env).targets.map((target) => {
+        const data = state.targetStatus?.[target.key];
+        const stale = target.scheduled && (!data?.successAt || now - data.successAt >= target.staleMs);
+        const checkStale = !data?.checkedAt || now - data.checkedAt >= 30 * MINUTE;
+        const current = checkStale ? "unknown" : stale && data.runState === "operational" ? "degraded" : data?.runState || "unknown";
+        const id = target.workflow === "watch.yml" ? "discord-bot" : target.workflow.replace(/\.ya?ml$/, "");
+        const iso = (n) => Number.isFinite(n) ? new Date(n).toISOString() : null;
+        return { id, name: target.label, state: current, last_run_at: iso(data?.lastRunAt),
+          last_success_at: iso(data?.successAt), stale, last_check_at: iso(data?.checkedAt),
+          detail: checkStale ? "Monitoring data unavailable or stale" : stale ? "Last success is stale" :
+            current === "operational" ? "Last run succeeded" : current === "outage" ? "Last run failed" : "Run status unavailable or in progress" };
+      });
+      return Response.json({ version: 1, generated_at: new Date(now).toISOString(),
+        last_check_at: state.lastTick == null ? null : new Date(state.lastTick).toISOString(), components, days: {} });
+    }
     if (path === "/health" && request.method === "POST") {
       let health;
       try {
@@ -315,6 +344,11 @@ function validHealth(health) {
 export { DEFAULT_REPO, DEFAULT_TARGETS, WORKFLOW, parseTargets };
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname === "/status.json" && request.method === "GET") {
+      const response = await monitor(env).fetch("https://internal/status");
+      return new Response(response.body, { status: response.status, headers: { "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
+    }
     if (new URL(request.url).pathname !== "/health" || request.method !== "POST") return new Response(null, { status: 404 });
     if (!env.PIPELINE_HEALTH_TOKEN || request.headers.get("Authorization") !== `Bearer ${env.PIPELINE_HEALTH_TOKEN}`) {
       return new Response(null, { status: 401 });
