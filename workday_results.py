@@ -2,13 +2,28 @@
 import json
 import re
 from datetime import datetime, timezone
-from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 MAX_RESULTS_BYTES = 5 * 1024 * 1024
 RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
 MAX_FIELD_CHARS = 500
+MAX_DETAIL_CHECKS = 50
+
+
+def detail_path(board, job_id):
+    """Accept only a job path belonging to this configured board, not a URL."""
+    prefix = f'workday:{board}:'
+    if not isinstance(job_id, str) or not job_id.startswith(prefix):
+        raise ValueError('Invalid check ID')
+    path = job_id[len(prefix):]
+    decoded = unquote(path)
+    if (len(path) > 2000 or not re.fullmatch(r'/job/[^\s?#\\]+/[^\s?#\\]+', path)
+            or any(part in ('.', '..') for part in decoded.split('/'))
+            or any(c in decoded for c in ('\\', '?', '#', '\r', '\n', '\t', '%'))
+            or decoded.count('/') != path.count('/')):
+        raise ValueError('Invalid check path')
+    return path
 
 
 class StaleResultsError(ValueError):
@@ -35,11 +50,25 @@ def validate_results(data, boards):
     # Boards no longer in config (for example removed while the laptop still had the old
     # list) are dropped instead of rejecting the whole file; only configured boards are used.
     data['boards'] = {board: result for board, result in data['boards'].items() if board in set(boards)}
+    check_count = 0
     for board, result in data['boards'].items():
-        if not isinstance(result, dict) or set(result) != {'ok', 'error', 'jobs'} or type(result['ok']) is not bool or not (result['error'] is None or isinstance(result['error'], str)) or not isinstance(result['jobs'], list):
+        if not isinstance(result, dict) or not {'ok', 'error', 'jobs'} <= set(result) or set(result) - {'ok', 'error', 'jobs', 'truncated', 'total', 'checks'} or type(result['ok']) is not bool or not (result['error'] is None or isinstance(result['error'], str)) or not isinstance(result['jobs'], list):
             raise ValueError('Invalid board result')
+        if ('truncated' in result and type(result['truncated']) is not bool) or ('total' in result and (type(result['total']) is not int or result['total'] < 0)):
+            raise ValueError('Invalid board result metadata')
         if (result['ok'] and result['error'] is not None) or (not result['ok'] and (not result['error'] or result['jobs'])):
             raise ValueError('Invalid board status')
+        checks = result.get('checks', {})
+        if (not isinstance(checks, dict) or
+                (checks and (not result['ok'] or result.get('truncated') is not True))):
+            raise ValueError('Invalid detail checks')
+        check_count += len(checks)
+        if check_count > MAX_DETAIL_CHECKS:
+            raise ValueError('Too many detail checks')
+        for job_id, status in checks.items():
+            detail_path(board, job_id)
+            if status not in ('removed', 'live', 'unknown'):
+                raise ValueError('Invalid check status')
         tenant, site, host = board.split('/')
         for job in result['jobs']:
             if not isinstance(job, dict) or set(job) != {'id', 'title', 'location', 'url', 'posted_date'} or any(not isinstance(job[k], str) for k in ('id', 'title', 'location', 'url')) or not (job['posted_date'] is None or isinstance(job['posted_date'], str)):
@@ -87,7 +116,7 @@ def read_results_db(url, boards, now=None):
 
 
 def write_results_db(url, data):
-    """Upsert the single results row; the laptop's restricted role may write only this table."""
+    """Upsert the single results row; the laptop may write only this table."""
     from psycopg.types.json import Jsonb
     raw = json.dumps(data)
     if len(raw) > MAX_RESULTS_BYTES:
@@ -99,3 +128,25 @@ def write_results_db(url, data):
                    updated_at = now()""",
             (data['fetched_at'], Jsonb(data)),
         )
+
+
+def read_check_candidates_db(url, boards, seen_ids, cursor=''):
+    """Read a bounded circular slice of open IDs, excluding this scan's listings.
+
+    The local cursor rotates across *all* eligible boards, so live/unknown jobs
+    do not permanently starve IDs later in the sort order.
+    """
+    if not boards:
+        return []
+    with _connect(url) as conn:
+        rows = conn.execute(
+            """select board, id from public.workday_check_candidates
+               where board = any(%s::text[]) and not (id = any(%s::text[]))
+               order by (id <= %s), id limit %s""",
+            (list(boards), list(seen_ids), cursor, MAX_DETAIL_CHECKS),
+        ).fetchall()
+    for board, job_id in rows:
+        if board not in boards:
+            raise ValueError('Unexpected check board')
+        detail_path(board, job_id)
+    return rows
