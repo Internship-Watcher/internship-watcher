@@ -73,6 +73,26 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
 
+    def test_feed_plan_has_no_per_row_job_or_cte_aggregate_subplans(self):
+        # No timing threshold: CI hardware varies. A correlated scan over jobs
+        # or a materialized CTE repeats work for every output row (quadratic).
+        # The small per-row unnest of season terms is intentionally allowed.
+        plan = self.anon_rows(
+            "explain (format json) select * from public.feed_jobs "
+            "order by first_seen desc limit 50")[0][0][0]["Plan"]
+
+        def nodes(node):
+            yield node
+            for child in node.get("Plans", []):
+                yield from nodes(child)
+
+        rescans = [node for node in nodes(plan)
+                   if node.get("Parent Relationship") == "SubPlan"
+                   and any(child.get("Node Type") == "CTE Scan"
+                           or child.get("Relation Name") == "jobs"
+                           for child in nodes(node))]
+        self.assertEqual(rescans, [], "aggregate job/CTE data once, not per output row")
+
     def test_tracker_history_survives_switch_to_direct_board(self):
         viewer = "00000000-0000-0000-0000-00000000000a"
         other = "00000000-0000-0000-0000-00000000000b"
