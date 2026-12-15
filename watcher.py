@@ -4,10 +4,10 @@ Internship Watcher
 ------------------
 Polls company boards and the SimplifyJobs and Jobright feeds, filters matching
 internships, deduplicates against durable history, and queues delivery to
-Discord, email, and Notion.
+Discord and email.
 
 Designed to run on a schedule (GitHub Actions cron, or local cron). Each run
-checkpoints delivery, deduplication, and tracker state for safe retries.
+checkpoints delivery and deduplication state for safe retries.
 """
 
 import argparse
@@ -42,7 +42,7 @@ from source_health import (MAX_STALE_SOURCES, SOURCE_ALERT_AFTER, build_health,
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
 SEEN_PATH = ROOT / "seen.json"
-MSG_MAP_PATH = ROOT / "message_map.json"  # discord message id -> job, for 📌 tracking
+MSG_MAP_PATH = ROOT / "message_map.json"  # discord message id -> job
 LEGACY_BOARDS_PATH = Path(__file__).with_name("legacy_board_sources.json")
 
 SIMPLIFY_URL = (
@@ -82,6 +82,17 @@ SOURCE_ISSUE_LABEL = "source-down"
 NOT_MODIFIED = object()  # a conditional fetch found the feed unchanged
 CONDITIONAL_FETCH = True  # main() turns this off for dry runs so previews show the full feed
 FULL_FETCH_INTERVAL = 3600  # always refetch in full at least hourly as a safety net
+
+
+def _retry_after_seconds(value):
+    """Seconds to wait from a Retry-After header (delta or HTTP date), capped; None if absent/invalid."""
+    try:
+        return min(max(0, float(value)), MAX_RETRY_AFTER) if value is not None else None
+    except (TypeError, ValueError):
+        try:
+            return min(max(0, parsedate_to_datetime(value).timestamp() - time.time()), MAX_RETRY_AFTER)
+        except (TypeError, ValueError, OverflowError):
+            return None
 
 
 def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retries=3):
@@ -124,10 +135,12 @@ def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retri
             error = f"HTTP {r.status_code}"
             if r.status_code != 429 and r.status_code < 500:
                 break
+            wait = _retry_after_seconds(r.headers.get("Retry-After")) if r.status_code in (429, 503) else None
         except (requests.RequestException, ValueError) as exc:
             error = type(exc).__name__
+            wait = None
         if attempt < retries - 1:
-            time.sleep(2 ** attempt)
+            time.sleep(wait if wait is not None else 2 ** attempt)
     SOURCE_HEALTH[url] = {**previous, "ok": False, "error": error}
     print(f"  [warn] {url} -> {error}")
     return None
@@ -231,6 +244,7 @@ def fetch_ashby(org: str):
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
+MAX_RETRY_AFTER = 10  # cap a server-supplied Retry-After on ordinary fetches; keeps a mass 429 inside the 15-minute job timeout (16 threads)
 WORKDAY_MAX_RETRY_AFTER = 6 * 3600  # cap a server-supplied Retry-After
 WORKDAY_RESULTS_LOADER = None  # callable(boards) -> validated laptop results, set by pipeline.py
 
@@ -506,8 +520,7 @@ def notify_discord(webhook_url, jobs):
         title = j["title"].replace("[", "(").replace("]", ")")
         link = j["url"].replace(")", "%29").replace("(", "%28").replace(" ", "%20")
         content = (f"**{j['company']}** — [{title}]({link})"
-                   + (f" · {j['location']}" if j.get("location") else "")
-                   + "\n-# 📌 react to add this to your Notion tracker")
+                   + (f" · {j['location']}" if j.get("location") else ""))
         # Avoid invalid payloads from unusually long feed fields.
         if len(content) > 2000:
             content = f"**{j['company'][:100]}** — {j['title'][:200]}\n{j['url']}"
@@ -770,8 +783,6 @@ def destinations(job, cfg):
         result.append("discord:" + hook)
     if os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS"):
         result.append("email")
-    if os.environ.get("NOTION_TOKEN") and os.environ.get("NOTION_PARENT_PAGE_ID"):
-        result.append("notion")
     # Personal profiles and shared alert channels route the same way.
     for preferences in [*cfg.get("profiles", {}).values(), *cfg.get("alert_channels", [])]:
         hook = preferences.get("webhook_env")
@@ -786,6 +797,12 @@ def deliver(ledger, cfg, msg_map, checkpoint):
     max_attempts = cfg.get("max_delivery_attempts", DEFAULT_MAX_DELIVERY_ATTEMPTS)
     dead = ledger.setdefault("dead", {})
     for entry in list(ledger.setdefault("pending", {}).values()):
+        # Retire old tracker work without a retry or replaying completed alerts.
+        if "notion" in entry["destinations"]:
+            entry["destinations"] = [d for d in entry["destinations"] if d != "notion"]
+            entry.get("tries", {}).pop("notion", None)
+            if not entry.get("tries"):
+                entry.pop("error", None)
         for destination in list(entry["destinations"]):
             job = entry["job"]
             success = False
@@ -804,9 +821,6 @@ def deliver(ledger, cfg, msg_map, checkpoint):
                 elif destination == "email":
                     notify_email(cfg, [job])
                     success = True
-                elif destination == "notion":
-                    import notion_sync
-                    success = notion_sync.log_master(job)
             except Exception as exc:
                 # One malformed posting must never stop the jobs queued behind it.
                 error = type(exc).__name__
@@ -962,7 +976,7 @@ def main(argv=None):
     for j in new_jobs:
         print(f"  NEW: {j['company']} — {j['title']} ({j['url']})")
     if dry_run:
-        print("Dry run: no state changes, notifications, or Notion calls.")
+        print("Dry run: no state changes, notifications.")
         return 0
 
     queue_deliveries(ledger, new_jobs, seen, cfg, now)
@@ -978,9 +992,6 @@ def main(argv=None):
     sync_error = None
     try:
         deliver(ledger, cfg, msg_map, checkpoint)
-        if os.environ.get("NOTION_TOKEN") and os.environ.get("NOTION_PARENT_PAGE_ID"):
-            import notion_sync
-            notion_sync.run([], cfg=cfg)
     except Exception as exc:
         sync_error = type(exc).__name__
         print(f"[error] Sync failed: {sync_error}; checkpointed work will retry.")
