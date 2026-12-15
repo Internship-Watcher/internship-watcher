@@ -39,6 +39,9 @@ def main():
 
     try:
         db.sync_default_top_companies(cfg)
+        feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
+        # Count prior open rows before upserting the current snapshot.
+        db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}))
         new_ids = db.upsert_jobs(all_jobs, now)
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {

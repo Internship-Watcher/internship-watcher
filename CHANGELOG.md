@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Keep the original discovery date across all copies of a listing, even after its earliest feed copy closes.
+
 - Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (see `sai_docs/09-workday-laptop.md`). Uncapped boards are unchanged.
 
 - Board and feed fetches now honor `Retry-After` (capped at 30 seconds) on HTTP 429 and 503 instead of retrying after a fixed 1–2 seconds.
@@ -37,6 +39,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 - Website redesign (INTRN). A dark-first, dense feed: degree tabs (undergrad / grad), a filter bar (search, category, posted-within, term, location, your companies), a "your companies" digest, time-grouped rows with a since-your-last-visit divider, inline Save / Applied and ★, and Load more (50 at a time). Also a restyled tracker (status chips, sortable table, history popover, CSV export), single-page auto-saving settings with chip pickers and company presets, a new login card, a persistent light / dark toggle, and a mobile bottom tab bar. Degree level and category are inferred from titles until the database has columns for them. See [site setup](site/README.md).
 - Workday scans no longer close unseen jobs when a board hits its page cap; fetched jobs still update. Capped boards require individual laptop removal checks before closing missing jobs; raising laptop `max_pages` can reduce that backlog. Direct scans retain their two-page limit. Legacy laptop results without completeness metadata defer closures until a fresh scan.
+- Close explicitly inactive SimplifyJobs and vanshb03 listings on a valid snapshot. Missing IDs require confirmation at least 24 hours later; reappearing IDs reset the timer. Skip malformed or unexpectedly small snapshots. Jobright's rolling recent window is excluded because older jobs can disappear while still open. Closed feed copies no longer hide other open copies; direct-board closures remain authoritative.
 
 - The website feed shows each job once and hides closed jobs. A new `public.feed_jobs` view keeps one row per job identity (preferring the direct-board row, dated when the job was first seen anywhere, with season terms merged from every copy) and drops identities closed on their direct board; the main feed and `top_jobs` read it. Needs migration `20261130000000_feed_dedup.sql`.
 - Removed the git results-repository Workday handoff (`workday_fetch.py --push`, the `WORKDAY_RESULTS` file override and `run_workday.ps1`'s git fallback); Supabase is the only laptop path. `--out` and `--dry-run` remain for debugging, and `-ResultsDir` is accepted but ignored so already-installed tasks keep starting. Removed the unused `norm_key()` helper. Docs now describe Supabase as the only Workday path, and `sai_docs` written for the legacy bot are marked historical.
