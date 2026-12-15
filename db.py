@@ -7,6 +7,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from job_utils import job_identity
+from project_config import default_top_names
 
 
 def connect():
@@ -23,10 +24,8 @@ def _timestamp(value):
 
 
 def sync_default_top_companies(cfg):
-    # Boards marked "top": false are read for coverage only, not default top companies.
-    names = [company["name"] for company in cfg.get("companies", []) if company.get("top", True)]
-    names.extend(cfg.get("simplify", {}).get("company_keywords", []))
-    names = list(dict.fromkeys(name for name in names if isinstance(name, str) and name))
+    # "top": false wins over company_keywords: such companies are collected, not default-top.
+    names = default_top_names(cfg)
     with connect() as conn:
         conn.execute("delete from public.default_top_companies")
         if names:

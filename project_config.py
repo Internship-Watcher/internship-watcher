@@ -142,3 +142,23 @@ def notifications_enabled(cfg, environ=None):
 def follow_up_days(cfg, user_id):
     return cfg.get("profiles", {}).get(user_id, {}).get(
         "follow_up_days", cfg.get("follow_up_days", DEFAULT_FOLLOW_UP_DAYS))
+
+
+def _same_company(keyword, name):
+    keyword, name = keyword.lower().strip(), name.lower().strip()
+    short, long_ = sorted((keyword, name), key=len)
+    return bool(short) and (long_ == short or long_.startswith(short + " "))
+
+
+def is_excluded_top(name, cfg):
+    """True when `name` is a configured `"top": false` company (or a keyword for one)."""
+    return any(not c.get("top", True) and _same_company(name, str(c.get("name", "")))
+               for c in cfg.get("companies", []))
+
+
+def default_top_names(cfg):
+    """Names for the default top-company list: `top: false` wins over keyword matches."""
+    names = [c["name"] for c in cfg.get("companies", []) if c.get("top", True)]
+    names.extend(k for k in cfg.get("simplify", {}).get("company_keywords", [])
+                 if not is_excluded_top(k, cfg))
+    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n))

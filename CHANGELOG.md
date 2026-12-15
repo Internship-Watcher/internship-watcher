@@ -8,6 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Fix: companies marked `"top": false` no longer leak into the default top-company list (and the site export's `top` flag) when they also match `simplify.company_keywords` (e.g. Rockwell Automation, Motorola, Sierra Nevada). Coverage is unchanged: their postings are still collected.
 - Docs: `laptop/README.md` now explains the Supabase-only Workday path (data flow, detail checks, debugging flags, troubleshooting).
 - Retired Notion tracker sync, pin prompts and applied-link collection. Legacy delivery queues skip retired destinations without replaying successful alerts. Historical records and Notion employer listings are unchanged.
 - Discord alerts are compact: links no longer expand into GitHub preview cards, and the internal event ID line is gone (still kept in the Worker's state for deduplication).

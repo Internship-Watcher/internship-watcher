@@ -1,8 +1,23 @@
 import json
 import unittest
 
-from project_config import (follow_up_days, load_personal_webhooks,
+from project_config import (default_top_names, follow_up_days, is_excluded_top, load_personal_webhooks,
                             notifications_enabled, validate_config)
+
+
+class TopRoutingTests(unittest.TestCase):
+    def test_top_false_wins_over_company_keywords(self):
+        with open("config.json") as f:
+            cfg = json.load(f)
+        names = {n.lower() for n in default_top_names(cfg)}
+        for leaked in ("rockwell automation", "motorola", "sierra nevada corporation"):
+            self.assertNotIn(leaked, names)
+        # coverage unchanged: keyword still configured, and unrelated keywords stay top
+        keywords = {k.lower() for k in cfg["simplify"]["company_keywords"]}
+        self.assertIn("rockwell automation", keywords)
+        self.assertTrue({"kla", "google", "garmin"} <= names)
+        self.assertTrue(is_excluded_top("Motorola Solutions", cfg))
+        self.assertFalse(is_excluded_top("Metalenz Inc", {"companies": [{"name": "Meta"}]}))
 
 
 class ConfigurationTests(unittest.TestCase):
