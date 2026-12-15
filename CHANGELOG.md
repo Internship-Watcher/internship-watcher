@@ -8,11 +8,11 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-- Removed `sai_docs/` from the repository: they are a developer's working-branch notes (ask Sai for access if needed). The folder is now gitignored.
+- Removed `sai_docs/` from main: they are Sai's working docs and live on the `sai` branch only. The folder is gitignored so it can't come back into main through another branch.
 
 - Keep the original discovery date across all copies of a listing, even after its earliest feed copy closes.
 
-- Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (steps in a developer's working-branch notes (not in this repository; ask Sai for access if needed)). Uncapped boards are unchanged.
+- Capped Workday boards now close missing jobs only after the laptop confirms removal through an individual detail check; live jobs, 429s and ambiguous failures remain open. Checks rotate across at most 50 open IDs per run with one-second gaps and existing block backoff. Apply `20261214000400_workday_check_candidates.sql` to grant the restricted laptop role read-only access to open Workday IDs; update the pipeline before the laptop (steps in `sai_docs/09-workday-laptop.md` on the [`sai` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai/sai_docs) (Sai's working docs, not on main)). Uncapped boards are unchanged.
 
 - The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
 - Search watches page through new matches without replaying old ones and clear read alerts for any posted window.
@@ -86,7 +86,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - `max_delivery_attempts` (default 20) and a `dead` ledger for parked deliveries.
 - ETag conditional requests for the SimplifyJobs feed.
 - Dependabot for pip and GitHub Actions; `requests` pinned.
-- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout (since moved out of the repository to a developer's working branch).
+- `sai_docs/`: context, security audit, optimizations, scraper guide, todo, owner checkout (now kept on the `sai` branch only).
 - `state_snapshot.py`: validates and captures immutable, checksummed state generations and restores them safely.
 
 ### Changed
@@ -107,4 +107,4 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Pinger alerts send `allowed_mentions: { parse: [] }`.
 
 ### Security
-- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. Details were in a developer's working-branch notes (not in this repository; ask Sai for access if needed).
+- Open until the owner acts: S1 (secrets reachable from branch workflows), S2 (`notion_state.json` publishes a user's Discord ID, name, and application URLs), branch protection. Details: `sai_docs/archive/05-owner-checkout.md` on the [`sai` branch](https://github.com/Internship-Watcher/internship-watcher/tree/sai/sai_docs).
