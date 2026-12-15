@@ -9,6 +9,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ## [Unreleased]
 
 - Company-board jobs now close only after a second successful scan confirms they have been missing for at least 24 hours.
+- Fix: companies marked `"top": false` no longer leak into the default top-company list (and the site export's `top` flag) when they also match `simplify.company_keywords` (e.g. Rockwell Automation, Motorola, Sierra Nevada). Coverage is unchanged: their postings are still collected.
 - Site: the search watch now backs off on HTTP 429 (honoring `Retry-After`, bounded to 5 s–10 min) instead of retrying right away or showing an error; job details hide "First seen" when the date is missing or invalid instead of throwing.
 - The pinger exposes a public, safe status feed, dispatches website postings every 12 hours, and labels recovery alerts as resolved.
 - Close Jobright listings after 14 days absent from complete rolling-window snapshots; configure the delay with `jobright.missing_grace_days`. Invalid or unexpectedly small snapshots cannot trigger closure, and reappearance resets the timer.
