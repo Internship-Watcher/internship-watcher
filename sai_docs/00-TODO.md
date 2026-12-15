@@ -1,4 +1,4 @@
-# To-do (updated Dec 14, 2026, 7:45 PM PT)
+# To-do (updated Dec 14, 2026, 9:00 PM PT)
 
 Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audit-2026-12-14/`. Branch model: feature → `sai-dev` → promote (strip `sai_docs`, **squash-merge**) → `dev` → `main`.
 
@@ -13,6 +13,18 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 | E | Avy's merged branch `cleanup/remove-notion` still on GitHub. | Low | Avy deletes it. |
 | F | Jobright jobs never close (2,450 open and growing) because its feed is a rolling window. | Low/medium | Later: close Jobright jobs older than N days, or once they leave the window for long enough. |
 
+## Done tonight on `sai-dev` (local, not pushed; needs a `dev` PR with `sai_docs` stripped)
+
+- Duplicates: vansh shortlinks resolved to real URLs (Freehand astra). Live: 319 duplicate sets now merge exactly (fuzzy missed 179). New migration `20261214000500_vansh_feed_dedup.sql`; the view was 13–27s at 3x prod rows, fixed to ~0.2s.
+- Company boards: 24h + second-snapshot rule before closing (#36 follow-up done).
+- Jobright: closes after 14 days absent (`jobright.missing_grace_days`); 2,293 of 2,452 open rows are out of the feed; first run only starts timers (F done).
+- Worker: public `GET /status.json`, `postings.yml` dispatched every 12h, "Resolved: … recovered" wording. Needs a Worker redeploy; a dashboard `TARGETS` override must include postings.yml (A, #3 done in code).
+- `top: false` wins over Simplify keywords (Rockwell, Motorola, Sierra Nevada, Nissan Global); job matching kept exact so Sierra/General Dynamics etc. aren't caught.
+- Site: watch 429 backoff, invalid first-seen guard (#37 follow-up). Saved-jobs check: fixed by #29 for same-identity copies; shortlink gap closed by the dedup.
+- `laptop/README.md` rewritten for the Supabase path.
+- `status-page` branch synced with `sai-dev` (still the INTRN-theme version; not yet reworked to the friend's stats-page style).
+- Tests: 247 Python (all, with local Postgres), 48 Worker, 9 status-page.
+
 ## Open now
 
 | # | What | Who | Notes |
@@ -26,9 +38,7 @@ Start here. Older docs are in `archive/`. Audit reports from Dec 14 are in `audi
 
 | From | Follow-up |
 |---|---|
-| #36 | **Company boards** (Greenhouse/Lever/Ashby, `db.close_missing_jobs`) still close a job the first time one scan misses it. Apply the same 24h + second-snapshot rule. Asked Avy; Sai does it if he doesn't. |
 | #36 | Spot-check a few closed feed jobs after 24h (open SimplifyJobs went 1,215 → 969, vanshb03 722 → 623). |
-| #37 | Small: watch client has no special handling for a 429; invalid-date guard in `job-details.tsx` (c1 audit) skipped. |
 | #34 / status page | The Worker has no public `GET /status.json` yet; the status page needs it (contract in `status-page/README.md` on branch `status-page`). |
 | #35 | Nothing to do; watch the laptop log for "detail checks: N removed" when a job drops off a capped board. |
 | Board audit | Empty but valid boards (Deel, OpenEvidence, Shield AI, Spotify): re-check in a few weeks. |
@@ -51,11 +61,8 @@ Start order suggestion: company-boards 24h closing rule (Sonnet), then duplicate
 
 - Remove the old deploy key "internship-watcher bot (watch.yml)" from `internship-watcher-state` (Avy).
 - Scope `GH_PAT` to Actions only with an expiry once the bot repo is in the org.
-- Saved jobs: a job saved from a feed copy can look unsaved once a board copy appears. Check whether #29 fixed this.
 - `first_seen` is the earliest sighting anywhere, so a job a feed listed >45 days ago stays outside the default window when a board picks it up.
 - Source filter (Simplify, Jobright) misses postings that also exist on a direct board.
-- Top routing: `"top": false` companies matching `simplify.company_keywords` (Rockwell Automation, Sierra Nevada, Motorola Solutions) still route to the top list.
-- `laptop/README.md` still opens with the old git-results setup; rewrite around the Supabase path.
 
 ## Waiting on Avy (from the emails)
 
