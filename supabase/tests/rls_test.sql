@@ -172,3 +172,36 @@ do $$ begin
 end $$;
 
 select 'ALL RLS TESTS PASSED' as result;
+
+-- Analytics tables are private; only the collector is public.
+set role anon;
+select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+  begin
+    perform 1 from public.page_views;
+    raise exception 'FAIL: anon read page views';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
+    raise exception 'FAIL: anon called analytics';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+do $$ begin
+  begin
+    perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
+    raise exception 'FAIL: non-owner called analytics';
+  exception when raise_exception then
+    if sqlerrm <> 'forbidden' then raise; end if;
+  end;
+  begin
+    perform public.product_metrics();
+    raise exception 'FAIL: non-owner called product metrics';
+  exception when raise_exception then
+    if sqlerrm <> 'forbidden' then raise; end if;
+  end;
+end $$;
+reset role;
