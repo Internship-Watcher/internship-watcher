@@ -64,8 +64,12 @@ and never fails the run. A `null`, invalid or missing number is unknown: the Wor
 raises a "can't check …" incident instead of a data-wrong one and does not clear
 an open data incident. A pipeline that sends no `data` at all raises one
 "can't check job data" incident, so roll out the pipeline before the Worker.
-These incidents use the usual confirm, hourly reminder and Resolved flow. A real
-drop alert clears once the pre-drop counts leave the 24 h window.
+These incidents use the usual confirm, hourly reminder and Resolved flow. Zero is
+confirmed independently, including when the baseline is unavailable. A drop stays
+open through zero or an unknown baseline and clears only after two checks with a
+positive count at least half of a valid maximum. An unknown comparison resets that
+recovery streak; other data checks continue. The rolling maximum can fall as older
+counts leave the 24 h window, allowing a drop to clear once the comparison is healthy.
 
 ## Public status
 

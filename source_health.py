@@ -19,16 +19,19 @@ def open_jobs_history(previous, open_jobs, now):
     no extra query. An unknown count adds nothing; malformed entries are dropped.
     """
     hour = now // 3600 * 3600
-    kept = [[h, n] for h, n in (entry for entry in (previous or [])
-                                if isinstance(entry, list) and len(entry) == 2)
-            if isinstance(h, (int, float)) and isinstance(n, int) and not isinstance(n, bool)
-            and n >= 0 and now - h < OPEN_JOBS_BASELINE_SECONDS]
-    if open_jobs is not None:
-        if kept and kept[-1][0] == hour:
-            kept[-1][1] = max(kept[-1][1], open_jobs)
-        else:
-            kept.append([hour, open_jobs])
-    return kept
+    buckets = {}
+    for entry in previous if isinstance(previous, list) else []:
+        if not isinstance(entry, list) or len(entry) != 2:
+            continue
+        h, n = entry
+        if (isinstance(h, bool) or not isinstance(h, (int, float))
+                or not now - OPEN_JOBS_BASELINE_SECONDS < h <= now or h % 3600 != 0
+                or isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= 2**53 - 1):
+            continue
+        buckets[h] = max(buckets.get(h, 0), n)
+    if isinstance(open_jobs, int) and not isinstance(open_jobs, bool) and 0 <= open_jobs <= 2**53 - 1:
+        buckets[hour] = max(buckets.get(hour, 0), open_jobs)
+    return [[h, buckets[h]] for h in sorted(buckets)]
 
 
 def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
