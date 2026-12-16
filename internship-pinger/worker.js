@@ -144,7 +144,12 @@ async function checkTarget(target, headers, now, state) {
     // in-flight run counts, so a newer queued or completed run cannot hide an
     // older stuck one that the alert loop below reports.
     const pending = IN_FLIGHT.includes(latest?.status);
-    const completedRun = recent.find((r) => r.status === "completed");
+    // Runs are listed by creation. In one concurrency group a newer run can
+    // finish (for example, cancelled while pending) before an older one does,
+    // so the last outcome is the run that completed last.
+    const completedAt = (r) => timestamp(r.completed_at || r.updated_at, now) ?? -Infinity;
+    const completedRun = recent.filter((r) => r.status === "completed")
+      .reduce((last, r) => (!last || completedAt(r) > completedAt(last) ? r : last), undefined);
     let overdue = false, unknownStart = false;
     for (const run of runs) {
       if (!IN_FLIGHT.includes(run.status) || isGhostQueue(prefix, run)) continue;

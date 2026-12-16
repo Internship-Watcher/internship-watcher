@@ -620,3 +620,22 @@ test("known ghost queues do not degrade public status", async (t) => {
   const status = (await (await worker.fetch(new Request("https://monitor.test/status.json"), h.env)).json()).components[0];
   assert.equal(status.state, "operational");
 });
+
+test("status uses the most recently completed run, not the most recently created one", async (t) => {
+  const h = freshStatusHarness(t);
+  // Newest first by creation: run 3 was cancelled while run 2 was still running.
+  const cancelled = run(3, { conclusion: "cancelled", created_at: at(52), updated_at: at(58) });
+  h.runs = [run(4, { status: "pending", conclusion: null, created_at: at(58), updated_at: at(58) }), cancelled,
+    run(2, { status: "in_progress", conclusion: null, created_at: at(48), run_started_at: at(48) }),
+    run(1, { created_at: at(38), updated_at: at(46) })];
+  await h.tick(60);
+  assert.equal((await h.status()).state, "outage", "the cancellation is still the latest completion");
+  h.runs = [h.runs[0], cancelled, run(2, { created_at: at(48), updated_at: at(62) }), h.runs[3]];
+  await h.tick(63);
+  const status = await h.status();
+  assert.equal(status.state, "operational");
+  assert.equal(status.detail, "Run pending; last completed run succeeded");
+  h.runs = [h.runs[0], run(3, { conclusion: "failure", created_at: at(52), updated_at: at(66) }), h.runs[2], h.runs[3]];
+  await h.tick(67);
+  assert.equal((await h.status()).state, "outage", "a failure that completes last stays visible");
+});
