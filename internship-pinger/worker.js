@@ -291,9 +291,14 @@ function checkData(data, now, observations, checked) {
   else {
     checked.add("data/open-jobs");
     if (open === 0) add("open-jobs-zero", "0 open jobs on the site", "data/open-jobs");
-    else if (max !== null && open < max * DATA_LIMITS.openJobsDropFraction) {
-      const n = (v) => v.toLocaleString("en-US");
-      add("open-jobs-drop", `open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(max)} → ${n(open)})`, "data/open-jobs");
+    else if (max === null) {
+      add("open-jobs-baseline-unknown", `can't check open jobs against the 24 h maximum ${missing}`, "data/open-jobs-drop", { unknown: true });
+    } else {
+      checked.add("data/open-jobs-drop");
+      if (open < max * DATA_LIMITS.openJobsDropFraction) {
+        const n = (v) => v.toLocaleString("en-US");
+        add("open-jobs-drop", `open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(max)} → ${n(open)})`, "data/open-jobs");
+      }
     }
   }
   const newest = time(data.newest_first_seen);

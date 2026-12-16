@@ -815,3 +815,74 @@ for (const [status, deadline] of [["queued", 20], ["in_progress", 30]]) {
     assert.equal(state(), "degraded");
   });
 }
+
+
+test("Website workflow has a checks name", () => {
+  assert.equal(displayName("Internship-Watcher/internship-watcher", "website.yml"), "Website checks");
+});
+
+test("Job data: a worsening drop stays open through zero and below-half counts", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 });
+  await h.tick(); await h.tick(10);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 0, open_jobs_24h_max: 2000 }, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: open jobs fell by more than half in 24 h (2,000 → 400)",
+    "🔴 Problem: **Job data**: 0 open jobs on the site",
+  ]);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 }, BASE + 40 * MIN);
+  h.fresh(40); await h.tick(40); h.fresh(50); await h.tick(50);
+  assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+  await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 }, BASE + 60 * MIN);
+  h.fresh(60); await h.tick(60);
+  assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+  h.fresh(70); await h.tick(70);
+  assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
+});
+
+test("Job data: missing or invalid baseline interrupts drop recovery", async () => {
+  for (const max of [undefined, null, -1, "2000"]) {
+    const h = dataHarness();
+    await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 });
+    await h.tick(); await h.tick(10);
+    await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 }, BASE + 20 * MIN);
+    h.fresh(20); await h.tick(20);
+    await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: max }, BASE + 30 * MIN);
+    h.fresh(30); const result = await h.tick(30);
+    assert.equal(result.monitorOk, false);
+    assert.ok(result.problems.some(m => m.includes("can't check") && m.includes("open jobs")));
+    h.fresh(40); await h.tick(40);
+    assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+    assert.equal(h.messages.filter(m => m.includes("Problem") && m.includes("fell by")).length, 1);
+    await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 }, BASE + 50 * MIN);
+    h.fresh(50); await h.tick(50);
+    assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+    h.fresh(60); await h.tick(60);
+    assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
+  }
+});
+
+test("Job data: zero without a baseline alerts once on the next tick", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 0, open_jobs_24h_max: null });
+  await h.tick(); await h.tick(10);
+  assert.equal(h.messages.filter(m => m.includes("Problem") && m.includes("0 open jobs")).length, 1);
+  assert.ok(!h.messages.some(m => m.includes("fell by")));
+});
+
+
+test("Job data: unavailable baseline leaves drop open without masking other checks", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 });
+  await h.tick(); await h.tick(10);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: null,
+    newest_first_seen: (BASE - 25 * HOURS) / 1000 }, BASE + 20 * MIN);
+  h.fresh(20); const result = await h.tick(20);
+  assert.equal(result.monitorOk, false);
+  assert.ok(result.problems.some(m => m.includes("can't check open jobs")));
+  assert.ok(result.problems.some(m => m.includes("no new jobs")));
+  h.fresh(30); await h.tick(30);
+  assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+  assert.equal(h.messages.filter(m => m.includes("Problem") && m.includes("fell by")).length, 1);
+});

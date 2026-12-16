@@ -45,7 +45,10 @@ export function reconcile(state, observations, checked, now) {
       continue;
     }
     const p = active.get(key);
-    const healthy = checked.has(incident.scope) && (!p || (p.resolved && incident.confirmed));
+    // Existing drop incidents retain their stored scope, but clearing them requires
+    // a positive count and a valid baseline; zero or unknown is not recovery.
+    const scope = key === "data/open-jobs-drop" ? "data/open-jobs-drop" : incident.scope;
+    const healthy = checked.has(scope) && (!p || (p.resolved && incident.confirmed));
     if (healthy) {
       if (!incident.confirmed) { delete state.incidents[key]; continue; }
       incident.healthySince ??= now;

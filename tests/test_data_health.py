@@ -69,6 +69,18 @@ class OpenJobsHistoryTests(unittest.TestCase):
         # The 12:00 bucket ages out once a full day has passed since it started.
         self.assertEqual(open_jobs_history(history, 60, NOW + 24 * 3600), [[NOW + 3600, 50], [NOW + 24 * 3600, 60]])
 
+    def test_malformed_history_is_bounded_and_validated(self):
+        for previous in (42, "bad", {}, True):
+            with self.subTest(previous=previous):
+                self.assertEqual(open_jobs_history(previous, 50, NOW), [[NOW, 50]])
+        previous = [[NOW - 3600, 200], [NOW + 3600, 9999], [True, 9000],
+                    [float("nan"), 9000], [float("inf"), 9000], [NOW, True],
+                    [NOW, -1], [NOW, 2.5], [NOW, 2**53], [NOW - 1, 5000], [NOW - 7200, 300], [NOW - 3600, 250]]
+        self.assertEqual(open_jobs_history(previous, None, NOW),
+                         [[NOW - 7200, 300], [NOW - 3600, 250]])
+        self.assertEqual(open_jobs_history([], True, NOW), [])
+        self.assertEqual(open_jobs_history([], float("nan"), NOW), [])
+
     def test_unknown_count_keeps_history_and_bad_entries_are_dropped(self):
         history = [[NOW, 120], ["x", 1], [NOW, -1], None]
         self.assertEqual(open_jobs_history(history, None, NOW + 60), [[NOW, 120]])
@@ -102,6 +114,13 @@ class PipelineDataSummaryTests(unittest.TestCase):
         self.assertEqual(saved["data"], {**summary, "open_jobs_24h_max": 2000})
         self.assertEqual(saved["open_jobs_hourly"], [[NOW - 3600, 2000], [NOW, 800]])
         self.assertIs(published, saved)
+
+    def test_malformed_history_does_not_fail_pipeline(self):
+        summary = {"open_jobs": 42, "newest_first_seen": NOW - 60, "postings_snapshot_at": NOW - 3600}
+        code, saved, _ = self.run_pipeline({"open_jobs_hourly": 42}, summary)
+        self.assertEqual(code, 0)
+        self.assertEqual(saved["data"], {**summary, "open_jobs_24h_max": 42})
+        self.assertEqual(saved["open_jobs_hourly"], [[NOW, 42]])
 
     def test_failed_reads_are_reported_unknown_and_do_not_fail_the_run(self):
         unknown = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
