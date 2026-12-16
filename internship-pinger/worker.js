@@ -22,6 +22,22 @@ const HISTORY_MS = 24 * HOUR;
 const MAX_PAGES = 5;
 const IN_FLIGHT = ["queued", "in_progress", "waiting", "pending", "requested"];
 const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
+// Job-data sanity thresholds (numbers come from the pipeline's health summary).
+const DATA_LIMITS = Object.freeze({
+  // Alert when open jobs fall below this share of the day's highest count. Seasonal
+  // decline is gradual and never halves in a day; a broken closure sweep or upsert does.
+  openJobsDropFraction: 0.5,
+  // Wording only: the window of open_jobs_24h_max. Must match OPEN_JOBS_BASELINE_SECONDS
+  // in source_health.py, which computes that maximum.
+  openJobsWindowMs: 24 * HOUR,
+  // Hundreds of boards plus three feeds add new postings every day in season, so a
+  // whole day with nothing new means discovery or the upsert is broken.
+  newJobsWithinMs: 24 * HOUR,
+  // The site turns pay/sponsorship filters off once the snapshot is 48 h old
+  // (SNAPSHOT_TTL in site/src/lib/posting-index.ts). Postings refresh every 12 h,
+  // so 36 h means two refreshes have been missed and leaves 12 h to fix it.
+  postingsSnapshotMaxAgeMs: 36 * HOUR,
+});
 
 function parseTargets(env) {
   const raw = env.TARGETS ? env.TARGETS.split(",") : env.REPO ? [`${env.REPO}:${WORKFLOW}`] : DEFAULT_TARGETS;
@@ -238,7 +254,51 @@ function checkHealth(health, env, now) {
       add(`source/${source}`, laptop ? "laptop Workday results are stale or missing" : `${source} has been down since ${discordTime(since)}`, scope);
     }
   }
+  checkData(health.data, now, observations, checked);
   return { observations, checked, monitorOk: !observations.some((p) => p.unknown) };
+}
+
+// Runs that succeed but leave the job data wrong. A missing or invalid number (older
+// pipeline, failed read) is unknown: it raises a "can't check" incident and leaves its
+// scope unchecked, so it never alerts as data-wrong nor clears an open data incident.
+function checkData(data, now, observations, checked) {
+  const add = (key, reason, scope, extra) =>
+    observations.push(observation(`data/${key}`, scope, ALERT_NAMES.data, reason, extra));
+  const missing = "(the pipeline didn't report it)";
+  const hours = (ms) => `${ms / HOUR} h`; // thresholds read as "24 h", not "1 d"
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    add("missing", `can't check job data ${missing}`, "data", { unknown: true });
+    return;
+  }
+  checked.add("data");
+  const count = (v) => Number.isSafeInteger(v) && v >= 0 ? v : null;
+  const time = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 && v * 1000 <= now + 5 * MINUTE ? v * 1000 : null;
+  const open = count(data.open_jobs), max = count(data.open_jobs_24h_max);
+  if (open === null) add("open-jobs-unknown", `can't check open jobs ${missing}`, "data/open-jobs", { unknown: true });
+  else {
+    checked.add("data/open-jobs");
+    if (open === 0) add("open-jobs-zero", "0 open jobs on the site", "data/open-jobs");
+    else if (max !== null && open < max * DATA_LIMITS.openJobsDropFraction) {
+      const n = (v) => v.toLocaleString("en-US");
+      add("open-jobs-drop", `open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(max)} → ${n(open)})`, "data/open-jobs");
+    }
+  }
+  const newest = time(data.newest_first_seen);
+  if (newest === null) add("new-jobs-unknown", `can't check for new jobs ${missing}`, "data/new-jobs", { unknown: true });
+  else {
+    checked.add("data/new-jobs");
+    if (now - newest >= DATA_LIMITS.newJobsWithinMs) {
+      add("new-jobs", `no new jobs in ${hours(DATA_LIMITS.newJobsWithinMs)} (newest first seen ${discordTime(newest)})`, "data/new-jobs");
+    }
+  }
+  const snapshot = time(data.postings_snapshot_at);
+  if (snapshot === null) add("postings-snapshot-unknown", `can't check the website postings snapshot ${missing}`, "data/postings-snapshot", { unknown: true });
+  else {
+    checked.add("data/postings-snapshot");
+    if (now - snapshot >= DATA_LIMITS.postingsSnapshotMaxAgeMs) {
+      add("postings-snapshot", `website postings snapshot hasn't refreshed since ${discordTime(snapshot)} (the site turns pay/sponsorship filters off at 48 h)`, "data/postings-snapshot");
+    }
+  }
 }
 
 async function checkAll(event, env, state, health) {

@@ -9,6 +9,7 @@ export const ALERT_NAMES = Object.freeze({
   "internship-watcher:source-doctor.yml": "Source doctor",
   "internship-watcher-discord:watch.yml": "Discord bot (legacy)",
   sources: "Job sources",
+  data: "Job data",
   config: "Alert Worker config",
 });
 
