@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatBucket, niceMax, delta, formatCount, formatDuration, formatPercent, heatmapGrid, overallStatus, parseRange, parseStatus, rankWidths, rangeWindow } from "./ops.ts";
+import { fillBuckets, formatBucket, niceMax, delta, sessionDelta, sessionValue, formatCount, formatDuration, formatPercent, heatmapGrid, overallStatus, parseRange, parseStatus, rankWidths, rangeWindow } from "./ops.ts";
 
 test("parseRange accepts known ranges and defaults to 7d", () => {
   assert.equal(parseRange("24h"), "24h");
@@ -102,4 +102,37 @@ test("formatBucket labels UTC hour and day buckets", () => {
   assert.equal(formatBucket("2026-12-08T00:00:00+00:00", "day"), "Dec 08");
   assert.equal(formatBucket("2026-12-08T14:00:00Z", "hour"), "14:00");
   assert.equal(formatBucket("nonsense", "day"), "");
+});
+
+test("bounce fractions display as percentages and change in percentage points", () => {
+  assert.equal(formatPercent(0.5), "50.0%");
+  assert.equal(delta(0.5, 0.4, "points", true).text, "↑ 10.0 pp");
+});
+
+test("fillBuckets keeps quiet hours as zero bars in time order", () => {
+  const rows = [{ t: "2026-12-14T23:00:00+00:00", views: 3, visitors: 2 }, { t: "2026-12-14T01:00:00+00:00", views: 1, visitors: 1 }];
+  const filled = fillBuckets(rows, "2026-12-14T00:20:00Z", "2026-12-15T00:20:00Z", "hour", { views: 0, visitors: 0 });
+  assert.equal(filled.length, 25);
+  assert.equal(formatBucket(filled[0].t, "hour"), "00:00");
+  assert.deepEqual(filled[1], rows[1]);
+  assert.deepEqual(filled[23], rows[0]);
+  assert.deepEqual(filled[24], { t: "2026-12-15T00:00:00.000Z", views: 0, visitors: 0 });
+  assert.equal(filled.filter((r) => r.views === 0).length, 23);
+});
+
+test("fillBuckets fills days, ends before an exact boundary and keeps unexpected rows", () => {
+  const days = fillBuckets([{ t: "2026-12-10", n: 4 }], "2026-12-08T00:00:00Z", "2026-12-11T00:00:00Z", "day", { n: 0 });
+  assert.deepEqual(days.map((r) => [formatBucket(r.t, "day"), r.n]), [["Dec 08", 0], ["Dec 09", 0], ["Dec 10", 4]]);
+  const outside = fillBuckets([{ t: "2026-12-11", n: 1 }], "2026-12-10T05:00:00Z", "2026-12-11T00:00:00Z", "day", { n: 0 });
+  assert.deepEqual(outside.map((r) => r.n), [0, 1]);
+  assert.deepEqual(fillBuckets<{ t: string; n: number }>([], "bad", "2026-12-11T00:00:00Z", "day", { n: 0 }), []);
+});
+
+test("session rates have no value or change without visits in that window", () => {
+  assert.equal(sessionValue(0, 0), null);
+  assert.equal(sessionValue(0.5, 4), 0.5);
+  assert.equal(sessionDelta(0.5, 0, 4, 0, "points", true), undefined, "no previous visits is not a 0% baseline");
+  assert.equal(sessionDelta(0, 0.5, 0, 4, "points", true), undefined);
+  assert.deepEqual(sessionDelta(0.5, 0.4, 4, 5, "points", true), { text: "↑ 10.0 pp", tone: "bad" });
+  assert.deepEqual(sessionDelta(120, 100, 4, 5), { text: "↑ 20.0%", tone: "good" });
 });

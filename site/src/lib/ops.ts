@@ -100,3 +100,26 @@ export function formatBucket(t: string, bucket: "hour" | "day") {
   if (Number.isNaN(d.getTime())) return "";
   return bucket === "hour" ? `${String(d.getUTCHours()).padStart(2, "0")}:00` : `${MONTHS[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, "0")}`;
 }
+
+const BUCKET_MS = { hour: 3_600_000, day: 86_400_000 } as const;
+
+/** Every UTC bucket overlapping [from, to), with quiet ones zero-filled so bars keep their time position. */
+export function fillBuckets<T extends { t: string }>(rows: T[], from: string, to: string, bucket: "hour" | "day", empty: Omit<T, "t">): T[] {
+  const step = BUCKET_MS[bucket], start = Date.parse(from), end = Date.parse(to);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return rows;
+  const byTime = new Map<number, T>();
+  for (const r of rows) { const t = Date.parse(r.t); if (Number.isFinite(t)) byTime.set(t, r); }
+  for (let t = Math.floor(start / step) * step; t < end; t += step) {
+    if (!byTime.has(t)) byTime.set(t, { ...empty, t: new Date(t).toISOString() } as T);
+  }
+  return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => r);
+}
+
+/** A per-visit rate or average only exists for a window that had visits. */
+export function sessionValue(value: number, visits: number) { return visits > 0 ? value : null; }
+
+/** Compare per-visit metrics only when both windows had visits; otherwise there is no baseline. */
+export function sessionDelta(current: number, previous: number, currentVisits: number, previousVisits: number,
+  unit: "percent" | "points" = "percent", lowerIsBetter = false): Delta | undefined {
+  return currentVisits > 0 && previousVisits > 0 ? delta(current, previous, unit, lowerIsBetter) : undefined;
+}

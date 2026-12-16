@@ -542,3 +542,100 @@ test("public status distinguishes missing, stale, failed and unavailable checks"
   h.apiStatus = 503; await h.tick(50); now = BASE + 50 * MIN;
   assert.equal((await status()).state, "unknown");
 });
+
+for (const [status, deadline] of [["queued", 20], ["in_progress", 30]]) {
+  test(`status preserves the last result during ${status} until its deadline`, async () => {
+    const h = harness({ SOURCE_HEALTH_ENABLED: "false" });
+    const pending = run(2, { status, conclusion: null });
+    const state = () => h.data.get("state").targetStatus[TARGET].runState;
+    h.runs = [pending];
+    await h.tick();
+    assert.equal(state(), "unknown");
+    h.runs = [pending, run(1, { conclusion: "failure" })];
+    await h.tick(1);
+    assert.equal(state(), "outage");
+    h.runs = [pending, run(1)];
+    await h.tick(deadline - 1);
+    assert.equal(state(), "operational");
+    await h.tick(deadline);
+    assert.equal(state(), "degraded");
+  });
+}
+
+// Fresh success (staleMinutes 120) keeps the separate freshness guard out of these results.
+function freshStatusHarness(t) {
+  const h = harness({ SOURCE_HEALTH_ENABLED: "false",
+    TARGET_CONFIG: JSON.stringify({ [TARGET]: { dispatch: true, staleMinutes: 120 } }) });
+  t.mock.method(Date, "now", () => h.now);
+  h.status = async () => (await (await worker.fetch(new Request("https://monitor.test/status.json"), h.env)).json()).components[0];
+  return h;
+}
+const at = (minutes) => new Date(BASE + minutes * MIN).toISOString();
+
+test("a newer pending run cannot hide an older overdue in-progress run", async (t) => {
+  const h = freshStatusHarness(t);
+  h.runs = [run(3, { status: "pending", conclusion: null, created_at: at(55), updated_at: at(55) }),
+    run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) }),
+    run(1, { created_at: at(0), updated_at: at(5) })];
+  const { problems } = await h.tick(60);
+  assert.ok(problems.some((p) => /in_progress for 45 minutes/.test(p)));
+  const status = await h.status();
+  assert.equal(status.stale, false);
+  assert.equal(status.state, "degraded");
+  assert.equal(status.detail, "Run exceeded its deadline");
+});
+
+test("a newer completed success cannot hide an older overdue in-progress run", async (t) => {
+  const h = freshStatusHarness(t);
+  h.runs = [run(3, { created_at: at(50), updated_at: at(55) }),
+    run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) })];
+  await h.tick(60);
+  const status = await h.status();
+  assert.equal(status.state, "degraded");
+  assert.equal(status.detail, "Run exceeded its deadline");
+});
+
+test("an older overdue queued run degrades status but a completed failure stays visible", async (t) => {
+  const h = freshStatusHarness(t);
+  const queued = run(2, { status: "queued", conclusion: null, created_at: at(30), updated_at: at(30) });
+  h.runs = [run(3, { status: "in_progress", conclusion: null, created_at: at(55), run_started_at: at(55) }), queued,
+    run(1, { created_at: at(0), updated_at: at(5) })];
+  await h.tick(60);
+  assert.equal((await h.status()).state, "degraded");
+  h.runs = [h.runs[0], queued, run(1, { conclusion: "failure", created_at: at(0), updated_at: at(5) })];
+  h.success = [run(0, { created_at: at(-5), updated_at: at(-1) })];
+  await h.tick(61);
+  const status = await h.status();
+  assert.equal(status.state, "outage");
+  assert.equal(status.detail, "Workflow disabled or last completed run failed");
+});
+
+test("known ghost queues do not degrade public status", async (t) => {
+  const target = "Internship-Watcher/internship-watcher:pipeline.yml";
+  const h = harness({ TARGETS: target, TARGET_CONFIG: "{}", SOURCE_HEALTH_ENABLED: "false" });
+  t.mock.method(Date, "now", () => h.now);
+  h.runs = [run(5, { created_at: at(55), updated_at: at(58) }),
+    run(47900841441, { status: "queued", conclusion: null, created_at: "2026-12-07T19:20:13Z" })];
+  await h.tick(60);
+  const status = (await (await worker.fetch(new Request("https://monitor.test/status.json"), h.env)).json()).components[0];
+  assert.equal(status.state, "operational");
+});
+
+test("status uses the most recently completed run, not the most recently created one", async (t) => {
+  const h = freshStatusHarness(t);
+  // Newest first by creation: run 3 was cancelled while run 2 was still running.
+  const cancelled = run(3, { conclusion: "cancelled", created_at: at(52), updated_at: at(58) });
+  h.runs = [run(4, { status: "pending", conclusion: null, created_at: at(58), updated_at: at(58) }), cancelled,
+    run(2, { status: "in_progress", conclusion: null, created_at: at(48), run_started_at: at(48) }),
+    run(1, { created_at: at(38), updated_at: at(46) })];
+  await h.tick(60);
+  assert.equal((await h.status()).state, "outage", "the cancellation is still the latest completion");
+  h.runs = [h.runs[0], cancelled, run(2, { created_at: at(48), updated_at: at(62) }), h.runs[3]];
+  await h.tick(63);
+  const status = await h.status();
+  assert.equal(status.state, "operational");
+  assert.equal(status.detail, "Run pending; last completed run succeeded");
+  h.runs = [h.runs[0], run(3, { conclusion: "failure", created_at: at(52), updated_at: at(66) }), h.runs[2], h.runs[3]];
+  await h.tick(67);
+  assert.equal((await h.status()).state, "outage", "a failure that completes last stays visible");
+});
