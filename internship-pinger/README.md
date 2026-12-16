@@ -40,10 +40,32 @@ problems, not silent green status.
 ### Source health
 
 After saving health in Supabase, `pipeline.py` sends **only source keys,
-ok/skipped flags and outage timestamps** to authenticated `POST /health`.
-No jobs, error bodies, database credentials or private artifacts are sent.
+ok/skipped flags, outage timestamps and four job-data numbers** to authenticated
+`POST /health`. No jobs, error bodies, database credentials or private artifacts are sent.
 The latest snapshot lives in the Durable Object; the raw snapshot is not public.
 Older snapshots cannot overwrite newer ones.
+
+### Job data
+
+Runs can succeed and still leave the job data wrong. Each pipeline run adds a
+`data` object to its health summary (Supabase `health.json` and `POST /health`),
+read cheaply after its writes:
+
+| Number | Read | Worker alerts (**Job data**) when |
+|---|---|---|
+| `open_jobs` | open jobs first seen in the site's 45-day window (range over `jobs_first_seen_idx`) | it is 0 |
+| `open_jobs_24h_max` | highest `open_jobs` in the last 24 h, from hourly buckets kept in `health.json` (no query) | `open_jobs` is below half of it |
+| `newest_first_seen` | `max(first_seen)` (same index) | nothing new in 24 h |
+| `postings_snapshot_at` | the one `posting_snapshot` row's `generated_ms` | older than 36 h (the site turns pay/sponsorship filters off at 48 h) |
+
+Thresholds are `DATA_LIMITS` in `worker.js` (the 24 h window is also
+`OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`). A failed read is sent as `null`
+and never fails the run. A `null`, invalid or missing number is unknown: the Worker
+raises a "can't check …" incident instead of a data-wrong one and does not clear
+an open data incident. A pipeline that sends no `data` at all raises one
+"can't check job data" incident, so roll out the pipeline before the Worker.
+These incidents use the usual confirm, hourly reminder and Resolved flow. A real
+drop alert clears once the pre-drop counts leave the 24 h window.
 
 ## Public status
 

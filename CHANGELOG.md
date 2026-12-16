@@ -8,6 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Job data checks: the pipeline's health summary now carries open jobs (site window), a rolling 24 h maximum, the newest first-seen time and the website postings snapshot time. The alert Worker posts **Job data** incidents to Discord `#alerts` when open jobs are 0 or fall by more than half in 24 h, nothing new is first seen in 24 h, or the postings snapshot is over 36 h old. Failed reads are reported as unknown and never fail the run. No migration or new secret. Deploy the pipeline before the Worker.
 - Pinger: Discord `#alerts` messages read plainly: friendly names (Pipeline, Website postings refresh, Discord bot (legacy), Job sources, Alert Worker config), plain-English reasons, and `🔴 Problem:` / `⏰ Still failing:` / `✅ Resolved:` prefixes with how long a problem has lasted. Run links, embed suppression, the 1950-character cap and `/status.json` are unchanged; alerts queued before the update still deliver.
 - Pinger: the Healthchecks heartbeat now fails only when the Worker crashes or can't deliver to Discord. Failed checks (such as a one-off dispatch error) ping success and are left to Discord's confirmed alerts.
 - Site: the tracker marks saved roles whose posting has closed with a "Posting closed" badge (the link still works), adds an All / Open / Closed postings filter, and the CSV export gains a `postingClosed` column.

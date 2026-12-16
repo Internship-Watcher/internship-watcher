@@ -635,7 +635,8 @@ test("Job sources: problem and resolved messages", async () => {
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
   const reason = `https://boards.example/acme has been down since <t:${since}:f>`;
   const laptop = "laptop Workday results are stale or missing";
-  assert.deepEqual(h.messages.sort(), [
+  // This health report has no job-data numbers; those are covered by the Job data tests.
+  assert.deepEqual(h.messages.filter((m) => m.includes("**Job sources**")).sort(), [
     `✅ Resolved: **Job sources**: ${laptop} — cleared after 20 min`,
     `✅ Resolved: **Job sources**: ${reason} — cleared after 20 min`,
     `🔴 Problem: **Job sources**: ${laptop}`,
@@ -680,4 +681,119 @@ test("formatted alerts stay capped, keep links, and never ping anyone", async ()
   await h.tick(); await h.tick(10);
   assert.deepEqual(bodies[0].allowed_mentions, { parse: [] });
   assert.equal(bodies[0].flags, 4);
+});
+
+// ---- Job data sanity checks (runs that succeed but leave the data wrong) ----
+const HOURS = 60 * MIN;
+const GOOD_DATA = { open_jobs: 800, open_jobs_24h_max: 900,
+  newest_first_seen: (BASE - HOURS) / 1000, postings_snapshot_at: (BASE - 12 * HOURS) / 1000 };
+async function healthData(h, data, at = h.now) {
+  const body = { last_completed_scan: at / 1000, sources: { board: { ok: true } }, ...(data === undefined ? {} : { data }) };
+  return worker.fetch(new Request("https://monitor.test/health", { method: "POST",
+    headers: { Authorization: "Bearer test-health-token", "Content-Type": "application/json" },
+    body: JSON.stringify(body) }), h.env);
+}
+function dataHarness() {
+  return harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
+}
+// Problem on the confirming tick (10), then good data from 20 and Resolved on 30.
+async function dataLifecycle(bad) {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, ...bad });
+  const first = await h.tick();
+  await h.tick(10);
+  await healthData(h, GOOD_DATA, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  return { h, first };
+}
+
+test("healthy job data raises nothing", async () => {
+  const h = dataHarness();
+  await healthData(h, GOOD_DATA);
+  const result = await h.tick();
+  assert.deepEqual(result.problems, []);
+  assert.equal(result.monitorOk, true);
+});
+
+test("Job data: zero open jobs alerts, confirms on the next tick and resolves", async () => {
+  const { h, first } = await dataLifecycle({ open_jobs: 0 });
+  assert.deepEqual(first.problems, ["**Job data**: 0 open jobs on the site"]);
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: 0 open jobs on the site",
+    "✅ Resolved: **Job data**: 0 open jobs on the site — cleared after 20 min",
+  ]);
+});
+
+test("Job data: open jobs falling by more than half in 24 h alerts and resolves", async () => {
+  const { h } = await dataLifecycle({ open_jobs: 999, open_jobs_24h_max: 2000 });
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: open jobs fell by more than half in 24 h (2,000 → 999)",
+    "✅ Resolved: **Job data**: open jobs fell by more than half in 24 h (2,000 → 999) — cleared after 20 min",
+  ]);
+  const half = dataHarness();
+  await healthData(half, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 });
+  assert.deepEqual((await half.tick()).problems, []);
+});
+
+test("Job data: no new job first seen in 24 h alerts and resolves", async () => {
+  const newest = BASE - 24 * HOURS;
+  const { h } = await dataLifecycle({ newest_first_seen: newest / 1000 });
+  const reason = `no new jobs in 24 h (newest first seen <t:${newest / 1000}:f>)`;
+  assert.deepEqual(h.messages, [`🔴 Problem: **Job data**: ${reason}`,
+    `✅ Resolved: **Job data**: ${reason} — cleared after 20 min`]);
+  const recent = dataHarness();
+  await healthData(recent, { ...GOOD_DATA, newest_first_seen: (newest + MIN) / 1000 });
+  assert.deepEqual((await recent.tick()).problems, []);
+});
+
+test("Job data: postings snapshot older than 36 h alerts before the site's 48 h cut-off", async () => {
+  const at = BASE - 36 * HOURS;
+  const { h } = await dataLifecycle({ postings_snapshot_at: at / 1000 });
+  const reason = `website postings snapshot hasn't refreshed since <t:${at / 1000}:f> (the site turns pay/sponsorship filters off at 48 h)`;
+  assert.deepEqual(h.messages, [`🔴 Problem: **Job data**: ${reason}`,
+    `✅ Resolved: **Job data**: ${reason} — cleared after 20 min`]);
+  const fresh = dataHarness();
+  await healthData(fresh, { ...GOOD_DATA, postings_snapshot_at: (at + MIN) / 1000 });
+  assert.deepEqual((await fresh.tick()).problems, []);
+});
+
+test("Job data: a missing number is unknown, never data-wrong, and cannot clear an open incident", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 0 });
+  await h.tick(); await h.tick(10);
+  assert.deepEqual(h.messages, ["🔴 Problem: **Job data**: 0 open jobs on the site"]);
+  // A failed read (null), an invalid value and a missing field are all unknown.
+  await healthData(h, { open_jobs: null, open_jobs_24h_max: null, newest_first_seen: "soon" }, BASE + 20 * MIN);
+  h.fresh(20); const result = await h.tick(20);
+  assert.equal(result.monitorOk, false);
+  assert.deepEqual(result.problems.sort(), [
+    "**Job data**: can't check for new jobs (the pipeline didn't report it)",
+    "**Job data**: can't check open jobs (the pipeline didn't report it)",
+    "**Job data**: can't check the website postings snapshot (the pipeline didn't report it)",
+  ]);
+  h.fresh(30); await h.tick(30);
+  assert.ok(!h.messages.some((m) => m.startsWith("✅")), "unknown data must not resolve the zero-jobs incident");
+  assert.ok(!h.messages.some((m) => /no new jobs|snapshot hasn't/.test(m)));
+});
+
+test("Job data: an older pipeline without data numbers raises one 'can't check' incident", async () => {
+  const h = dataHarness();
+  assert.equal((await healthData(h, undefined)).status, 204);
+  const result = await h.tick();
+  assert.deepEqual(result.problems, ["**Job data**: can't check job data (the pipeline didn't report it)"]);
+  assert.equal(result.monitorOk, false);
+  await h.tick(10);
+  await healthData(h, GOOD_DATA, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: can't check job data (the pipeline didn't report it)",
+    "✅ Resolved: **Job data**: can't check job data (the pipeline didn't report it) — cleared after 20 min",
+  ]);
+});
+
+test("Job data: health intake accepts but does not trust odd data values", async () => {
+  const h = dataHarness();
+  assert.equal((await healthData(h, { open_jobs: "lots", open_jobs_24h_max: -1 })).status, 204);
+  assert.equal((await healthData(h, [1, 2], BASE + MIN)).status, 204);
+  assert.equal(ALERT_NAMES.data, "Job data");
 });
