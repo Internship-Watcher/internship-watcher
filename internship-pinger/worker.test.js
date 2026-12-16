@@ -542,3 +542,22 @@ test("public status distinguishes missing, stale, failed and unavailable checks"
   h.apiStatus = 503; await h.tick(50); now = BASE + 50 * MIN;
   assert.equal((await status()).state, "unknown");
 });
+
+for (const [status, deadline] of [["queued", 20], ["in_progress", 30]]) {
+  test(`status preserves the last result during ${status} until its deadline`, async () => {
+    const h = harness({ SOURCE_HEALTH_ENABLED: "false" });
+    const pending = run(2, { status, conclusion: null });
+    const state = () => h.data.get("state").targetStatus[TARGET].runState;
+    h.runs = [pending];
+    await h.tick();
+    assert.equal(state(), "unknown");
+    h.runs = [pending, run(1, { conclusion: "failure" })];
+    await h.tick(1);
+    assert.equal(state(), "outage");
+    h.runs = [pending, run(1)];
+    await h.tick(deadline - 1);
+    assert.equal(state(), "operational");
+    await h.tick(deadline);
+    assert.equal(state(), "degraded");
+  });
+}

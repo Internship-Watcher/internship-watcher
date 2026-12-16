@@ -173,11 +173,14 @@ end $$;
 
 select 'ALL RLS TESTS PASSED' as result;
 
--- Analytics tables are private; only the collector is public.
+-- Analytics writes are server-only.
 set role anon;
 select set_config('request.jwt.claim.sub', '', false);
 do $$ begin
-  perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+  begin
+    perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+    raise exception 'FAIL: client wrote page view';
+  exception when insufficient_privilege then null; end;
   begin
     perform 1 from public.page_views;
     raise exception 'FAIL: anon read page views';
@@ -191,6 +194,10 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$ begin
+  begin
+    perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+    raise exception 'FAIL: client wrote page view';
+  exception when insufficient_privilege then null; end;
   begin
     perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
     raise exception 'FAIL: non-owner called analytics';
@@ -206,11 +213,24 @@ do $$ begin
 end $$;
 reset role;
 
--- The collector strips query strings and enforces the cap for each visitor.
+-- First session receives two distinct seeds; next session follows inactivity.
+set role service_role;
 do $$ begin
-  assert (select path from public.page_views where visitor = 'abcdef') = '/test', 'query removed from stored path';
+  perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+  perform public.track_page_view('/second', null, null, null, null, null, 'abcdef', 'bbb');
 end $$;
-set role anon;
+reset role;
+do $$ begin
+  assert (select count(distinct session) from public.page_views where visitor = 'abcdef') = 1, 'active session reused';
+end $$;
+update public.page_views set at = now() - interval '31 minutes' where visitor = 'abcdef';
+set role service_role;
+select public.track_page_view('/third', null, null, null, null, null, 'abcdef', 'ccc');
+reset role;
+do $$ begin
+  assert (select path from public.page_views where visitor = 'abcdef' order by id limit 1) = '/test', 'query removed from stored path';
+end $$;
+set role service_role;
 do $$ begin
   for i in 1..65 loop
     perform public.track_page_view('/cap', null, null, null, null, null, 'aabbcc', 'aabbcc');
@@ -226,7 +246,9 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b
 do $$ declare summary jsonb; product jsonb; begin
   summary := public.analytics_summary(now() - interval '1 day', now() + interval '1 second', 'hour');
   product := public.product_metrics();
-  assert (summary->>'views')::int >= 61, 'owner can read aggregate views';
+  assert (summary->>'visits')::int = 3, 'inactivity starts new session';
+  assert abs((summary->>'bounce_rate')::numeric - 1.0/3) < 0.00001, 'bounce is a fraction';
+  assert (summary->>'views')::int = 63, 'owner can read aggregate views';
   assert jsonb_typeof(summary->'series') = 'array', 'series has the expected shape';
   assert jsonb_typeof(product->'signups') = 'object', 'owner can read product metrics';
   begin

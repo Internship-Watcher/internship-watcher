@@ -14,4 +14,3 @@ export function sanitizePath(value: unknown): string | null {
   return path;
 }
 export function visitorId(salt: string, day: string, ip: string, ua: string) { return createHash('sha256').update(salt + day + ip + ua).digest('hex').slice(0, 32); }
-export function sessionId(visitor: string, time: number) { return visitor + Math.floor(time / 1800000).toString(16); }

@@ -31,9 +31,9 @@ export function RankList({ rows, field }: { rows: ({ key: string } & Record<stri
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function Heatmap({ rows }: { rows: { dow: number; hour: number; visitors: number }[] }) {
   const { cells, max } = heatmapGrid(rows);
-  return <div className="ops-heat" role="img" aria-label="Visitors by weekday and hour, UTC">
+  return <div className="ops-heat" role="img" aria-label="Visitor-days by weekday and hour, UTC">
     <span />{Array.from({ length: 24 }, (_, h) => <b key={h}>{h % 6 === 0 ? h : ""}</b>)}
     {cells.map((row, d) => [<b key={`d${d}`} style={{ textAlign: "left" }}>{DAYS[d]}</b>, ...row.map((v, h) =>
-      <i key={`${d}-${h}`} title={`${DAYS[d]} ${String(h).padStart(2, "0")}:00 UTC: ${formatCount(v)} visitors`} style={{ "--level": max ? v / max : 0 } as React.CSSProperties} />)])}
+      <i key={`${d}-${h}`} title={`${DAYS[d]} ${String(h).padStart(2, "0")}:00 UTC: ${formatCount(v)} visitor-days`} style={{ "--level": max ? v / max : 0 } as React.CSSProperties} />)])}
   </div>;
 }

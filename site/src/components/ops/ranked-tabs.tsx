@@ -12,7 +12,7 @@ export function RankedTabs({ tabs }: { tabs: Tab[] }) {
       <div className="ops-tabs" role="tablist" aria-label="Traffic breakdown">
         {tabs.map((t) => <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={t.id === tab.id} aria-controls="ops-tabpanel" onClick={() => setActive(t.id)}>{t.label}</button>)}
       </div>
-      <small>Visitors</small>
+      <small>Visitor-days</small>
     </div>
     <div id="ops-tabpanel" role="tabpanel" aria-labelledby={`tab-${tab.id}`}><RankList rows={tab.rows} field="visitors" /></div>
   </section>;
