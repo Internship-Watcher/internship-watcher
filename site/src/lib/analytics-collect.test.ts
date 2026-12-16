@@ -71,3 +71,11 @@ test('collect reports rejected or failed writes without visitor details', async 
   await collectPageView(collectRequest({ path: '/' }), ENV, collector(new Error('connect 203.0.113.9')).deps);
   assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [['Analytics write rejected', 401], ['Analytics collection unavailable']]);
 });
+
+test('collect does not count the site itself as a referrer', async () => {
+  for (const referrer of ['https://intrn.test/jobs', 'https://INTRN.test:443/']) {
+    const { calls, deps } = collector();
+    await collectPageView(collectRequest({ path: '/tracker', referrer }), ENV, deps);
+    assert.equal(JSON.parse(String(calls[0].init.body)).p_referrer_host, null);
+  }
+});

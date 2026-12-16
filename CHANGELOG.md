@@ -12,6 +12,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Fix: public status shows `degraded` when any in-flight workflow run is past its queue or running deadline, so a newer queued or completed run no longer hides an older stuck one. A last completed failure still shows as `outage`.
 - Fix: public status takes the last outcome from the run that completed most recently, not the one created most recently, so an older run that succeeds after a newer one was cancelled no longer leaves status at `outage`.
 - Fix: analytics charts keep quiet hours and days as zero bars in time order, and bounce rate and visit duration show no change when either window had no visits instead of comparing with a 0 baseline.
+- Fix: analytics no longer records the site's own host as a referrer when a page is opened from another site page.
 
 - Site: the tracker marks saved roles whose posting has closed with a "Posting closed" badge (the link still works), adds an All / Open / Closed postings filter, and the CSV export gains a `postingClosed` column.
 - Add privacy-conscious page-view collection and owner-only site and product analytics.

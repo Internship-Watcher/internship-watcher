@@ -29,7 +29,11 @@ export async function collectPageView(request: Request, env: CollectEnv, deps: C
     const path = sanitizePath(body?.path);
     if (!path) return;
     let referrer: string | null = null;
-    try { if (typeof body.referrer === 'string') referrer = new URL(body.referrer).hostname.slice(0, 64) || null; } catch { /* Invalid referrer. */ }
+    try {
+      // Navigation within the site is not a referral.
+      const host = typeof body.referrer === 'string' ? new URL(body.referrer).hostname : '';
+      if (host && host !== new URL(request.url).hostname) referrer = host.slice(0, 64);
+    } catch { /* Invalid referrer. */ }
     const time = deps.now();
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? '';
     const visitor = visitorId(salt, new Date(time).toISOString().slice(0, 10), ip, ua);
