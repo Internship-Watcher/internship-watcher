@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { overallStatus, parseStatus, type ComponentState, type StatusSnapshot } from "@/lib/ops";
+import { StatusRefresh } from "@/components/ops/status-refresh";
 
-export const revalidate = 60;
 export const metadata: Metadata = { title: "System status · INTRN", robots: { index: false, follow: false } };
 
 const DEFAULT_URL = "https://internship-pinger.avynarra.workers.dev/status.json";
@@ -24,10 +24,14 @@ async function load(): Promise<StatusSnapshot | null> {
 const when = (iso: string | null) => iso ? <time dateTime={iso}>{iso.slice(0, 10)} {iso.slice(11, 16)} UTC</time> : "–";
 
 export default async function Status() {
+  return <><StatusRefresh /><StatusContent /></>;
+}
+
+async function StatusContent() {
   const snapshot = await load();
   if (!snapshot) return <div className="container page ops-page">
     <div className="ops-head"><div><div className="ops-eyebrow">INTRN / System health</div><h1>System status</h1></div></div>
-    <section className="ops-panel ops-unavailable" role="status"><h2>Status temporarily unavailable</h2><p className="muted">We couldn’t reach the monitor just now. Listings are unaffected; check back in a minute.</p></section>
+    <section className="ops-panel ops-unavailable" role="status"><h2>Status temporarily unavailable</h2><p className="muted">We couldn’t reach the monitor just now. This page will retry automatically.</p></section>
   </div>;
 
   const state = overallStatus(snapshot.components);

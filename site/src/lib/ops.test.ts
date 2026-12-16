@@ -103,3 +103,8 @@ test("formatBucket labels UTC hour and day buckets", () => {
   assert.equal(formatBucket("2026-12-08T14:00:00Z", "hour"), "14:00");
   assert.equal(formatBucket("nonsense", "day"), "");
 });
+
+test("bounce fractions display as percentages and change in percentage points", () => {
+  assert.equal(formatPercent(0.5), "50.0%");
+  assert.equal(delta(0.5, 0.4, "points", true).text, "↑ 10.0 pp");
+});

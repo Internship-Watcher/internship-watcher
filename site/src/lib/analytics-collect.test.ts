@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { classifyAgent, isBot, sanitizePath, visitorId, sessionId } from './analytics-collect.ts';
+import { classifyAgent, isBot, sanitizePath, visitorId } from './analytics-collect.ts';
 
 test('classifies common user agents and filters bots', () => {
   assert.deepEqual(classifyAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile Safari/604.1'), { device: 'mobile', browser: 'Safari', os: 'iOS' });
@@ -15,11 +15,9 @@ test('strips query and fragment, rejects unsafe and API paths', () => {
   assert.equal(sanitizePath('/' + 'a'.repeat(301)), null);
 });
 
-test('visitor hashes change daily and sessions change every 30 minutes', () => {
+test('visitor hashes change daily', () => {
   const a = visitorId('salt', '2026-12-15', '127.0.0.1', 'agent');
   assert.match(a, /^[a-f0-9]{32}$/);
   assert.equal(a, visitorId('salt', '2026-12-15', '127.0.0.1', 'agent'));
   assert.notEqual(a, visitorId('salt', '2026-12-16', '127.0.0.1', 'agent'));
-  assert.match(sessionId(a, 0), /^[a-f0-9]{1,64}$/);
-  assert.notEqual(sessionId(a, 0), sessionId(a, 1800000));
 });

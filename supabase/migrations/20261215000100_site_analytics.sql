@@ -5,6 +5,7 @@ create table public.page_views (
   visitor text not null, session text not null
 );
 create index page_views_at_idx on public.page_views (at);
+create index page_views_visitor_at_idx on public.page_views (visitor, at desc);
 alter table public.page_views enable row level security;
 revoke all on public.page_views from public, anon, authenticated;
 
@@ -14,7 +15,8 @@ revoke all on public.site_owners from public, anon, authenticated;
 
 create function public.track_page_view(p_path text, p_referrer_host text, p_country text, p_device text, p_browser text, p_os text, p_visitor text, p_session text)
 returns void language plpgsql security definer set search_path = '' as $$
-declare clean_path text := pg_catalog.split_part(pg_catalog.btrim(p_path), '?', 1);
+declare previous_session text;
+        clean_path text := pg_catalog.split_part(pg_catalog.btrim(p_path), '?', 1);
 begin
   if clean_path is null or pg_catalog.length(clean_path) > 300 or pg_catalog.left(clean_path, 1) <> '/'
      or p_visitor is null or p_visitor !~ '^[0-9a-fA-F]{1,64}$'
@@ -22,11 +24,16 @@ begin
   -- Serialize a visitor's inserts to enforce the cap even for concurrent requests.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_visitor, 0));
   if (select count(*) from public.page_views where visitor = p_visitor and at > pg_catalog.now() - interval '1 minute') >= 60 then return; end if;
+  -- The server supplies a fresh seed; reuse it until 30 minutes of inactivity.
+  -- The daily visitor rotation bounds session continuity to one UTC day.
+  select session into previous_session from public.page_views
+    where visitor = p_visitor and at > pg_catalog.now() - interval '30 minutes'
+    order by at desc, id desc limit 1;
   insert into public.page_views (path, referrer_host, country, device, browser, os, visitor, session)
-  values (clean_path, pg_catalog.left(pg_catalog.btrim(p_referrer_host), 64), pg_catalog.left(pg_catalog.btrim(p_country), 64), pg_catalog.left(pg_catalog.btrim(p_device), 64), pg_catalog.left(pg_catalog.btrim(p_browser), 64), pg_catalog.left(pg_catalog.btrim(p_os), 64), p_visitor, p_session);
+  values (clean_path, pg_catalog.left(pg_catalog.btrim(p_referrer_host), 64), pg_catalog.left(pg_catalog.btrim(p_country), 64), pg_catalog.left(pg_catalog.btrim(p_device), 64), pg_catalog.left(pg_catalog.btrim(p_browser), 64), pg_catalog.left(pg_catalog.btrim(p_os), 64), p_visitor, coalesce(previous_session, p_session));
 end $$;
 revoke all on function public.track_page_view(text,text,text,text,text,text,text,text) from public, anon, authenticated;
-grant execute on function public.track_page_view(text,text,text,text,text,text,text,text) to anon, authenticated;
+grant execute on function public.track_page_view(text,text,text,text,text,text,text,text) to service_role;
 
 create function public.analytics_summary(p_from timestamptz, p_to timestamptz, p_bucket text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -45,7 +52,7 @@ begin
       (select count(distinct visitor) from all_views v where v.period = periods.period) as visitors,
       (select count(*) from sessions s where s.period = periods.period) as visits,
       (select count(*) from all_views v where v.period = periods.period) as views,
-      coalesce((select 100.0 * count(*) filter (where n = 1) / nullif(count(*), 0) from sessions s where s.period = periods.period), 0) as bounce_rate,
+      coalesce((select 1.0 * count(*) filter (where n = 1) / nullif(count(*), 0) from sessions s where s.period = periods.period), 0) as bounce_rate,
       coalesce((select avg(duration) from sessions s where s.period = periods.period), 0) as avg_duration_s
     from (values ('current'), ('previous')) periods(period)
   ), current_views as (select * from all_views where period = 'current'),
@@ -88,7 +95,7 @@ create function public.product_metrics() returns jsonb language plpgsql security
 begin
   if not exists (select 1 from public.site_owners where user_id = auth.uid()) then raise exception 'forbidden'; end if;
   return jsonb_build_object(
-    'open_jobs_by_source', coalesce((select jsonb_agg(jsonb_build_object('key', source, 'n', n) order by n desc, source) from (select source, count(*) as n from public.jobs where closed_at is null group by source) j), '[]'::jsonb),
+    'open_jobs_by_source', coalesce((select jsonb_agg(jsonb_build_object('key', source, 'n', n) order by n desc, source) from (select source, count(*) as n from public.feed_jobs where first_seen >= now() - interval '45 days' group by source) j), '[]'::jsonb),
     'new_jobs_per_day', coalesce((select jsonb_agg(jsonb_build_object('t', day, 'n', n) order by day) from (select (first_seen at time zone 'UTC')::date as day, count(*) as n from public.jobs where first_seen >= now() - interval '30 days' group by 1) j), '[]'::jsonb),
     'signups', (select jsonb_build_object('total', count(*), 'last_7d', count(*) filter (where created_at >= now() - interval '7 days')) from public.profiles),
     'tracker', (select jsonb_build_object('saved', count(*) filter (where status = 'saved'), 'applied', count(*) filter (where status = 'applied')) from public.user_jobs),
