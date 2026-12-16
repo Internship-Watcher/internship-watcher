@@ -2,19 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { watchVisibleRefresh } from "@/lib/visible-refresh";
 
 export function StatusRefresh() {
   const router = useRouter();
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === "visible") router.refresh();
-    };
-    const timer = window.setInterval(refresh, 60_000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [router]);
+  useEffect(() => watchVisibleRefresh(document, window, () => router.refresh()), [router]);
   return null;
 }
