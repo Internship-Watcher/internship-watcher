@@ -40,10 +40,36 @@ problems, not silent green status.
 ### Source health
 
 After saving health in Supabase, `pipeline.py` sends **only source keys,
-ok/skipped flags and outage timestamps** to authenticated `POST /health`.
-No jobs, error bodies, database credentials or private artifacts are sent.
+ok/skipped flags, outage timestamps and four job-data numbers** to authenticated
+`POST /health`. No jobs, error bodies, database credentials or private artifacts are sent.
 The latest snapshot lives in the Durable Object; the raw snapshot is not public.
 Older snapshots cannot overwrite newer ones.
+
+### Job data
+
+Runs can succeed and still leave the job data wrong. Each pipeline run adds a
+`data` object to its health summary (Supabase `health.json` and `POST /health`),
+read cheaply after its writes:
+
+| Number | Read | Worker alerts (**Job data**) when |
+|---|---|---|
+| `open_jobs` | open jobs first seen in the site's 45-day window (range over `jobs_first_seen_idx`) | it is 0 |
+| `open_jobs_24h_max` | highest `open_jobs` in the last 24 h, from hourly buckets kept in `health.json` (no query) | `open_jobs` is below half of it |
+| `newest_first_seen` | `max(first_seen)` (same index) | nothing new in 24 h |
+| `postings_snapshot_at` | the one `posting_snapshot` row's `generated_ms` | older than 36 h (the site turns pay/sponsorship filters off at 48 h) |
+
+Thresholds are `DATA_LIMITS` in `worker.js` (the 24 h window is also
+`OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`). A failed read is sent as `null`
+and never fails the run. A `null`, invalid or missing number is unknown: the Worker
+raises a "can't check …" incident instead of a data-wrong one and does not clear
+an open data incident. A pipeline that sends no `data` at all raises one
+"can't check job data" incident, so roll out the pipeline before the Worker.
+These incidents use the usual confirm, hourly reminder and Resolved flow. Zero is
+confirmed independently, including when the baseline is unavailable. A drop stays
+open through zero or an unknown baseline and clears only after two checks with a
+positive count at least half of a valid maximum. An unknown comparison resets that
+recovery streak; other data checks continue. The rolling maximum can fall as older
+counts leave the 24 h window, allowing a drop to clear once the comparison is healthy.
 
 ## Public status
 
@@ -62,12 +88,16 @@ then configure email integrations for Sai and Avy. Store its private ping URL as
 the Worker secret `HEALTHCHECK_URL` using `wrangler secret put HEALTHCHECK_URL`.
 Do not commit or share the URL. If the secret is unset, heartbeat requests are disabled.
 
-Each tick sends a start ping, followed by success after dispatches, checks, and
-any required Discord alert delivery succeed. A dispatch, check, or delivery
-failure sends a failure ping. Heartbeat requests have a short timeout; failed
-pings do not interrupt the Worker, and a missing heartbeat can alert after the
-grace period. A successful heartbeat confirms the monitor ran and delivered any
-required alert, not that every monitored workflow is healthy. Verify the email
+Healthchecks only covers a dead or mute Worker; Discord `#alerts` is the one
+place for failures. Each tick sends a start ping, then success once the tick has
+run and any required Discord alert was delivered, even if a check failed (for
+example a one-off dispatch error): the incident monitor confirms that on the next
+tick and alerts in Discord. A failure ping is sent only when Discord can't tell
+anyone: the tick crashing or the incident monitor erroring ("Worker tick failed"),
+or Discord delivery failing ("Alert delivery failed"). Heartbeat requests have a
+short timeout; failed pings do not interrupt the Worker, and a missing heartbeat
+can alert after the grace period. A successful heartbeat confirms the monitor ran
+and delivered any required alert, not that every monitored workflow is healthy. Verify the email
 destinations and missed-heartbeat alert after configuring the check.
 
 
@@ -87,6 +117,16 @@ destinations and missed-heartbeat alert after configuring the check.
   `SOURCE_HEALTH_ENABLED=true` enables them for custom target lists; `false`
   explicitly disables them for staged rollout. Without the handoff configured,
   enabled source monitoring correctly reports health as missing.
+
+### Alert wording
+
+Messages in `#alerts` use one of three prefixes: `🔴 Problem:`, `⏰ Still failing:`
+(the hourly reminder, with how long it has lasted) and `✅ Resolved:` (with how long
+it lasted, or "a later run succeeded" for a failed run). Targets show friendly
+names (`Pipeline`, `Website postings refresh`, `Discord bot (legacy)`, `Job sources`,
+`Alert Worker config`); the map is `ALERT_NAMES` in `alert-text.js`, and targets
+not in it keep their `repo/workflow.yml` label. Times use Discord's `<t:…>` markup,
+so each reader sees their own time zone.
 
 ### Confirmation, delivery and recovery
 

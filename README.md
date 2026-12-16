@@ -66,7 +66,7 @@ New or changed company boards are seeded silently on their first successful fetc
 
 To find boards you don't track yet, `discover_boards.py` tries likely Greenhouse, Lever, and Ashby slugs for a list of company names (`--names file.txt`) or for the open Y Combinator list of companies that are hiring (`--yc --min-team 10`). It prints boards with matching internship postings for you to review and never edits `config.json`; verify each pick with `verify_boards.py --candidate ATS BOARD` before adding it. A board listed under `[NAME DIFFERS - check]` may belong to a different company with a similar name.
 
-Jobright closes a missing listing only after it remains absent for `jobright.missing_grace_days` (positive integer, default 14) between complete snapshots. Every configured repository must yield at least 100 distinct parseable rows; failed, empty, malformed, or smaller snapshots do not advance closure. Reappearance resets the timer. The rolling window can omit still-open jobs, so this is a conservative age-based approximation.
+Jobright closes a missing listing only after it remains absent for `jobright.missing_grace_days` (positive integer, default 30) between complete snapshots. Every configured repository must yield at least 100 distinct parseable rows; failed, empty, malformed, or smaller snapshots do not advance closure. Reappearance resets the timer. The rolling window can omit still-open jobs, so this is a conservative age-based approximation.
 
 Wayve is fetched directly from its Ashby board. Postman is not configured as a direct board; it is included in the SimplifyJobs company filter and remains eligible for Jobright routing. Postman alerts depend on those feeds publishing matching jobs within the configured age window.
 

@@ -78,3 +78,9 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(follow_up_days(cfg, "u"), 0)
         self.assertEqual(follow_up_days(cfg, "other"), 21)
         self.assertEqual(follow_up_days({}, "other"), 14)
+
+
+class JobrightGraceDefaultTests(unittest.TestCase):
+    def test_default_missing_grace_is_thirty_days(self):
+        import project_config
+        self.assertEqual(project_config.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, 30)

@@ -15,10 +15,12 @@ import state_db
 import shortlinks
 import watcher
 import workday_results
-from source_health import build_health, health_exit_code
+from source_health import build_health, health_exit_code, open_jobs_history
 
 
 CONFIG_PATH = Path(__file__).with_name("config.json")
+# Job-data numbers the alert Worker checks; None means unknown (failed read).
+DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at")
 
 
 def publish_monitor_health(health):
@@ -45,6 +47,8 @@ def publish_monitor_health(health):
         "sources": {source: {key: record[key] for key in fields if key in record}
                     for source, record in health.get("sources", {}).items()},
     }
+    if isinstance(health.get("data"), dict):
+        payload["data"] = {key: health["data"].get(key) for key in DATA_FIELDS}
     for attempt in range(3):
         try:
             response = requests.post(url, json=payload, headers={"Authorization": f"Bearer {token}"},
@@ -128,6 +132,11 @@ def main():
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
+    # Cheap reads after this run's writes; a failure is reported as unknown, never fatal.
+    data = db.read_data_summary(now)
+    open_jobs_hourly = open_jobs_history(previous_health.get("open_jobs_hourly"), data["open_jobs"], now)
+    data["open_jobs_24h_max"] = max((n for _, n in open_jobs_hourly), default=None) if data["open_jobs"] is not None else None
+
     health = build_health(
         current_sources,
         previous_sources,
@@ -152,6 +161,8 @@ def main():
         "failed_sources": health["failed_sources"],
         "stale_failed_sources": health["stale_failed_sources"],
         "sources": source_records,
+        "data": data,
+        "open_jobs_hourly": open_jobs_hourly,
     }
     try:
         state_db.save_health(health_doc)

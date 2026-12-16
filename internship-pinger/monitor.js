@@ -1,6 +1,8 @@
 // Durable incident lifecycle. Every external notification has a persisted event ID.
 // Discord has no idempotency key: an accepted request whose response is lost can
 // still duplicate on retry. Never mark ambiguous/failed delivery as sent.
+import { formatNotification } from "./alert-text.js";
+
 export const MINUTE = 60_000;
 export const TICK_MS = 10 * MINUTE;
 const HOUR = 60 * MINUTE;
@@ -29,6 +31,8 @@ export function reconcile(state, observations, checked, now) {
     }
     if (p.resolved && incident.confirmed) continue;
     incident.message = p.message;
+    // Structured wording for Discord; absent on incidents persisted before it existed.
+    incident.name = p.name; incident.reason = p.reason; incident.link = p.link;
     incident.healthySince = null;
     if (!incident.confirmed && now - incident.firstSeen >= TICK_MS) {
       incident.confirmed = true;
@@ -41,7 +45,10 @@ export function reconcile(state, observations, checked, now) {
       continue;
     }
     const p = active.get(key);
-    const healthy = checked.has(incident.scope) && (!p || (p.resolved && incident.confirmed));
+    // Existing drop incidents retain their stored scope, but clearing them requires
+    // a positive count and a valid baseline; zero or unknown is not recovery.
+    const scope = key === "data/open-jobs-drop" ? "data/open-jobs-drop" : incident.scope;
+    const healthy = checked.has(scope) && (!p || (p.resolved && incident.confirmed));
     if (healthy) {
       if (!incident.confirmed) { delete state.incidents[key]; continue; }
       incident.healthySince ??= now;
@@ -62,7 +69,15 @@ export function reconcile(state, observations, checked, now) {
 
 function enqueue(incident, key, kind, now) {
   const id = `${key}:${incident.firstSeen}:${++incident.sequence}`;
-  incident.outbox.push({ id, kind, message: incident.message, createdAt: now });
+  const entry = { id, kind, message: incident.message, createdAt: now };
+  // Everything the message needs is fixed at enqueue, so a retried event sends identical text.
+  if (incident.name && incident.reason) {
+    Object.assign(entry, { name: incident.name, reason: incident.reason },
+      incident.link ? { link: incident.link } : {}, incident.historical ? { historical: true } : {});
+  }
+  if (kind === "Reminder") entry.durationMs = now - incident.firstSeen;
+  if (kind === "All clear") entry.durationMs = (incident.healthySince ?? now) - incident.firstSeen;
+  incident.outbox.push(entry);
 }
 
 export async function deliverPending(state, env, now, save) {
@@ -75,10 +90,7 @@ export async function deliverPending(state, env, now, save) {
       attempted++;
       const notification = incident.outbox[0];
       // The event id stays in durable state for dedupe; readers only need the alert itself.
-      const recovery = notification.kind === "All clear" || notification.kind === "Resolved";
-      const match = notification.message.match(/^(\*\*[^\n]+?\*\*): .*?( — https:\/\/github\.com\/[^\s]+)?$/);
-      const resolved = match ? `${match[1]} recovered${match[2] || ""}` : `${notification.message} recovered`;
-      const content = (recovery ? `Resolved: ${resolved}` : `${notification.kind}: ${notification.message}`).slice(0, 1950);
+      const content = formatNotification(notification);
       let delivered = false;
       if (env.DISCORD_WEBHOOK_URL) {
         try {

@@ -229,6 +229,47 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                          (Jsonb({"checked_at": stamp, "missing": pending}), key))
 
 
+# The website's public window (see site/src/lib/feed-selection.ts).
+SITE_WINDOW_DAYS = 45
+
+
+def read_data_summary(now):
+    """Three cheap job-data numbers for the alert Worker; any failed read is None.
+
+    - open_jobs: open rows first seen within the site's window (a range over
+      jobs_first_seen_idx, not a full scan), i.e. roughly what the site can show;
+    - newest_first_seen: max(first_seen), read from the same index;
+    - postings_snapshot_at: the one posting_snapshot row's generated_ms, in seconds.
+    Never raises: these checks must not fail a pipeline run.
+    """
+    summary = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
+    reads = {
+        "open_jobs": ("""select count(*) from public.jobs
+                         where first_seen >= %s - make_interval(days => %s) and closed_at is null""",
+                      (_timestamp(now), SITE_WINDOW_DAYS), int),
+        "newest_first_seen": ("select max(first_seen) from public.jobs", None, lambda v: v.timestamp()),
+        "postings_snapshot_at": ("select generated_ms from public.posting_snapshot where id",
+                                 None, lambda v: v / 1000),
+    }
+    try:
+        conn = connect()
+    except Exception:
+        return summary
+    try:
+        with conn:
+            conn.autocommit = True  # one failed read must not abort the others
+            for key, (query, params, convert) in reads.items():
+                try:
+                    row = conn.execute(query, params).fetchone()
+                    if row and row[0] is not None:
+                        summary[key] = convert(row[0])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return summary
+
+
 def load_unresolved_vansh_jobs(now):
     """Include the website's existing 45-day window, not just new feed entries.
 
