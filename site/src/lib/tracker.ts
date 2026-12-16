@@ -7,22 +7,26 @@ const columns = {
   appliedAt: "applied_at", followUpOn: "follow_up_on", notes: "notes",
 };
 export type SortKey = keyof typeof columns;
-export type TrackerQuery = { filter: ApplicationStatus | "all"; sort: SortKey; ascending: boolean };
+export type PostingFilter = "all" | "open" | "closed";
+export type TrackerQuery = { filter: ApplicationStatus | "all"; posting?: PostingFilter; sort: SortKey; ascending: boolean };
 export const defaultQuery: TrackerQuery = { filter: "all", sort: "appliedAt", ascending: false };
 export const pageSize = 100;
 
 export async function trackerPage(db: DB, userId: string, query: TrackerQuery, offset: number, limit: number) {
   let request = db.from("user_jobs")
-    .select("job_id,status,applied_at,follow_up_on,notes,updated_at,jobs!inner(company,title,url)", { count: "exact" })
+    .select("job_id,status,applied_at,follow_up_on,notes,updated_at,jobs!inner(company,title,url,closed_at)", { count: "exact" })
     .eq("user_id", userId);
   if (query.filter !== "all") request = request.eq("status", query.filter);
+  if (query.posting === "open") request = request.is("jobs.closed_at", null);
+  if (query.posting === "closed") request = request.not("jobs.closed_at", "is", null);
   const { data, count, error } = await request
     .order(columns[query.sort], { ascending: query.ascending, nullsFirst: false })
     .order("job_id").range(offset, offset + limit - 1);
   if (error) throw error;
   if (count === null) throw new Error("Missing tracker count");
   const rows = data.map(row => ({
-    ...row.jobs, jobId: row.job_id, status: row.status, updatedAt: row.updated_at,
+    company: row.jobs.company, title: row.jobs.title, url: row.jobs.url,
+    postingClosed: row.jobs.closed_at !== null, jobId: row.job_id, status: row.status, updatedAt: row.updated_at,
     appliedAt: row.applied_at, followUpOn: row.follow_up_on, notes: row.notes,
   }));
   return { rows, total: count };

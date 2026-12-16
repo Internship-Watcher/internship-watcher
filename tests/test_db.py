@@ -2,7 +2,7 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import psycopg
 
@@ -11,6 +11,56 @@ import state_db
 
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
+
+
+class BoardClosureUnitTests(unittest.TestCase):
+    def test_first_missing_board_snapshot_does_not_close_job(self):
+        conn = MagicMock()
+        conn.__enter__.return_value = conn
+        conn.execute.return_value.fetchone.return_value = ({},)
+        conn.execute.return_value.__iter__.return_value = iter([
+            ("greenhouse:acme:123", datetime(2026, 11, 25, tzinfo=timezone.utc))
+        ])
+        with patch.object(db, "connect", return_value=conn):
+            db.close_missing_jobs({"greenhouse:acme"}, set(),
+                                  datetime(2026, 11, 25, tzinfo=timezone.utc))
+        statements = [call.args[0].lower() for call in conn.execute.call_args_list]
+        self.assertFalse(any("update public.jobs" in statement for statement in statements))
+
+    def test_missing_confirmation_and_reappearance(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        job_id = "lever:acme:123"
+        conn = MagicMock()
+        conn.__enter__.return_value = conn
+        state = {}
+        closed = []
+
+        def execute(statement, params=()):
+            nonlocal state
+            result = MagicMock()
+            if "select value from public.state_docs" in statement:
+                result.fetchone.return_value = (state,)
+            elif "select id, last_seen from public.jobs" in statement:
+                return [(job_id, now)]
+            elif "update public.state_docs" in statement:
+                state = params[0].obj
+            elif "update public.jobs" in statement:
+                closed.extend(params[1])
+            return result
+
+        conn.execute.side_effect = execute
+        with patch.object(db, "connect", return_value=conn):
+            db.close_missing_jobs({"lever:acme"}, set(), now)
+            self.assertEqual(state["missing"], {job_id: now.timestamp()})
+            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=23))
+            self.assertEqual(closed, [])
+            db.close_missing_jobs({"lever:acme"}, {job_id}, now + timedelta(hours=23, minutes=30))
+            self.assertEqual(state["missing"], {})
+            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=24))
+            db.close_missing_jobs(set(), set(), now + timedelta(hours=49))
+            self.assertEqual(closed, [])
+            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=49))
+            self.assertEqual(closed, [job_id])
 
 
 @unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
@@ -102,31 +152,32 @@ class JobsDatabaseTests(unittest.TestCase):
             self.job(id="simplify:3", source="simplify", company="FeedCo"),
             self.job(id="greenhouse:acme:4", title="Still open"),
         ], now)
-        raw_conn = psycopg.connect(TEST_URL)
-
-        class CountingConnection:
-            calls = 0
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc_info):
-                return raw_conn.__exit__(*exc_info)
-
-            def execute(self, *args, **kwargs):
-                self.calls += 1
-                return raw_conn.execute(*args, **kwargs)
-
-        counted = CountingConnection()
-        with patch.object(db, "connect", return_value=counted):
-            db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now)
-        self.assertEqual(counted.calls, 1)
+        db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now)
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id = %s",
+                                           ("greenhouse:acme:123",)).fetchone()[0])
+        db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
             rows = dict(conn.execute("select id, closed_at from public.jobs").fetchall())
-        self.assertEqual(rows["greenhouse:acme:123"], now)
+        self.assertEqual(rows["greenhouse:acme:123"], now + timedelta(hours=24))
         self.assertIsNone(rows["greenhouse:other:2"])
         self.assertIsNone(rows["simplify:3"])
         self.assertIsNone(rows["greenhouse:acme:4"])
+
+    def test_board_reappearance_resets_grace_and_failed_fetch_cannot_confirm(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        job = self.job()
+        db.upsert_jobs([job], now)
+        source = {"greenhouse:acme"}
+        db.close_missing_jobs(source, set(), now)
+        db.close_missing_jobs(source, {job["id"]}, now + timedelta(hours=20))
+        db.close_missing_jobs(source, set(), now + timedelta(hours=25))
+        db.close_missing_jobs(set(), set(), now + timedelta(hours=51))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()[0])
+        db.close_missing_jobs(source, set(), now + timedelta(hours=52))
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertEqual(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()[0], now + timedelta(hours=52))
 
     def test_successful_feed_closes_missing_and_guards_large_drops(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)
@@ -202,6 +253,41 @@ class JobsDatabaseTests(unittest.TestCase):
                 "select name from public.default_top_companies"
             ).fetchall()}
         self.assertEqual(names, {"NewCo", "FeedCo"})
+
+    def test_shortlink_cache_round_trip_keeps_health_separate(self):
+        cache = {"links": {"1Im": {"url": "https://jobs.example/posting/123"},
+                           "failed": {"retry_at": 12345}}, "retry_at": 54321}
+        self.assertEqual(state_db.load_shortlinks(), {})
+        state_db.save_health({"matching_jobs": 12})
+        state_db.save_shortlinks(cache)
+        self.assertEqual(state_db.load_shortlinks(), cache)
+        self.assertEqual(state_db.load_health(), {"matching_jobs": 12})
+
+    def test_backfill_updates_identity_without_reopening_or_redating_jobs(self):
+        now = datetime.now(timezone.utc)
+        recent = self.job(id="vanshb03:recent", source="vanshb03",
+                          url="https://go.vansh.nyc/1Im")
+        closed = self.job(id="vanshb03:closed", source="vanshb03",
+                          url="https://go.vansh.nyc/2Im")
+        old = self.job(id="vanshb03:old", source="vanshb03", url="https://go.vansh.nyc/old")
+        other = self.job(id="simplify:other", source="simplify", url="https://go.vansh.nyc/other")
+        db.upsert_jobs([recent, closed, other], now - timedelta(days=1))
+        db.upsert_jobs([old], now - timedelta(days=46))
+        with psycopg.connect(TEST_URL) as conn:
+            conn.execute("update public.jobs set closed_at = %s where id = %s", (now, closed["id"]))
+            before = conn.execute("select id, first_seen, last_seen, closed_at from public.jobs order by id").fetchall()
+        jobs = db.load_unresolved_vansh_jobs(now)
+        self.assertEqual({j["id"] for j in jobs}, {recent["id"], closed["id"]})
+        originals = {j["id"]: j["url"] for j in jobs}
+        for j in jobs:
+            j["url"] = "https://boards.greenhouse.io/acme/jobs/123"
+        db.update_resolved_job_urls(jobs, originals)
+        with psycopg.connect(TEST_URL) as conn:
+            after = conn.execute("select id, first_seen, last_seen, closed_at from public.jobs order by id").fetchall()
+            updated = conn.execute("select identity, url from public.jobs where id = %s", (recent["id"],)).fetchone()
+        self.assertEqual(after, before)
+        self.assertEqual(updated, ("greenhouse:123", "https://boards.greenhouse.io/acme/jobs/123"))
+        self.assertEqual(db.load_unresolved_vansh_jobs(now), [])
 
     def test_health_value_round_trip(self):
         health = {

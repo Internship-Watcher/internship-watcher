@@ -2,7 +2,7 @@ name = "internship-pinger"
 main = "worker.js"
 keep_vars = true # Preserve dashboard-managed TARGETS and staged rollout settings.
 compatibility_date = "2026-07-01"
-workers_dev = true # Authenticated POST /health only; no public health read endpoint.
+workers_dev = true # Public status; authenticated POST /health.
 
 [triggers]
 crons = ["*/10 * * * *"]

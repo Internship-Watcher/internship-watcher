@@ -7,6 +7,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from job_utils import job_identity
+from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, default_top_names
 
 
 def connect():
@@ -23,10 +24,8 @@ def _timestamp(value):
 
 
 def sync_default_top_companies(cfg):
-    # Boards marked "top": false are read for coverage only, not default top companies.
-    names = [company["name"] for company in cfg.get("companies", []) if company.get("top", True)]
-    names.extend(cfg.get("simplify", {}).get("company_keywords", []))
-    names = list(dict.fromkeys(name for name in names if isinstance(name, str) and name))
+    # "top": false wins over company_keywords: such companies are collected, not default-top.
+    names = default_top_names(cfg)
     with connect() as conn:
         conn.execute("delete from public.default_top_companies")
         if names:
@@ -102,25 +101,53 @@ def upsert_jobs(jobs, now):
 
 
 def close_missing_jobs(board_sources_ok, seen_ids, now):
-    """Close missing jobs for successful direct boards in one SQL statement."""
+    """Confirm company-board absences over 24 hours; keep Workday behavior."""
     sources = sorted(set(board_sources_ok))
     if not sources:
         return
     now = _timestamp(now)
+    stamp = now.timestamp()
+    present = set(seen_ids)
     with connect() as conn:
-        conn.execute(
-            """with active_sources as (
-                   select unnest(%s::text[]) as source
-               ), present_jobs as (
-                   select unnest(%s::text[]) as id
-               )
-               update public.jobs as job set closed_at = %s
-               from active_sources as active
-               where left(job.id, length(active.source) + 1) = active.source || ':'
-                 and job.closed_at is null
-                 and not exists (select 1 from present_jobs where present_jobs.id = job.id)""",
-            (sources, list(seen_ids), now),
-        )
+        for source in sources:
+            if source.startswith("workday:"):
+                conn.execute(
+                    """update public.jobs as job set closed_at = %s
+                       where left(job.id, length(%s) + 1) = %s || ':'
+                         and job.closed_at is null
+                         and not (job.id = any(%s::text[]))""",
+                    (now, source, source, list(present)),
+                )
+                continue
+            key = f"missing-board:{source}"
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values (%s, 'value', '{}') on conflict do nothing""", (key,))
+            state, = conn.execute("select value from public.state_docs where name = %s for update",
+                                  (key,)).fetchone()
+            if state.get("checked_at", 0) >= stamp:
+                continue
+            previous = dict(conn.execute(
+                """select id, last_seen from public.jobs
+                   where left(id, length(%s) + 1) = %s || ':' and closed_at is null""",
+                (source, source)))
+            pending = {}
+            close = []
+            prior = state.get("missing", {})
+            for job_id in previous.keys() - present:
+                since = prior.get(job_id, stamp)
+                if previous[job_id].timestamp() > since:
+                    since = stamp
+                if stamp - since >= MISSING_GRACE_SECONDS:
+                    close.append(job_id)
+                else:
+                    pending[job_id] = since
+            if close:
+                conn.execute("""update public.jobs set closed_at = %s
+                                where id = any(%s::text[]) and closed_at is null
+                                  and last_seen <= %s""", (now, close, now))
+            conn.execute("""update public.state_docs set value = %s, updated_at = now()
+                            where name = %s""",
+                         (Jsonb({"checked_at": stamp, "missing": pending}), key))
 
 
 def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
@@ -143,15 +170,16 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
 
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
-# Jobright publishes a rolling recent window, not a complete active listing.
-FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03"})
+FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60
 
 
-def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
-    """Close explicit removals or confirmed absences spanning at least 24 hours."""
+def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
+                            jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
+                            title_excluded_ids=None):
+    """Close explicit removals or absences confirmed after the source grace period."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     if not sources:
         return
@@ -175,9 +203,11 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
             previous = dict(conn.execute(
                 """select id, last_seen from public.jobs where source = %s
                    and closed_at is null and id like %s""", (source, source + ':%')))
-            if len(previous.keys() & present) < len(previous) * MIN_FEED_RETAINED_FRACTION:
+            if source != "jobright" and len(previous.keys() & present) < len(previous) * MIN_FEED_RETAINED_FRACTION:
                 continue
 
+            present = present - (title_excluded_ids or {}).get(source, set())
+            grace = jobright_missing_grace_days * 86400 if source == "jobright" else MISSING_GRACE_SECONDS
             pending = {}
             close = []
             prior = state.get("missing", {})
@@ -185,7 +215,7 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
                 since = prior.get(job_id, stamp)
                 if previous[job_id].timestamp() > since:
                     since = stamp  # seen again since the previous absence
-                if job_id in inactive or stamp - since >= MISSING_GRACE_SECONDS:
+                if job_id in inactive or stamp - since >= grace:
                     close.append(job_id)
                 else:
                     pending[job_id] = since
@@ -197,3 +227,33 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None):
             conn.execute("""update public.state_docs set value = %s, updated_at = now()
                             where name = %s""",
                          (Jsonb({"checked_at": stamp, "missing": pending}), key))
+
+
+def load_unresolved_vansh_jobs(now):
+    """Include the website's existing 45-day window, not just new feed entries.
+
+    Closed copies participate too: resolving them must retain board-authoritative
+    visibility and merged terms, without reopening or re-dating any row.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """select id, url from public.jobs
+               where source = 'vanshb03' and id like 'vanshb03:%%'
+                 and url ~* '^https?://go[.]vansh[.]nyc/'
+                 and first_seen >= %s - interval '45 days'
+               order by first_seen desc, id""", (_timestamp(now),),
+        ).fetchall()
+    return [{'id': job_id, 'url': url} for job_id, url in rows]
+
+
+def update_resolved_job_urls(jobs, original_urls):
+    """Backfill identity/URL only; retain IDs, saved history, dates and closure."""
+    rows = [(job['url'], job_identity(job), job['id'], original_urls[job['id']])
+            for job in jobs if job['url'] != original_urls[job['id']]]
+    if not rows:
+        return
+    with connect() as conn:
+        conn.cursor().executemany(
+            """update public.jobs set url = %s, identity = %s
+               where id = %s and url = %s and source = 'vanshb03'""", rows,
+        )

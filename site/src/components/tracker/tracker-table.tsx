@@ -9,7 +9,7 @@ import { statuses } from "@/lib/utils";
 import type { ApplicationStatus } from "@/lib/database.types";
 import { HistoryPopover } from "./history-popover";
 import { StatusPill } from "./status-pill";
-import { defaultQuery, saveTrackerEdit, trackerPage, trackerWithHistory, type TrackerPage, type TrackerQuery, type SortKey } from "@/lib/tracker";
+import { defaultQuery, type PostingFilter, saveTrackerEdit, trackerPage, trackerWithHistory, type TrackerPage, type TrackerQuery, type SortKey } from "@/lib/tracker";
 import { trackerCsv } from "@/lib/tracker-csv";
 
 const filters = ["all", ...statuses] as const;
@@ -17,6 +17,9 @@ type Filter = (typeof filters)[number];
 const labels: Record<Filter, string> = {
   all: "All", saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", rejected: "Rejected", withdrawn: "Withdrawn",
 };
+
+const postingFilters = ["all", "open", "closed"] as const;
+const postingLabels: Record<PostingFilter, string> = { all: "All postings", open: "Open postings", closed: "Closed postings" };
 
 function dateValue(value: string | null) {
   if (!value) return "";
@@ -40,6 +43,7 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
   const [page, setPage] = useState(initialPage);
   const [query, setQuery] = useState(defaultQuery);
   const { filter, sort, ascending } = query;
+  const posting = query.posting ?? "all";
   const [statusCounts, setStatusCounts] = useState(initialStatusCounts);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState<"loading" | "saving" | "exporting" | null>(null);
@@ -141,6 +145,11 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
           {labels[value]} <span className="value">{counts[value]}</span>
         </button>)}
       </div>
+      <div className="tr-filters" role="group" aria-label="Filter tracker by posting">
+        {postingFilters.map((value) => <button className="chip" type="button" key={value} aria-pressed={posting === value} disabled={!!busy} onClick={() => load({ ...query, posting: value })}>
+          {postingLabels[value]}
+        </button>)}
+      </div>
       <button className="btn tr-export" type="button" disabled={!!busy || !page.total} onClick={exportCsv}>{busy === "exporting" ? "Exporting…" : "Export CSV"} <span aria-hidden="true">↓</span></button>
     </div>
     {message && <p className="error-text tr-message" role="alert">{message}</p>}
@@ -149,7 +158,7 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
       <h2>Start your tracker</h2>
       <p>Save a role from the feed and it shows up here.</p>
       <Link className="btn tr-feed-link" href="/">Go to the feed</Link>
-    </section> : !page.total ? <p className="tr-no-matches">No {labels[filter].toLowerCase()} roles in your tracker.</p> : <>
+    </section> : !page.total ? <p className="tr-no-matches">No {posting === "all" ? "" : `${posting} posting `}{labels[filter].toLowerCase()} roles in your tracker.</p> : <>
       <div className="tr-table-wrap">
         <table className="tr-table">
           <thead><tr>
@@ -162,7 +171,7 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
             const href = trackerHref(row.url);
             return <tr key={row.jobId}>
               <td className="tr-company" data-label="Company"><CompanyMark company={row.company} /><span className="tr-company-name">{row.company}</span></td>
-              <td className="tr-role" data-label="Role">{href ? <a href={href} target="_blank" rel="noopener noreferrer">{row.title}<span aria-hidden="true"> ↗</span></a> : row.title}</td>
+              <td className="tr-role" data-label="Role">{href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={row.postingClosed ? `${row.title} (posting closed)` : undefined}>{row.title}<span aria-hidden="true"> ↗</span></a> : row.title}{row.postingClosed && <span className="tr-closed" title="This posting is no longer listed by the company">Posting closed</span>}</td>
               <td className="tr-status-cell" data-label="Status"><StatusPill disabled={!!busy} title={row.title} status={row.status} onChange={(status) => update(row, { status })} /></td>
               <td className="tr-date" data-label="Applied">{dateValue(row.appliedAt) && <time className="mono" dateTime={row.appliedAt ?? undefined}>{dateValue(row.appliedAt)}</time>}</td>
               <td className={`tr-date${overdue ? " tr-overdue" : ""}`} data-label="Follow up">{dateValue(row.followUpOn) && <time className="mono" dateTime={row.followUpOn ?? undefined}>{dateValue(row.followUpOn)}</time>}</td>

@@ -325,7 +325,7 @@ ATS_FETCHERS = {
 def _filter_digest(cfg, feed="simplify"):
     """Changes whenever a setting that affects which listings match changes,
     which invalidates the cached ETag."""
-    keys = (feed, "include_keywords", "exclude_keywords", "exclude_locations",
+    keys = (feed, "include_keywords", "exclude_keywords", "title_exclude", "exclude_locations",
             "terms", "keep_unknown_terms")
     if feed == "boards":
         # Direct boards have no feed section; non-top boards also filter by channel roles.
@@ -336,10 +336,27 @@ def _filter_digest(cfg, feed="simplify"):
 
 class FeedJobs(list):
     """Filtered jobs and, when complete, IDs present before filtering."""
-    def __init__(self, jobs=(), present_ids=None, inactive_ids=None):
+    def __init__(self, jobs=(), present_ids=None, inactive_ids=None, title_excluded_ids=None):
         super().__init__(jobs)
         self.present_ids = present_ids
         self.inactive_ids = inactive_ids or set()
+        self.title_excluded_ids = title_excluded_ids or set()
+
+
+def title_excluded(title, cfg):
+    return any(re.search(pattern, title or "", re.IGNORECASE)
+               for pattern in cfg.get("title_exclude", []))
+
+
+def _excluded_feed_ids(items, source, cfg):
+    excluded, kept = set(), set()
+    for item in items:
+        if (not isinstance(item, dict) or item.get("active") is not True
+                or type(item.get("id")) not in (str, int)):
+            continue
+        job_id = f"{source}:{item['id']}"
+        (excluded if title_excluded(item.get("title"), cfg) else kept).add(job_id)
+    return excluded - kept
 
 
 def _feed_status_ids(items, source):
@@ -410,7 +427,7 @@ def fetch_simplify(cfg):
         if not by_company:
             job["via_category"] = True  # wanted for its category, not a company you track
         out.append(job)
-    return FeedJobs(out, present_ids, inactive_ids)
+    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, "simplify", cfg))
 
 
 def vanshb03_terms(season, year):
@@ -445,8 +462,11 @@ def fetch_vanshb03(cfg):
             "url": j.get("url") or "",
             "date_posted": j.get("date_posted"),
         })
-    return FeedJobs(out, present_ids, inactive_ids)
+    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg))
 
+
+# Each upstream repository currently publishes its 100 most recent listings.
+JOBRIGHT_MIN_ROWS_PER_REPO = 100
 
 JOBRIGHT_ROW = re.compile(
     r"^\|\s*(?:\*\*\[(?P<company>.+?)\]\(.*?\)\*\*|↳)\s*"
@@ -464,6 +484,7 @@ def fetch_jobright(cfg):
 
     out = []
     present_ids = set()
+    excluded_ids, kept_ids = set(), set()
     complete = True
     for repo in jr.get("repos", []):
         url = f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
@@ -473,6 +494,7 @@ def fetch_jobright(cfg):
             continue
         company = None
         parsed_rows = 0
+        repo_ids = set()
         for line in text.splitlines():
             m = JOBRIGHT_ROW.match(line)
             if not m:
@@ -480,6 +502,8 @@ def fetch_jobright(cfg):
                     complete = False
                 continue
             present_ids.add(f"jobright:{m['jid']}")
+            (excluded_ids if title_excluded(m["title"], cfg) else kept_ids).add(f"jobright:{m['jid']}")
+            repo_ids.add(m["jid"])
             parsed_rows += 1
             company = m["company"] or company  # ↳ rows inherit the company
             if not company:
@@ -503,11 +527,12 @@ def fetch_jobright(cfg):
                     "date_posted": posted.timestamp(),
                 }
             )
-        if not parsed_rows:
+        if len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
             complete = False
+        if not parsed_rows:
             SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
                                   "error": "No parseable Jobright rows"}
-    return FeedJobs(out, present_ids if complete else None)
+    return FeedJobs(out, present_ids if complete else None, title_excluded_ids=excluded_ids - kept_ids)
 
 
 # ------------------------------------------------------------ notifications
@@ -577,7 +602,7 @@ def notify_email(cfg, jobs):
 class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
-                 feed_present_ids=None, feed_inactive_ids=None):
+                 feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
@@ -585,6 +610,7 @@ class DiscoveredJobs(list):
         self.workday_checked_at = workday_checked_at
         self.feed_present_ids = feed_present_ids or {}
         self.feed_inactive_ids = feed_inactive_ids or {}
+        self.feed_title_excluded_ids = feed_title_excluded_ids or {}
 
 
 def discover(cfg):
@@ -594,6 +620,7 @@ def discover(cfg):
     workday_checks = {}
     feed_present_ids = {}
     feed_inactive_ids = {}
+    feed_title_excluded_ids = {}
     include = cfg.get("include_keywords", ["intern"])
     exclude = cfg.get("exclude_keywords", [])
 
@@ -697,15 +724,17 @@ def discover(cfg):
                     if present_ids is not None:
                         feed_present_ids[name] = present_ids
                         feed_inactive_ids[name] = getattr(found, "inactive_ids", set())
+                        feed_title_excluded_ids[name] = getattr(found, "title_excluded_ids", set())
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
     jobs = [clean_job(j) for j in jobs]
-    return DiscoveredJobs([j for j in jobs if matches(j["title"], include, exclude)
+    return DiscoveredJobs([j for j in jobs if not title_excluded(j["title"], cfg) and matches(j["title"], include, exclude)
                            and not location_excluded(j.get("location", ""), cfg.get("exclude_locations", []))
                            and term_matches(j, terms, cfg.get("keep_unknown_terms", True))], boards, feeds, workday_checks,
                           laptop.get("fetched_at") if laptop else None,
-                          feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids)
+                          feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
+                          feed_title_excluded_ids=feed_title_excluded_ids)
 
 
 def seed_feed_changes(jobs, seen, ledger, cfg, last_scan, successful_feeds):

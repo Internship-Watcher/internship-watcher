@@ -68,3 +68,25 @@ test("stale status and note writes require the precise version and never retry u
     assert.match(params.get("select")!, /updated_at/);
   }
 });
+
+test("tracker rows report whether the posting closed and the posting filter is applied in the query", async () => {
+  const requests: URLSearchParams[] = [];
+  const db = mockDb(async input => {
+    const params = new URL(String(input)).searchParams;
+    requests.push(params);
+    return Response.json([
+      { job_id: "a", status: "saved", jobs: { company: "Acme", title: "Open", url: "https://e.org", closed_at: null },
+        applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z" },
+      { job_id: "b", status: "saved", jobs: { company: "Acme", title: "Gone", url: "https://e.org", closed_at: "2026-12-10T00:00:00Z" },
+        applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z" },
+    ], { headers: { "Content-Range": "0-1/2" } });
+  });
+  const result = await trackerPage(db, "viewer", defaultQuery, 0, 100);
+  assert.match(requests[0].get("select")!, /closed_at/);
+  assert.deepEqual(result.rows.map(row => row.postingClosed), [false, true]);
+  assert.equal(requests[0].has("jobs.closed_at"), false);
+  await trackerPage(db, "viewer", { ...defaultQuery, posting: "open" }, 0, 100);
+  assert.equal(requests[1].get("jobs.closed_at"), "is.null");
+  await trackerPage(db, "viewer", { ...defaultQuery, posting: "closed" }, 0, 100);
+  assert.equal(requests[2].get("jobs.closed_at"), "not.is.null");
+});
