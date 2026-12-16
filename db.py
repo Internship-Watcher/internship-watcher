@@ -108,46 +108,59 @@ def close_missing_jobs(board_sources_ok, seen_ids, now):
     now = _timestamp(now)
     stamp = now.timestamp()
     present = set(seen_ids)
+    ordinary = [source for source in sources if not source.startswith("workday:")]
+    workday = [source for source in sources if source.startswith("workday:")]
+    keys = [f"missing-board:{source}" for source in ordinary]
     with connect() as conn:
-        for source in sources:
-            if source.startswith("workday:"):
-                conn.execute(
-                    """update public.jobs as job set closed_at = %s
-                       where left(job.id, length(%s) + 1) = %s || ':'
-                         and job.closed_at is null
-                         and not (job.id = any(%s::text[]))""",
-                    (now, source, source, list(present)),
-                )
-                continue
-            key = f"missing-board:{source}"
+        states = {}
+        if keys:
+            # Both insertion and locking follow the same order in every scan.
             conn.execute("""insert into public.state_docs (name, kind, value)
-                            values (%s, 'value', '{}') on conflict do nothing""", (key,))
-            state, = conn.execute("select value from public.state_docs where name = %s for update",
-                                  (key,)).fetchone()
-            if state.get("checked_at", 0) >= stamp:
-                continue
-            previous = dict(conn.execute(
-                """select id, last_seen from public.jobs
-                   where left(id, length(%s) + 1) = %s || ':' and closed_at is null""",
-                (source, source)))
+                            select name, 'value', '{}'::jsonb
+                            from unnest(%s::text[]) as names(name) order by name
+                            on conflict do nothing""", (keys,))
+            states = dict(conn.execute(
+                """select name, value from public.state_docs
+                   where name = any(%s::text[]) order by name for update""", (keys,)))
+        current = [source for source in ordinary
+                   if states[f"missing-board:{source}"].get("checked_at", 0) < stamp]
+        previous = {source: {} for source in current}
+        if current:
+            for source, job_id, last_seen in conn.execute(
+                """select boards.source, job.id, job.last_seen
+                   from unnest(%s::text[]) as boards(source)
+                   join public.jobs as job
+                     on left(job.id, length(boards.source) + 1) = boards.source || ':'
+                   where job.closed_at is null""", (current,)):
+                previous[source][job_id] = last_seen
+        updates = []
+        close = set()
+        for source in current:
+            key = f"missing-board:{source}"
+            prior = states[key].get("missing", {})
             pending = {}
-            close = []
-            prior = state.get("missing", {})
-            for job_id in previous.keys() - present:
+            for job_id in previous[source].keys() - present:
                 since = prior.get(job_id, stamp)
-                if previous[job_id].timestamp() > since:
+                if previous[source][job_id].timestamp() > since:
                     since = stamp
                 if stamp - since >= MISSING_GRACE_SECONDS:
-                    close.append(job_id)
+                    close.add(job_id)
                 else:
                     pending[job_id] = since
-            if close:
-                conn.execute("""update public.jobs set closed_at = %s
-                                where id = any(%s::text[]) and closed_at is null
-                                  and last_seen <= %s""", (now, close, now))
-            conn.execute("""update public.state_docs set value = %s, updated_at = now()
-                            where name = %s""",
-                         (Jsonb({"checked_at": stamp, "missing": pending}), key))
+            updates.append({"name": key, "value": {"checked_at": stamp, "missing": pending}})
+        if close or workday:
+            conn.execute("""update public.jobs as job set closed_at = %s
+                            where job.closed_at is null and (
+                              (job.id = any(%s::text[]) and job.last_seen <= %s)
+                              or (not (job.id = any(%s::text[])) and exists (
+                                select 1 from unnest(%s::text[]) as boards(source)
+                                where left(job.id, length(boards.source) + 1) = boards.source || ':'
+                              )))""", (now, list(close), now, list(present), workday))
+        if updates:
+            conn.execute("""update public.state_docs as state
+                            set value = changes.value, updated_at = now()
+                            from jsonb_to_recordset(%s::jsonb) as changes(name text, value jsonb)
+                            where state.name = changes.name""", (Jsonb(updates),))
 
 
 def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):

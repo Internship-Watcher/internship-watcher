@@ -13,54 +13,103 @@ import state_db
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
 
 
+class RecordingBoardConnection:
+    """Small in-memory cursor for closure decisions and statement counts."""
+    def __init__(self, jobs, states=None):
+        self.jobs = jobs
+        self.states = states or {}
+        self.statements = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def execute(self, statement, params=()):
+        self.statements.append(statement)
+        if "insert into public.state_docs" in statement:
+            for key in params[0]:
+                self.states.setdefault(key, {})
+        elif "select name, value from public.state_docs" in statement:
+            return [(key, self.states[key]) for key in params[0]]
+        elif "select boards.source, job.id" in statement:
+            return [(source, job_id, last_seen) for source in params[0]
+                    for job_id, (last_seen, closed) in self.jobs.items()
+                    if job_id.startswith(source + ":") and closed is None]
+        elif "update public.jobs" in statement:
+            now, close, cutoff, present, workday = params
+            for job_id, (last_seen, closed) in list(self.jobs.items()):
+                if closed is None and ((job_id in close and last_seen <= cutoff) or
+                    (job_id not in present and any(job_id.startswith(s + ":") for s in workday))):
+                    self.jobs[job_id] = (last_seen, now)
+        elif "update public.state_docs" in statement:
+            for row in params[0].obj:
+                self.states[row["name"]] = row["value"]
+        return []
+
+
 class BoardClosureUnitTests(unittest.TestCase):
-    def test_first_missing_board_snapshot_does_not_close_job(self):
-        conn = MagicMock()
-        conn.__enter__.return_value = conn
-        conn.execute.return_value.fetchone.return_value = ({},)
-        conn.execute.return_value.__iter__.return_value = iter([
-            ("greenhouse:acme:123", datetime(2026, 11, 25, tzinfo=timezone.utc))
-        ])
-        with patch.object(db, "connect", return_value=conn):
-            db.close_missing_jobs({"greenhouse:acme"}, set(),
-                                  datetime(2026, 11, 25, tzinfo=timezone.utc))
-        statements = [call.args[0].lower() for call in conn.execute.call_args_list]
-        self.assertFalse(any("update public.jobs" in statement for statement in statements))
+    def test_sql_calls_are_bounded_for_many_boards_with_closures(self):
+        now = datetime(2026, 11, 26, tzinfo=timezone.utc)
+
+        def count(boards):
+            sources = [f"greenhouse:b{i}" for i in range(boards)] + ["workday:tenant"]
+            jobs = {source + ":1": (now - timedelta(days=2), None) for source in sources}
+            states = {"missing-board:" + source: {
+                "checked_at": (now - timedelta(days=2)).timestamp(),
+                "missing": {source + ":1": (now - timedelta(days=1)).timestamp()}}
+                for source in sources[:-1]}
+            conn = RecordingBoardConnection(jobs, states)
+            with patch.object(db, "connect", return_value=conn):
+                db.close_missing_jobs(sources, set(), now)
+            self.assertTrue(all(closed == now for _, closed in conn.jobs.values()))
+            return len(conn.statements)
+
+        small, large = count(1), count(283)
+        self.assertLessEqual(large, small + 2, (small, large))
+        self.assertLessEqual(large, 8)
 
     def test_missing_confirmation_and_reappearance(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)
         job_id = "lever:acme:123"
-        conn = MagicMock()
-        conn.__enter__.return_value = conn
-        state = {}
-        closed = []
-
-        def execute(statement, params=()):
-            nonlocal state
-            result = MagicMock()
-            if "select value from public.state_docs" in statement:
-                result.fetchone.return_value = (state,)
-            elif "select id, last_seen from public.jobs" in statement:
-                return [(job_id, now)]
-            elif "update public.state_docs" in statement:
-                state = params[0].obj
-            elif "update public.jobs" in statement:
-                closed.extend(params[1])
-            return result
-
-        conn.execute.side_effect = execute
+        conn = RecordingBoardConnection({job_id: (now, None)})
         with patch.object(db, "connect", return_value=conn):
-            db.close_missing_jobs({"lever:acme"}, set(), now)
-            self.assertEqual(state["missing"], {job_id: now.timestamp()})
-            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=23))
-            self.assertEqual(closed, [])
-            db.close_missing_jobs({"lever:acme"}, {job_id}, now + timedelta(hours=23, minutes=30))
-            self.assertEqual(state["missing"], {})
-            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=24))
-            db.close_missing_jobs(set(), set(), now + timedelta(hours=49))
-            self.assertEqual(closed, [])
-            db.close_missing_jobs({"lever:acme"}, set(), now + timedelta(hours=49))
-            self.assertEqual(closed, [job_id])
+            db.close_missing_jobs(["lever:acme"], set(), now)
+            self.assertEqual(conn.states["missing-board:lever:acme"]["missing"], {job_id: now.timestamp()})
+            db.close_missing_jobs(["lever:acme"], set(), now + timedelta(hours=23))
+            self.assertIsNone(conn.jobs[job_id][1])
+            db.close_missing_jobs(["lever:acme"], {job_id}, now + timedelta(hours=23, minutes=30))
+            self.assertEqual(conn.states["missing-board:lever:acme"]["missing"], {})
+            db.close_missing_jobs(["lever:acme"], set(), now + timedelta(hours=24))
+            db.close_missing_jobs([], set(), now + timedelta(hours=49))
+            self.assertIsNone(conn.jobs[job_id][1])
+            db.close_missing_jobs(["lever:acme"], set(), now + timedelta(hours=49))
+            self.assertEqual(conn.jobs[job_id][1], now + timedelta(hours=49))
+
+    def test_stale_snapshot_and_concurrent_sighting_do_not_close(self):
+        now = datetime(2026, 11, 26, tzinfo=timezone.utc)
+        old = now - timedelta(days=2)
+        jobs = {"lever:current:1": (old, None), "lever:future:1": (old, None)}
+        states = {
+            "missing-board:lever:current": {"checked_at": old.timestamp(),
+                "missing": {"lever:current:1": (now - timedelta(days=1)).timestamp()}},
+            "missing-board:lever:future": {"checked_at": (now + timedelta(hours=1)).timestamp(),
+                "missing": {"lever:future:1": old.timestamp()}},
+        }
+
+        class RacingConnection(RecordingBoardConnection):
+            def execute(self, statement, params=()):
+                if "update public.jobs" in statement:
+                    self.jobs["lever:current:1"] = (now + timedelta(seconds=1), None)
+                return super().execute(statement, params)
+
+        conn = RacingConnection(jobs, states)
+        with patch.object(db, "connect", return_value=conn):
+            db.close_missing_jobs(["lever:future", "lever:current"], [], now)
+        self.assertIsNone(conn.jobs["lever:current:1"][1])
+        self.assertIsNone(conn.jobs["lever:future:1"][1])
+        self.assertEqual(conn.states["missing-board:lever:future"], states["missing-board:lever:future"])
 
 
 @unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
@@ -143,6 +192,50 @@ class JobsDatabaseTests(unittest.TestCase):
                 "select first_seen, last_seen from public.jobs where id = %s", (job["id"],)
             ).fetchone()
         self.assertEqual(last_seen, (first, first + timedelta(hours=1, seconds=1)))
+
+    def test_batched_board_closures_and_query_count(self):
+        now = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        boards = [f"greenhouse:b{i}" for i in range(283)]
+        workday = "workday:tenant"
+        jobs = [self.job(id=source + ":1") for source in boards + [workday]]
+        jobs += [self.job(id="greenhouse:excluded:1"),
+                 self.job(id="greenhouse:b0:seen")]
+        db.upsert_jobs(jobs, now - timedelta(days=2))
+        db.close_missing_jobs(boards, set(), now - timedelta(days=1))
+        # A newer checkpoint for b1 blocks this older scan; b2 reappears.
+        with psycopg.connect(TEST_URL) as conn:
+            conn.execute("update public.state_docs set value = %s where name = %s",
+                         (db.Jsonb({"checked_at": (now + timedelta(hours=1)).timestamp(),
+                                    "missing": {}}), "missing-board:" + boards[1]))
+        db.upsert_jobs([jobs[2]], now - timedelta(hours=1))
+
+        class CountedConnection:
+            def __init__(self):
+                self.conn = db_connect()
+                self.calls = 0
+            def __enter__(self):
+                self.conn.__enter__()
+                return self
+            def __exit__(self, *args):
+                return self.conn.__exit__(*args)
+            def execute(self, *args):
+                self.calls += 1
+                return self.conn.execute(*args)
+
+        db_connect = db.connect
+        counted = CountedConnection()
+        with patch.object(db, "connect", return_value=counted):
+            db.close_missing_jobs(boards + [workday, boards[0]],
+                                  {"greenhouse:b0:seen"}, now)
+        self.assertLessEqual(counted.calls, 8)
+        with psycopg.connect(TEST_URL) as conn:
+            rows = dict(conn.execute("select id, closed_at from public.jobs"))
+        self.assertEqual(rows["greenhouse:b0:1"], now)
+        self.assertIsNone(rows["greenhouse:b1:1"])
+        self.assertIsNone(rows["greenhouse:b2:1"])
+        self.assertIsNone(rows["greenhouse:b0:seen"])
+        self.assertIsNone(rows["greenhouse:excluded:1"])
+        self.assertEqual(rows[workday + ":1"], now)
 
     def test_close_missing_is_scoped_to_successful_boards(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)
