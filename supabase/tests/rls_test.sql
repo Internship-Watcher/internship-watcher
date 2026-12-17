@@ -172,3 +172,88 @@ do $$ begin
 end $$;
 
 select 'ALL RLS TESTS PASSED' as result;
+
+-- Analytics writes are server-only.
+set role anon;
+select set_config('request.jwt.claim.sub', '', false);
+do $$ begin
+  begin
+    perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+    raise exception 'FAIL: client wrote page view';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform 1 from public.page_views;
+    raise exception 'FAIL: anon read page views';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
+    raise exception 'FAIL: anon called analytics';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+do $$ begin
+  begin
+    perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+    raise exception 'FAIL: client wrote page view';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
+    raise exception 'FAIL: non-owner called analytics';
+  exception when raise_exception then
+    if sqlerrm <> 'forbidden' then raise; end if;
+  end;
+  begin
+    perform public.product_metrics();
+    raise exception 'FAIL: non-owner called product metrics';
+  exception when raise_exception then
+    if sqlerrm <> 'forbidden' then raise; end if;
+  end;
+end $$;
+reset role;
+
+-- First session receives two distinct seeds; next session follows inactivity.
+set role service_role;
+do $$ begin
+  perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
+  perform public.track_page_view('/second', null, null, null, null, null, 'abcdef', 'bbb');
+end $$;
+reset role;
+do $$ begin
+  assert (select count(distinct session) from public.page_views where visitor = 'abcdef') = 1, 'active session reused';
+end $$;
+update public.page_views set at = now() - interval '31 minutes' where visitor = 'abcdef';
+set role service_role;
+select public.track_page_view('/third', null, null, null, null, null, 'abcdef', 'ccc');
+reset role;
+do $$ begin
+  assert (select path from public.page_views where visitor = 'abcdef' order by id limit 1) = '/test', 'query removed from stored path';
+end $$;
+set role service_role;
+do $$ begin
+  for i in 1..65 loop
+    perform public.track_page_view('/cap', null, null, null, null, null, 'aabbcc', 'aabbcc');
+  end loop;
+end $$;
+reset role;
+do $$ begin
+  assert (select count(*) from public.page_views where visitor = 'aabbcc') = 60, 'collector enforces visitor cap';
+end $$;
+insert into public.site_owners (user_id) values ('00000000-0000-0000-0000-00000000000b');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+do $$ declare summary jsonb; product jsonb; begin
+  summary := public.analytics_summary(now() - interval '1 day', now() + interval '1 second', 'hour');
+  product := public.product_metrics();
+  assert (summary->>'visits')::int = 3, 'inactivity starts new session';
+  assert abs((summary->>'bounce_rate')::numeric - 1.0/3) < 0.00001, 'bounce is a fraction';
+  assert (summary->>'views')::int = 63, 'owner can read aggregate views';
+  assert jsonb_typeof(summary->'series') = 'array', 'series has the expected shape';
+  assert jsonb_typeof(product->'signups') = 'object', 'owner can read product metrics';
+  begin
+    perform 1 from public.site_owners;
+    raise exception 'FAIL: owner read owner table directly';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;

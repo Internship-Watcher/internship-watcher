@@ -8,7 +8,12 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Correct analytics bounce rates, inactivity sessions and deduplicated 45-day open feed totals. Label visitor-days and raw discoveries explicitly. Require a server-only analytics writer. Refresh visible status tabs and preserve the last completed result during normal workflow queues.
+
 - Site: the tracker marks saved roles whose posting has closed with a "Posting closed" badge (the link still works), adds an All / Open / Closed postings filter, and the CSV export gains a `postingClosed` column.
+- Add privacy-conscious page-view collection and owner-only site and product analytics.
+- Site: public `/status` page (reads the pinger's `status.json`, or `STATUS_JSON_URL`; calm fallback when unavailable) and owner-only `/analytics` page (traffic cards with change vs the previous window, bar chart, tabbed breakdowns, hour/weekday heatmap, product metrics) with a footer link to Status. `/analytics` needs the analytics migration and owner rows in `site_owners`.
+
 - Exclude configured non-tech job titles across sources, close existing matches through source-specific rules, and avoid assigning a tech category to titles without a technical signal.
 
 - Company-board jobs now close only after a second successful scan confirms they have been missing for at least 24 hours.
