@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { IncidentMonitor, parseTargets, runScheduled } from "./worker.js";
+import { ALERT_NAMES, displayName, formatNotification } from "./alert-text.js";
 
 const MIN = 60_000;
 const BASE = Date.parse("2026-12-14T12:00:00Z");
@@ -65,7 +66,7 @@ test("failed then successful between polls is confirmed next tick, not hidden", 
   assert.equal(h.messages.length, 0);
   await h.tick(10);
   assert.equal(h.messages.length, 1);
-  assert.match(h.messages[0], /failure.*runs\/2/);
+  assert.match(h.messages[0], /run failed.*runs\/2/);
   await h.tick(20);
   await h.tick(30);
   assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 1);
@@ -97,7 +98,7 @@ test("durable dedupe, hourly reminders, confirmed recovery, one all clear", asyn
   assert.equal(h.messages.length, count);
   h.fresh(70); await h.tick(70);
   assert.equal(h.messages.length, count + 1);
-  assert.match(h.messages.at(-1), /Reminder/);
+  assert.match(h.messages.at(-1), /^⏰ Still failing: /);
   h.dispatchStatus = 204;
   h.fresh(80); await h.tick(80);
   assert.equal(h.messages.length, count + 1);
@@ -123,21 +124,21 @@ test("failed Discord deliveries remain pending through recovery and restart", as
   h.restart(); h.dispatchStatus = 204;
   await h.tick(20);
   h.discordStatus = 204; h.fresh(30); await h.tick(30);
-  assert.ok(h.messages.filter((m) => m.includes("dispatch failed")).length >= 3);
+  assert.ok(h.messages.filter((m) => m.includes("couldn't start the run")).length >= 3);
   assert.match(h.messages.at(-1), /Resolved/);
   const count = h.messages.length;
   h.fresh(40); await h.tick(40);
   assert.equal(h.messages.length, count);
 });
 
-for (const status of ["queued", "in_progress", "waiting"]) {
+for (const [status, text] of [["queued", "waiting to start for"], ["in_progress", "running for"], ["waiting", "waiting for approval for"]]) {
   test(`${status} deadline is independent of a newer successful completion`, async () => {
     const h = harness();
     h.runs.push(run(2, { status, conclusion: null, created_at: new Date(BASE - 30 * MIN).toISOString(),
       run_started_at: new Date(BASE - 30 * MIN).toISOString() }));
-    assert.ok((await h.tick()).problems.some((p) => p.includes(status)));
+    assert.ok((await h.tick()).problems.some((p) => p.includes(text)));
     await h.tick(10);
-    assert.ok(h.messages.some((m) => m.includes(status)));
+    assert.ok(h.messages.some((m) => m.includes(text)));
   });
 }
 
@@ -147,10 +148,10 @@ for (const [workflow, limit] of [["pipeline.yml", 25], ["watch.yml", 30], ["post
     const h = harness({ TARGETS: target, TARGET_CONFIG: "{}", SOURCE_HEALTH_ENABLED: "false" });
     h.runs = [run(1, { created_at: new Date(BASE - limit * MIN + 1).toISOString(),
       updated_at: new Date(BASE - limit * MIN + 1).toISOString() })];
-    assert.ok(!(await h.tick()).problems.some((p) => p.includes("successful completion")));
+    assert.ok(!(await h.tick()).problems.some((p) => p.includes("no successful run in")));
     h.runs[0].updated_at = new Date(BASE - limit * MIN).toISOString();
     const result = await h.tick(0.001);
-    assert.ok(result.problems.some((p) => p.includes("successful completion")));
+    assert.ok(result.problems.some((p) => p.includes(`no successful run in ${limit >= 60 ? `${limit / 60} h` : `${limit} min`}`)));
   });
 }
 
@@ -159,7 +160,7 @@ test("disabled workflow and missing schedule are not masked by dispatch success"
   h.runs = [run(1, { event: "workflow_dispatch" })];
   await h.tick(); await h.tick(10);
   assert.ok(h.messages.some((m) => m.includes("disabled_inactivity")));
-  assert.ok(h.messages.some((m) => m.includes("schedule")));
+  assert.ok(h.messages.some((m) => m.includes("hasn't run on schedule")));
 });
 
 test("event-driven workflows are monitor-only and never invent missing schedules", async () => {
@@ -174,9 +175,9 @@ test("event-driven workflows are monitor-only and never invent missing schedules
 
 test("unknown timestamps and malformed payloads are not healthy", async () => {
   const h = harness(); h.runs = [run(1, { updated_at: "nonsense" })];
-  assert.ok((await h.tick()).problems.some((p) => p.includes("timestamp")));
+  assert.ok((await h.tick()).problems.some((p) => p.includes("no valid time")));
   await h.tick(10);
-  assert.ok(h.messages.some((m) => m.includes("timestamp")));
+  assert.ok(h.messages.some((m) => m.includes("no valid time")));
   h.badPayload = { workflow_runs: [null] };
   assert.equal((await h.tick(20)).monitorOk, false);
 });
@@ -231,14 +232,14 @@ test("one down source and stale/missing laptop feed alert independently of green
   await health(h, { board: { ok: false, failing_since: (BASE - 5 * 60 * MIN) / 1000 },
     "workday:laptop-results": { ok: false, skipped: true, laptop_unavailable_since: (BASE - 30 * MIN) / 1000 } });
   await h.tick(); await h.tick(10);
-  assert.ok(h.messages.some((m) => m.includes("board") && m.includes("source down")));
+  assert.ok(h.messages.some((m) => m.startsWith("🔴 Problem: **Job sources**: board has been down since <t:")));
   assert.ok(h.messages.some((m) => m.includes("laptop")));
 });
 
 test("missing or stale pipeline health is explicit; unavailable health never clears source outage", async () => {
   const h = harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
   await h.tick(); await h.tick(10);
-  assert.ok(h.messages.some((m) => m.includes("health summary")));
+  assert.ok(h.messages.some((m) => m.includes("hasn't reported source health")));
   await health(h, { board: { ok: false, failing_since: (BASE - 6 * 60 * MIN) / 1000 } }, BASE + 20 * MIN);
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
   h.fresh(60); await h.tick(60); h.fresh(70); await h.tick(70);
@@ -268,7 +269,7 @@ test("failed all-clear delivery retries once successfully, and later incidents a
   const count = h.messages.length;
   h.dispatchStatus = 500; h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
   assert.equal(h.messages.length, count + 1);
-  assert.match(h.messages.at(-1), /^Alert/);
+  assert.match(h.messages.at(-1), /^🔴 Problem: /);
 });
 
 test("a failure aging out of history remains open until a later successful run", async () => {
@@ -335,8 +336,8 @@ test("source recovery sends one all-clear and source health deadline includes ex
   await health(h, { board: { ok: true } }, BASE + 20 * MIN);
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
   assert.equal(h.messages.filter((m) => m.includes("Resolved") && m.includes("board")).length, 1);
-  h.fresh(49); assert.ok(!(await h.tick(49)).problems.some((p) => p.includes("health summary")));
-  h.fresh(50); assert.ok((await h.tick(50)).problems.some((p) => p.includes("health summary")));
+  h.fresh(49); assert.ok(!(await h.tick(49)).problems.some((p) => p.includes("source health")));
+  h.fresh(50); assert.ok((await h.tick(50)).problems.some((p) => p.includes("source health")));
 });
 
 test("a run rerun with a new attempt gets its own confirmed failure alert", async () => {
@@ -345,7 +346,7 @@ test("a run rerun with a new attempt gets its own confirmed failure alert", asyn
   await h.tick(); await h.tick(10);
   h.runs = [run(2, { conclusion: "failure", run_attempt: 2 })];
   await h.tick(20); await h.tick(30);
-  assert.equal(h.messages.filter((m) => m.startsWith("Alert")).length, 2);
+  assert.equal(h.messages.filter((m) => m.startsWith("🔴 Problem: ")).length, 2);
 });
 
 test("missing webhook never drops due notifications", async () => {
@@ -401,7 +402,7 @@ test("a known target incident is Discord's job, not a heartbeat failure", async 
   const h = withHeartbeat(harness());
   h.runs = [run(3), run(2, { conclusion: "failure", updated_at: new Date(BASE - MIN).toISOString() })];
   await h.tick(); await h.tick(10);
-  assert.ok(h.messages.some((m) => /failure/.test(m)));
+  assert.ok(h.messages.some((m) => /run failed/.test(m)));
   assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping");
 });
 
@@ -414,6 +415,32 @@ test("heartbeat reports failed alert delivery without leaking error details", as
   assert.equal(last.url, "https://healthcheck.test/ping/fail");
   assert.match(last.options.body, /alert delivery/i);
   assert.doesNotMatch(last.options.body, /secret/);
+});
+
+test("a dispatch failure fails heartbeat and a persistent one still alerts", async () => {
+  const h = withHeartbeat(harness());
+  h.dispatchStatus = 503;
+  assert.equal((await h.tick()).monitorOk, false);
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
+  await h.tick(10);
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
+  assert.deepEqual(h.messages, ["🔴 Problem: **b/watch.yml**: couldn't start the run (GitHub API error, HTTP 503)"]);
+  assert.ok(h.pings.some((p) => p.url.endsWith("/fail")));
+});
+
+test("failed checks (GitHub API down) fail heartbeat", async () => {
+  const h = withHeartbeat(harness());
+  h.apiStatus = 502;
+  assert.equal((await h.tick()).monitorOk, false);
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
+});
+
+test("an incident monitor error pings /fail as a Worker tick failure", async () => {
+  const h = withHeartbeat(harness());
+  h.env.INCIDENTS = { idFromName: (n) => n, get: () => ({ fetch: async () => new Response(null, { status: 500 }) }) };
+  await assert.rejects(h.tick(), /HTTP 500/);
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
+  assert.equal(h.pings.at(-1).options.body, "Worker tick failed");
 });
 
 test("heartbeat reports a dispatch failure as a monitor failure", async () => {
@@ -460,8 +487,8 @@ test("late or absent fallback cron only warns during healthy dispatch; a dispatc
   assert.equal(h.messages.length, 0);
   h.dispatchStatus = 403;
   await h.tick(11); await h.tick(21);
-  assert.ok(h.messages.some(m => m.includes("GitHub schedule")));
-  assert.ok(h.messages.some(m => m.includes("dispatch failed")));
+  assert.ok(h.messages.some(m => m.includes("hasn't run on schedule since <t:")));
+  assert.ok(h.messages.some(m => m.includes("couldn't start the run (GitHub API error, HTTP 403)")));
 });
 
 test("postings dispatches every twelve hours, including across restarts", async () => {
@@ -493,7 +520,7 @@ test("recovery of failed run says recovered and retains compact link", async () 
   const h = harness();
   h.runs = [run(3), run(2, { conclusion: "failure", updated_at: new Date(BASE - MIN).toISOString() })];
   await h.tick(); await h.tick(10); await h.tick(20); await h.tick(30);
-  assert.equal(h.messages.at(-1), "Resolved: **b/watch.yml** recovered — https://github.com/a/b/actions/runs/2");
+  assert.equal(h.messages.at(-1), "✅ Resolved: **b/watch.yml**: run failed — a later run succeeded — https://github.com/a/b/actions/runs/2");
 });
 
 test("only known ghost queues are excluded; other old runs and retries remain monitored", async () => {
@@ -505,7 +532,7 @@ test("only known ghost queues are excluded; other old runs and retries remain mo
     assert.deepEqual((await h.tick()).problems, []);
     h.runs.push(run(ids[0], { ...queued, run_attempt: 2 }), run(999, queued));
     const { problems } = await h.tick(10);
-    assert.equal(problems.filter(p => p.includes("queued for")).length, 2);
+    assert.equal(problems.filter(p => p.includes("waiting to start for")).length, 2);
   }
 });
 
@@ -561,3 +588,401 @@ for (const [status, deadline] of [["queued", 20], ["in_progress", 30]]) {
     assert.equal(state(), "degraded");
   });
 }
+
+// Fresh success (staleMinutes 120) keeps the separate freshness guard out of these results.
+function freshStatusHarness(t) {
+  const h = harness({ SOURCE_HEALTH_ENABLED: "false",
+    TARGET_CONFIG: JSON.stringify({ [TARGET]: { dispatch: true, staleMinutes: 120 } }) });
+  t.mock.method(Date, "now", () => h.now);
+  h.status = async () => (await (await worker.fetch(new Request("https://monitor.test/status.json"), h.env)).json()).components[0];
+  return h;
+}
+const at = (minutes) => new Date(BASE + minutes * MIN).toISOString();
+
+test("a newer pending run leaves status operational despite an older overdue run", async (t) => {
+  const h = freshStatusHarness(t);
+  h.runs = [run(3, { status: "pending", conclusion: null, created_at: at(55), updated_at: at(55) }),
+    run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) }),
+    run(1, { created_at: at(0), updated_at: at(5) })];
+  const { problems } = await h.tick(60);
+  assert.ok(problems.some((p) => /run has been running for 45 min\b/.test(p)));
+  const status = await h.status();
+  assert.equal(status.stale, false);
+  assert.equal(status.state, "operational");
+  assert.equal(status.detail, "Run pending; last completed run succeeded");
+});
+
+test("a newer completed success leaves status operational despite an older overdue run", async (t) => {
+  const h = freshStatusHarness(t);
+  h.runs = [run(3, { created_at: at(50), updated_at: at(55) }),
+    run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) })];
+  await h.tick(60);
+  const status = await h.status();
+  assert.equal(status.state, "operational");
+  assert.equal(status.detail, "Last run succeeded");
+});
+
+test("an older overdue queued run does not change status but a completed failure stays visible", async (t) => {
+  const h = freshStatusHarness(t);
+  const queued = run(2, { status: "queued", conclusion: null, created_at: at(30), updated_at: at(30) });
+  h.runs = [run(3, { status: "in_progress", conclusion: null, created_at: at(55), run_started_at: at(55) }), queued,
+    run(1, { created_at: at(0), updated_at: at(5) })];
+  await h.tick(60);
+  assert.equal((await h.status()).state, "operational");
+  h.runs = [h.runs[0], queued, run(1, { conclusion: "failure", created_at: at(0), updated_at: at(5) })];
+  h.success = [run(0, { created_at: at(-5), updated_at: at(-1) })];
+  await h.tick(61);
+  const status = await h.status();
+  assert.equal(status.state, "outage");
+  assert.equal(status.detail, "Workflow disabled or last completed run failed");
+});
+
+test("known ghost queues do not degrade public status", async (t) => {
+  const target = "Internship-Watcher/internship-watcher:pipeline.yml";
+  const h = harness({ TARGETS: target, TARGET_CONFIG: "{}", SOURCE_HEALTH_ENABLED: "false" });
+  t.mock.method(Date, "now", () => h.now);
+  h.runs = [run(5, { created_at: at(55), updated_at: at(58) }),
+    run(47900841441, { status: "queued", conclusion: null, created_at: "2026-12-07T19:20:13Z" })];
+  await h.tick(60);
+  const status = (await (await worker.fetch(new Request("https://monitor.test/status.json"), h.env)).json()).components[0];
+  assert.equal(status.state, "operational");
+});
+
+test("status uses the most recently created completed run", async (t) => {
+  const h = freshStatusHarness(t);
+  // Newest first by creation: run 3 was cancelled while run 2 was still running.
+  const cancelled = run(3, { conclusion: "cancelled", created_at: at(52), updated_at: at(58) });
+  h.runs = [run(4, { status: "pending", conclusion: null, created_at: at(58), updated_at: at(58) }), cancelled,
+    run(2, { status: "in_progress", conclusion: null, created_at: at(48), run_started_at: at(48) }),
+    run(1, { created_at: at(38), updated_at: at(46) })];
+  await h.tick(60);
+  assert.equal((await h.status()).state, "outage", "the cancellation is still the latest completion");
+  h.runs = [h.runs[0], cancelled, run(2, { created_at: at(48), updated_at: at(62) }), h.runs[3]];
+  await h.tick(63);
+  const status = await h.status();
+  assert.equal(status.state, "outage");
+  assert.equal(status.detail, "Workflow disabled or last completed run failed");
+  h.runs = [h.runs[0], run(3, { conclusion: "failure", created_at: at(52), updated_at: at(66) }), h.runs[2], h.runs[3]];
+  await h.tick(67);
+  assert.equal((await h.status()).state, "outage", "a failure that completes last stays visible");
+});
+
+// ---- Alert wording (Discord #alerts) ----
+const REPO = "Internship-Watcher/internship-watcher";
+const LEGACY = "avyukthNarra/internship-watcher-discord";
+
+test("friendly names live in one exported map; unknown targets keep their label", () => {
+  assert.equal(displayName(REPO, "pipeline.yml"), "Pipeline");
+  assert.equal(displayName(REPO, "postings.yml"), "Website postings refresh");
+  assert.equal(displayName(LEGACY, "watch.yml"), "Discord bot (legacy)");
+  // Owner moves (the repo moved orgs on Dec 14) keep the friendly name.
+  assert.equal(displayName("someone-else/internship-watcher", "pipeline.yml"), "Pipeline");
+  assert.equal(ALERT_NAMES.sources, "Job sources");
+  assert.equal(ALERT_NAMES.config, "Alert Worker config");
+  assert.equal(displayName("a/b", "watch.yml"), null);
+  const names = parseTargets({ TARGETS: `${REPO}:pipeline.yml,a/b:custom.yml` }).targets.map((t) => t.name);
+  assert.deepEqual(names, ["Pipeline", "b/custom.yml"]);
+});
+
+function lifecycle(target, extra = {}) {
+  return harness({ TARGETS: target, TARGET_CONFIG: JSON.stringify({ [target]: { dispatch: true } }),
+    SOURCE_HEALTH_ENABLED: "false", ...extra });
+}
+
+for (const [target, name] of [[`${REPO}:pipeline.yml`, "Pipeline"], [`${REPO}:postings.yml`, "Website postings refresh"],
+  [`${LEGACY}:watch.yml`, "Discord bot (legacy)"]]) {
+  test(`${name}: problem, hourly still-failing and resolved messages read plainly`, async () => {
+    const h = lifecycle(target);
+    h.dispatchStatus = 500;
+    // Keep the schedule/freshness checks quiet so only the dispatch incident shows.
+    const keepFresh = (m) => { h.fresh(m); h.schedule = [run(9, { created_at: new Date(BASE + m * MIN).toISOString() })]; };
+    for (const m of [0, 10, 20, 30, 40, 50, 60, 70]) { keepFresh(m); await h.tick(m); }
+    h.dispatchStatus = 204;
+    for (const m of [80, 90]) { keepFresh(m); await h.tick(m); }
+    const reason = "couldn't start the run (GitHub API error, HTTP 500)";
+    assert.deepEqual(h.messages, [
+      `🔴 Problem: **${name}**: ${reason}`,
+      `⏰ Still failing: **${name}**: ${reason} — for 1 h 10 min so far`,
+      `✅ Resolved: **${name}**: ${reason} — cleared after 1 h 20 min`,
+    ]);
+  });
+}
+
+test("failed run alert names the outcome and keeps the run link", async () => {
+  const h = lifecycle(`${REPO}:pipeline.yml`);
+  h.runs = [run(3), run(2, { conclusion: "timed_out", updated_at: new Date(BASE - MIN).toISOString() })];
+  h.schedule = [run(3)];
+  await h.tick(); await h.tick(10);
+  assert.deepEqual(h.messages, ["🔴 Problem: **Pipeline**: run timed out — https://github.com/Internship-Watcher/internship-watcher/actions/runs/2"]);
+});
+
+test("schedule and freshness reasons are plain English", async () => {
+  const h = lifecycle(`${LEGACY}:watch.yml`, { TARGET_CONFIG: JSON.stringify({ [`${LEGACY}:watch.yml`]: { dispatch: false } }) });
+  h.runs = [run(1, { updated_at: new Date(BASE - 90 * MIN).toISOString(), created_at: new Date(BASE - 95 * MIN).toISOString() })];
+  h.schedule = [run(1, { created_at: new Date(BASE - 95 * MIN).toISOString() })];
+  const { problems } = await h.tick();
+  const since = Math.floor((BASE - 95 * MIN) / 1000);
+  assert.deepEqual(problems.sort(), [
+    "**Discord bot (legacy)**: hasn't run on schedule since <t:" + since + ":f>",
+    "**Discord bot (legacy)**: no successful run in 1 h 30 min",
+  ]);
+  h.schedule = [];
+  assert.ok((await h.tick(1)).problems.includes("**Discord bot (legacy)**: hasn't run on schedule (GitHub has none on record)"));
+});
+
+test("Job sources: problem and resolved messages", async () => {
+  const h = harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
+  const since = (BASE - 6 * 60 * MIN) / 1000;
+  await health(h, { "https://boards.example/acme": { ok: false, failing_since: since },
+    "workday:laptop-results": { ok: false, laptop_unavailable_since: (BASE - 30 * MIN) / 1000 } });
+  await h.tick(); await h.tick(10);
+  await health(h, { "https://boards.example/acme": { ok: true }, "workday:laptop-results": { ok: true } }, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  const reason = `https://boards.example/acme has been down since <t:${since}:f>`;
+  const laptop = "laptop Workday results are stale or missing";
+  // This health report has no job-data numbers; those are covered by the Job data tests.
+  assert.deepEqual(h.messages.filter((m) => m.includes("**Job sources**")).sort(), [
+    `✅ Resolved: **Job sources**: ${laptop} — cleared after 20 min`,
+    `✅ Resolved: **Job sources**: ${reason} — cleared after 20 min`,
+    `🔴 Problem: **Job sources**: ${laptop}`,
+    `🔴 Problem: **Job sources**: ${reason}`,
+  ].sort());
+});
+
+test("Job sources: missing health report reads plainly", async () => {
+  const h = harness({ SOURCE_HEALTH_ENABLED: "true" });
+  await h.tick(); await h.tick(10);
+  assert.deepEqual(h.messages, ["🔴 Problem: **Job sources**: the pipeline hasn't reported source health in 30+ min"]);
+});
+
+test("Alert Worker config: problem message", async () => {
+  const h = harness({ TARGETS: "not a target", TARGET_CONFIG: "{}" });
+  await h.tick(); await h.tick(10);
+  assert.deepEqual(h.messages.sort(), [
+    "🔴 Problem: **Alert Worker config**: TARGETS has an entry that isn't owner/repo:workflow.yml",
+    "🔴 Problem: **Alert Worker config**: no valid targets to monitor",
+  ]);
+});
+
+test("notifications queued before this wording change still deliver sensibly", () => {
+  const legacy = "**b/watch.yml**: failure — https://github.com/a/b/actions/runs/2";
+  assert.equal(formatNotification({ kind: "Alert", message: legacy }), `🔴 Problem: ${legacy}`);
+  assert.equal(formatNotification({ kind: "Reminder", message: legacy }), `⏰ Still failing: ${legacy}`);
+  assert.equal(formatNotification({ kind: "All clear", message: legacy }),
+    "✅ Resolved: **b/watch.yml** recovered — https://github.com/a/b/actions/runs/2");
+});
+
+test("formatted alerts stay capped, keep links, and never ping anyone", async () => {
+  const long = formatNotification({ kind: "Alert", name: "Job sources", reason: "x".repeat(5000) });
+  assert.equal(long.length, 1950);
+  const h = harness();
+  const inner = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (input, options = {}) => {
+    if (new URL(input).hostname === "discord.test") bodies.push(JSON.parse(options.body));
+    return inner(input, options);
+  };
+  h.dispatchStatus = 500;
+  await h.tick(); await h.tick(10);
+  assert.deepEqual(bodies[0].allowed_mentions, { parse: [] });
+  assert.equal(bodies[0].flags, 4);
+});
+
+// ---- Job data sanity checks (runs that succeed but leave the data wrong) ----
+const HOURS = 60 * MIN;
+const GOOD_DATA = { open_jobs: 800, open_jobs_24h_max: 900,
+  newest_first_seen: (BASE - HOURS) / 1000, postings_snapshot_at: (BASE - 12 * HOURS) / 1000 };
+async function healthData(h, data, at = h.now) {
+  const body = { last_completed_scan: at / 1000, sources: { board: { ok: true } }, ...(data === undefined ? {} : { data }) };
+  return worker.fetch(new Request("https://monitor.test/health", { method: "POST",
+    headers: { Authorization: "Bearer test-health-token", "Content-Type": "application/json" },
+    body: JSON.stringify(body) }), h.env);
+}
+function dataHarness() {
+  return harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
+}
+// Problem on the confirming tick (10), then good data from 20 and Resolved on 30.
+async function dataLifecycle(bad, good = GOOD_DATA) {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, ...bad });
+  const first = await h.tick();
+  await h.tick(10);
+  await healthData(h, good, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  return { h, first };
+}
+
+test("healthy job data raises nothing", async () => {
+  const h = dataHarness();
+  await healthData(h, GOOD_DATA);
+  const result = await h.tick();
+  assert.deepEqual(result.problems, []);
+  assert.equal(result.monitorOk, true);
+});
+
+test("Job data: zero open jobs alerts, confirms on the next tick and resolves", async () => {
+  const { h, first } = await dataLifecycle({ open_jobs: 0 });
+  assert.deepEqual(first.problems, ["**Job data**: 0 open jobs on the site"]);
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: 0 open jobs on the site",
+    "✅ Resolved: **Job data**: 0 open jobs on the site — cleared after 20 min",
+  ]);
+});
+
+test("Job data: open jobs falling by more than half in 24 h alerts and resolves", async () => {
+  const { h } = await dataLifecycle({ open_jobs: 999, open_jobs_24h_max: 2000 }, { ...GOOD_DATA, open_jobs: 1000 });
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: open jobs fell by more than half in 24 h (2,000 → 999)",
+    "✅ Resolved: **Job data**: open jobs fell by more than half in 24 h (2,000 → 999) — cleared after 20 min",
+  ]);
+  const half = dataHarness();
+  await healthData(half, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 });
+  assert.deepEqual((await half.tick()).problems, []);
+});
+
+test("Job data: no new job first seen in 24 h alerts and resolves", async () => {
+  const newest = BASE - 24 * HOURS;
+  const { h } = await dataLifecycle({ newest_first_seen: newest / 1000 });
+  const reason = `no new jobs in 24 h (newest first seen <t:${newest / 1000}:f>)`;
+  assert.deepEqual(h.messages, [`🔴 Problem: **Job data**: ${reason}`,
+    `✅ Resolved: **Job data**: ${reason} — cleared after 20 min`]);
+  const recent = dataHarness();
+  await healthData(recent, { ...GOOD_DATA, newest_first_seen: (newest + MIN) / 1000 });
+  assert.deepEqual((await recent.tick()).problems, []);
+});
+
+test("Job data: postings snapshot older than 36 h alerts before the site's 48 h cut-off", async () => {
+  const at = BASE - 36 * HOURS;
+  const { h } = await dataLifecycle({ postings_snapshot_at: at / 1000 });
+  const reason = `website postings snapshot hasn't refreshed since <t:${at / 1000}:f> (the site turns pay/sponsorship filters off at 48 h)`;
+  assert.deepEqual(h.messages, [`🔴 Problem: **Job data**: ${reason}`,
+    `✅ Resolved: **Job data**: ${reason} — cleared after 20 min`]);
+  const fresh = dataHarness();
+  await healthData(fresh, { ...GOOD_DATA, postings_snapshot_at: (at + MIN) / 1000 });
+  assert.deepEqual((await fresh.tick()).problems, []);
+});
+
+test("Job data: a missing number is unknown, never data-wrong, and cannot clear an open incident", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 0 });
+  await h.tick(); await h.tick(10);
+  assert.deepEqual(h.messages, ["🔴 Problem: **Job data**: 0 open jobs on the site"]);
+  // A failed read (null), an invalid value and a missing field are all unknown.
+  await healthData(h, { open_jobs: null, open_jobs_24h_max: null, newest_first_seen: "soon" }, BASE + 20 * MIN);
+  h.fresh(20); const result = await h.tick(20);
+  assert.equal(result.monitorOk, false);
+  assert.deepEqual(result.problems.sort(), [
+    "**Job data**: can't check for new jobs (the pipeline didn't report it)",
+    "**Job data**: can't check open jobs (the pipeline didn't report it)",
+    "**Job data**: can't check the website postings snapshot (the pipeline didn't report it)",
+  ]);
+  h.fresh(30); await h.tick(30);
+  assert.ok(!h.messages.some((m) => m.startsWith("✅")), "unknown data must not resolve the zero-jobs incident");
+  assert.ok(!h.messages.some((m) => /no new jobs|snapshot hasn't/.test(m)));
+});
+
+test("Job data: an older pipeline without data numbers raises one 'can't check' incident", async () => {
+  const h = dataHarness();
+  assert.equal((await healthData(h, undefined)).status, 204);
+  const result = await h.tick();
+  assert.deepEqual(result.problems, ["**Job data**: can't check job data (the pipeline didn't report it)"]);
+  assert.equal(result.monitorOk, false);
+  await h.tick(10);
+  await healthData(h, GOOD_DATA, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: can't check job data (the pipeline didn't report it)",
+    "✅ Resolved: **Job data**: can't check job data (the pipeline didn't report it) — cleared after 20 min",
+  ]);
+});
+
+test("Job data: health intake accepts but does not trust odd data values", async () => {
+  const h = dataHarness();
+  assert.equal((await healthData(h, { open_jobs: "lots", open_jobs_24h_max: -1 })).status, 204);
+  assert.equal((await healthData(h, [1, 2], BASE + MIN)).status, 204);
+  assert.equal(ALERT_NAMES.data, "Job data");
+});
+
+
+test("Website workflow has a checks name", () => {
+  assert.equal(displayName("Internship-Watcher/internship-watcher", "website.yml"), "Website checks");
+});
+
+test("Job data: a worsening drop stays open through zero and below-half counts", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 });
+  await h.tick(); await h.tick(10);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 0, open_jobs_24h_max: 2000 }, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.deepEqual(h.messages, [
+    "🔴 Problem: **Job data**: open jobs fell by more than half in 24 h (2,000 → 400)",
+    "🔴 Problem: **Job data**: 0 open jobs on the site",
+  ]);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 }, BASE + 40 * MIN);
+  h.fresh(40); await h.tick(40); h.fresh(50); await h.tick(50);
+  assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+  await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 }, BASE + 60 * MIN);
+  h.fresh(60); await h.tick(60);
+  assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+  h.fresh(70); await h.tick(70);
+  assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
+});
+
+test("Job data: missing or invalid baseline interrupts drop recovery", async () => {
+  for (const max of [undefined, null, -1, "2000"]) {
+    const h = dataHarness();
+    await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 });
+    await h.tick(); await h.tick(10);
+    await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 }, BASE + 20 * MIN);
+    h.fresh(20); await h.tick(20);
+    await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: max }, BASE + 30 * MIN);
+    h.fresh(30); const result = await h.tick(30);
+    assert.equal(result.monitorOk, false);
+    assert.ok(result.problems.some(m => m.includes("can't check") && m.includes("open jobs")));
+    h.fresh(40); await h.tick(40);
+    assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+    assert.equal(h.messages.filter(m => m.includes("Problem") && m.includes("fell by")).length, 1);
+    await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 2000 }, BASE + 50 * MIN);
+    h.fresh(50); await h.tick(50);
+    assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+    h.fresh(60); await h.tick(60);
+    assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
+  }
+});
+
+test("Job data: zero without a baseline alerts once on the next tick", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 0, open_jobs_24h_max: null });
+  await h.tick(); await h.tick(10);
+  assert.equal(h.messages.filter(m => m.includes("Problem") && m.includes("0 open jobs")).length, 1);
+  assert.ok(!h.messages.some(m => m.includes("fell by")));
+});
+
+
+test("Job data: unavailable baseline leaves drop open without masking other checks", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: 2000 });
+  await h.tick(); await h.tick(10);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 400, open_jobs_24h_max: null,
+    newest_first_seen: (BASE - 25 * HOURS) / 1000 }, BASE + 20 * MIN);
+  h.fresh(20); const result = await h.tick(20);
+  assert.equal(result.monitorOk, false);
+  assert.ok(result.problems.some(m => m.includes("can't check open jobs")));
+  assert.ok(result.problems.some(m => m.includes("no new jobs")));
+  h.fresh(30); await h.tick(30);
+  assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
+  assert.equal(h.messages.filter(m => m.includes("Problem") && m.includes("fell by")).length, 1);
+});
+
+test("Job data: rolling peak remains the recovery reference across restart", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 800, open_jobs_24h_max: 2000 });
+  await h.tick(); await h.tick(10);
+  h.restart();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 800, open_jobs_24h_max: 800 }, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 0);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 1000 }, BASE + 40 * MIN);
+  h.fresh(40); await h.tick(40); h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
+  assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
+});

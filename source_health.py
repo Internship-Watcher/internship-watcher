@@ -5,6 +5,33 @@ LAPTOP_RESULTS_ALERT_AFTER = 12 * 3600
 # Individual failures are monitored separately, not necessarily failed runs. Either limit counts as a broad outage.
 MAX_STALE_SOURCES = 5
 BROAD_OUTAGE_FRACTION = 0.10  # stale share of sources that counts as an outage
+# Window for the alert Worker's "open jobs fell by more than half" check. A day of
+# runs: seasonal decline is gradual and never halves within it, while a broken
+# closure sweep or upsert drops the count within one run. The Worker's thresholds
+# live in DATA_LIMITS in internship-pinger/worker.js.
+OPEN_JOBS_BASELINE_SECONDS = 24 * 3600
+
+
+def open_jobs_history(previous, open_jobs, now):
+    """Hourly [hour_start, max open jobs] buckets covering the last day.
+
+    Kept in the health document the pipeline already loads, so the baseline costs
+    no extra query. An unknown count adds nothing; malformed entries are dropped.
+    """
+    hour = now // 3600 * 3600
+    buckets = {}
+    for entry in previous if isinstance(previous, list) else []:
+        if not isinstance(entry, list) or len(entry) != 2:
+            continue
+        h, n = entry
+        if (isinstance(h, bool) or not isinstance(h, (int, float))
+                or not now - OPEN_JOBS_BASELINE_SECONDS < h <= now or h % 3600 != 0
+                or isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= 2**53 - 1):
+            continue
+        buckets[h] = max(buckets.get(h, 0), n)
+    if isinstance(open_jobs, int) and not isinstance(open_jobs, bool) and 0 <= open_jobs <= 2**53 - 1:
+        buckets[hour] = max(buckets.get(hour, 0), open_jobs)
+    return [[h, buckets[h]] for h in sorted(buckets)]
 
 
 def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
