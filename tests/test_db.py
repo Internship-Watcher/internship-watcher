@@ -2,7 +2,7 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import psycopg
 
@@ -431,7 +431,6 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
             workday_results.read_results_db(TEST_URL, [board], now=datetime.now(timezone.utc) + timedelta(hours=4))
 
     def test_laptop_role_can_only_touch_workday_results(self):
-        import workday_results
         board, data = self.results()
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("set role workday_laptop")

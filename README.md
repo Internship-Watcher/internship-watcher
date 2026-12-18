@@ -154,6 +154,19 @@ python watcher.py
 
 Run `scripts/db_test.sh` to start a temporary local PostgreSQL instance, apply the schema and RLS checks, and run the database tests. Install PostgreSQL 18 and the project dependencies first.
 
+### Checks
+
+Install the pinned dev tools and run the same deterministic checks as CI's `lint` job:
+
+```bash
+pip install -r requirements-dev.txt
+ruff check .
+pyright
+gitleaks git --redact --no-banner --verbose .
+```
+
+To run `ruff` and `gitleaks` automatically on staged files, install the pre-commit hooks with `pre-commit install`. (`pyright` currently reports existing issues and is advisory in CI.) `gitleaks` can also be installed via `brew install gitleaks`; use `gitleaks dir --redact --no-banner --verbose .` to scan only the working tree.
+
 Check the boards in the actual configuration, a selected company, or a new candidate:
 
 ```bash

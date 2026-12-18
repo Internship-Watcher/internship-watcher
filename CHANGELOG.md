@@ -8,6 +8,10 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+### Added
+
+- Add deterministic PR checks: `ruff` (`F`, `E9`), `pyright` (basic mode, non-blocking in CI), `gitleaks` (blocking with narrow allowlists), `.pre-commit-config.yaml`, `requirements-dev.txt`, and a `lint` job in `.github/workflows/test.yml`.
+
 ### Fixed
 
 - Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.
