@@ -36,7 +36,7 @@ from project_config import (DEFAULT_DEDUP_DAYS, DEFAULT_DISCORD_LIMIT, DEFAULT_M
                             DEFAULT_SITE_EXPORT_DAYS, load_personal_webhooks,
                             notifications_enabled, validate_config)
 from site_export import build_jobs_export
-from source_health import (MAX_STALE_SOURCES, SOURCE_ALERT_AFTER, build_health,
+from source_health import (SOURCE_ALERT_AFTER, build_health,
                            health_summary, health_exit_code)
 
 ROOT = Path(__file__).parent

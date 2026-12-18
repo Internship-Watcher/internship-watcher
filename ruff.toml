@@ -1,0 +1,11 @@
+target-version = "py312"
+exclude = [
+    "site",
+    "internship-pinger",
+    "worktrees",
+    "node_modules",
+    "*_docs",
+]
+
+[lint]
+select = ["F", "E9"]
