@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Fix: tracker history no longer drops events when a page of roles has more than 500 of them; events are read in pages ordered by time then ID.
+
 - Fix: `/api/collect` is limited per client address (Vercel `x-forwarded-for` first hop, then `x-real-ip`; 120 requests a minute per server instance) before the body is parsed or Supabase is called, answers 429 when over quota and 413 for bodies over 2 KB. The SQL per-visitor guard is unchanged. The limiter is per instance, not a global quota.
 - Fix: analytics records only known page templates (`/`, `/tracker`, `/settings`, `/status`, `/analytics`, `/login`); any other path is stored as `/other`, so emails or tokens in a URL path are never persisted.
 

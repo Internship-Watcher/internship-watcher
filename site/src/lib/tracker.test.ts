@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
-import { defaultQuery, saveTrackerEdit, trackerPage } from "./tracker.ts";
+import { defaultQuery, saveTrackerEdit, trackerPage, trackerWithHistory } from "./tracker.ts";
 import { trackerCsv } from "./tracker-csv.ts";
 
 function mockDb(fetch: typeof globalThis.fetch) {
@@ -129,4 +129,39 @@ test("posting filters count matches beyond the first tracker batch", async () =>
   const page = await trackerPage(db, "viewer", { ...defaultQuery, posting: "open" }, 100, 10);
   assert.equal(page.total, 105);
   assert.deepEqual(page.rows.map(row => row.jobId), records.slice(200).map(row => row.job_id));
+});
+
+test("history for a full page of roles is complete even beyond 500 events", async () => {
+  const records = Array.from({ length: 100 }, (_, i) => ({
+    job_id: `role-${i}`, status: "applied",
+    jobs: { identity: `role-${i}`, closed_at: null, company: "Acme", title: `Role ${i}`, url: "https://example.org" },
+    applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z",
+  }));
+  // Six status events per role; many share a timestamp, so paging needs a tie-breaker on id.
+  const stages = ["saved", "applied", "interviewing", "offer", "rejected", "withdrawn"];
+  const events = records.flatMap((row, i) => stages.map((status, n) => ({
+    id: i * 6 + n + 1, job_id: row.job_id, status, at: `2026-12-01T00:00:0${n}Z`,
+  })));
+  const eventRequests: URLSearchParams[] = [];
+  const db = mockDb(async input => {
+    const url = new URL(String(input));
+    const params = url.searchParams;
+    if (url.pathname.endsWith("/user_jobs")) {
+      return Response.json(records, { headers: { "Content-Range": `0-99/${records.length}` } });
+    }
+    eventRequests.push(params);
+    const wanted = new Set(params.get("job_id")!.slice(4, -1).split(",").map(id => id.replace(/^"|"$/g, "")));
+    const tieBreak = params.get("order")?.includes("id.desc");
+    const matching = events.filter(event => wanted.has(event.job_id)).sort((a, b) =>
+      b.at.localeCompare(a.at) || (tieBreak ? b.id - a.id : (a.id * 7919) % 13 - (b.id * 7919) % 13));
+    const start = Number(params.get("offset") ?? 0);
+    const limit = Math.min(Number(params.get("limit") ?? 1000), 1000);
+    return Response.json(matching.slice(start, start + limit));
+  });
+  const { rows } = await trackerWithHistory(db, "viewer", defaultQuery);
+  assert.equal(rows.length, 100);
+  assert.deepEqual(rows.filter(row => row.events.length !== 6).map(row => row.jobId), []);
+  for (const row of rows) assert.equal(new Set(row.events.map(event => event.status)).size, 6);
+  assert.ok(eventRequests.length > 1, "pages through the events");
+  for (const params of eventRequests) assert.match(params.get("order") ?? "", /^at\.desc,id\.desc$/);
 });
