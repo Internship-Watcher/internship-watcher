@@ -1,0 +1,26 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Supabase publishable (anon) client key in site/.env.example; intentionally public and RLS-enforced (not a service_role secret)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^site/\.env\.example$''']
+regexes = ['''NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_[A-Za-z0-9_-]+''']
+regexTarget = "line"
+
+[[allowlists]]
+description = "Synthetic Discord user ID test fixture (111222333444555666) in supabase/tests/rls_test.sql."
+targetRules = ["discord-client-id"]
+condition = "AND"
+paths = ['''^supabase/tests/rls_test\.sql$''']
+regexes = ['''111222333444555666''']
+regexTarget = "line"
+
+[[allowlists]]
+description = "Public Ashby job posting UUIDs for 1Password (ashby:1password:<uuid>) in removed, now-gitignored legacy bot state JSON commits."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(seen|delivery_state|message_map)\.json$''']
+regexes = ['''ashby:1password:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''']
+regexTarget = "line"

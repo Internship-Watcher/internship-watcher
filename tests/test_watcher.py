@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import requests
 import watcher
 from job_utils import canonical_url, job_identity, job_terms, fingerprint, term_matches, preference_matches, load_json
+from source_health import MAX_STALE_SOURCES
 
 
 def job(jid='greenhouse:example:123', **kwargs):
@@ -258,7 +259,6 @@ class DeliveryTests(unittest.TestCase):
         self.assertFalse((self.root/'seen.json').exists())
 
     def test_destination_retry_survives_disappearing_source(self):
-        cfg = self.cfg
         j = job()
         responses = [([], {j['id']}), ([{'mid': 'm', 'cid': 'c', 'ts': 1, 'job': j}], set())]
         with patch.dict(os.environ, {'DISCORD_WEBHOOK_URL': 'test'}, clear=True), \
@@ -380,7 +380,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_broad_outage_still_fails_run(self):
         down = {f'https://example.invalid/{i}': {'ok': False, 'error': 'Timeout', 'failing_since': 1}
-                for i in range(watcher.MAX_STALE_SOURCES + 1)}
+                for i in range(MAX_STALE_SOURCES + 1)}
         code, _, _ = self.run_with_sources(down, down)
         self.assertEqual(code, 1)
 
