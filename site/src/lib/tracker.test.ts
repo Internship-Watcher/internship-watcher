@@ -14,7 +14,7 @@ function mockDb(fetch: typeof globalThis.fetch) {
 test("a status found only past the first 100 roles is selected before paging and exported across pages", async () => {
   const records = Array.from({ length: 250 }, (_, i) => ({
     job_id: `role-${i}`, status: i < 100 ? "saved" : "interviewing",
-    jobs: { company: "Acme", title: `Role ${i}`, url: "https://example.org" },
+    jobs: { identity: `role-${i}`, closed_at: null, company: "Acme", title: `Role ${i}`, url: "https://example.org" },
     applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z",
   }));
   const requests: URLSearchParams[] = [];
@@ -69,24 +69,64 @@ test("stale status and note writes require the precise version and never retry u
   }
 });
 
-test("tracker rows report whether the posting closed and the posting filter is applied in the query", async () => {
-  const requests: URLSearchParams[] = [];
+test("identity-wide posting status drives badges, filters, counts and pages", async () => {
+  const records = [
+    { id: "feed", identity: "shared", closed_at: "2026-12-10", title: "Shared" },
+    { id: "closed", identity: "gone", closed_at: "2026-12-10", title: "Gone" },
+    { id: "open", identity: "open", closed_at: null, title: "Open" },
+  ];
+  const copies = [
+    { id: "board", identity: "shared", closed_at: null },
+    { id: "other", identity: "gone", closed_at: "2026-12-11" },
+  ];
   const db = mockDb(async input => {
-    const params = new URL(String(input)).searchParams;
-    requests.push(params);
-    return Response.json([
-      { job_id: "a", status: "saved", jobs: { company: "Acme", title: "Open", url: "https://e.org", closed_at: null },
-        applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z" },
-      { job_id: "b", status: "saved", jobs: { company: "Acme", title: "Gone", url: "https://e.org", closed_at: "2026-12-10T00:00:00Z" },
-        applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z" },
-    ], { headers: { "Content-Range": "0-1/2" } });
+    const url = new URL(String(input));
+    const params = url.searchParams;
+    if (url.pathname.endsWith("/jobs")) {
+      assert.equal(params.get("closed_at"), "is.null");
+      return Response.json(copies.filter(copy => copy.closed_at === null));
+    }
+    assert.equal(params.has("jobs.closed_at"), false);
+    const start = Number(params.get("offset"));
+    const page = records.slice(start, start + Number(params.get("limit")));
+    const rows = page.map(job => ({ job_id: job.id, status: "saved", jobs: { ...job, company: "Acme", url: "https://e.org" },
+      applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z" }));
+    return Response.json(rows, { headers: { "Content-Range": `${start}-${start + rows.length - 1}/${records.length}` } });
   });
-  const result = await trackerPage(db, "viewer", defaultQuery, 0, 100);
-  assert.match(requests[0].get("select")!, /closed_at/);
-  assert.deepEqual(result.rows.map(row => row.postingClosed), [false, true]);
-  assert.equal(requests[0].has("jobs.closed_at"), false);
-  await trackerPage(db, "viewer", { ...defaultQuery, posting: "open" }, 0, 100);
-  assert.equal(requests[1].get("jobs.closed_at"), "is.null");
-  await trackerPage(db, "viewer", { ...defaultQuery, posting: "closed" }, 0, 100);
-  assert.equal(requests[2].get("jobs.closed_at"), "not.is.null");
+  const all = await trackerPage(db, "viewer", defaultQuery, 0, 100);
+  assert.deepEqual(all.rows.map(row => row.postingClosed), [false, true, false]);
+  const open = await trackerPage(db, "viewer", { ...defaultQuery, posting: "open" }, 1, 1);
+  assert.equal(open.total, 2);
+  assert.deepEqual(open.rows.map(row => row.jobId), ["open"]);
+  const closed = await trackerPage(db, "viewer", { ...defaultQuery, posting: "closed" }, 0, 1);
+  assert.equal(closed.total, 1);
+  assert.deepEqual(closed.rows.map(row => row.jobId), ["closed"]);
+});
+
+test("a tracked closed copy is open while another copy with the same identity is open", async () => {
+  const db = mockDb(async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/jobs')) return Response.json([{ identity: 'shared' }]);
+    return Response.json([{ job_id: 'feed', status: 'saved', jobs: { identity: 'shared', company: 'Acme', title: 'Role', url: 'https://e.org', closed_at: '2026-12-10T00:00:00Z' }, applied_at: null, follow_up_on: null, notes: null, updated_at: '2026-12-01T00:00:00Z' }], { headers: { 'Content-Range': '0-0/1' } });
+  });
+  const result = await trackerPage(db, 'viewer', defaultQuery, 0, 100);
+  assert.equal(result.rows[0].postingClosed, false);
+});
+
+test("posting filters count matches beyond the first tracker batch", async () => {
+  const records = Array.from({ length: 205 }, (_, i) => ({
+    job_id: `role-${i}`, status: "saved", jobs: { identity: `id-${i}`, closed_at: i < 100 ? "2026-12-10" : null,
+      company: "Acme", title: `Role ${i}`, url: "https://e.org" },
+    applied_at: null, follow_up_on: null, notes: null, updated_at: "2026-12-01T00:00:00Z",
+  }));
+  const db = mockDb(async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/jobs")) return Response.json([]);
+    const start = Number(url.searchParams.get("offset"));
+    const rows = records.slice(start, start + Number(url.searchParams.get("limit")));
+    return Response.json(rows, { headers: { "Content-Range": `${start}-${start + rows.length - 1}/${records.length}` } });
+  });
+  const page = await trackerPage(db, "viewer", { ...defaultQuery, posting: "open" }, 100, 10);
+  assert.equal(page.total, 105);
+  assert.deepEqual(page.rows.map(row => row.jobId), records.slice(200).map(row => row.job_id));
 });

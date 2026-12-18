@@ -5,7 +5,7 @@ export type Tracking = { jobId: string; status: ApplicationStatus } | "multiple"
 
 // Identity can contain a full URL. Quote each PostgREST list element and bound
 // the encoded length so one page of long URLs doesn't produce an oversized GET.
-function identityFilters(identities: string[]) {
+export function identityFilters(identities: string[]) {
   const filters: string[] = [];
   let parts: string[] = [];
   let length = 0;
