@@ -72,4 +72,87 @@ do $$ begin
     'a future board outside the window does not make an eligible match ambiguous';
 end $$;
 
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-000000000301', 'snapshot-save-a@example.test'),
+  ('00000000-0000-0000-0000-000000000302', 'snapshot-save-b@example.test');
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000301', true);
+do $$
+declare
+  first_save record;
+  repeat_save record;
+begin
+  select * into strict first_save from public.save_job('vanshb03:future-inclusive', 'saved');
+  assert first_save.job_id = 'vanshb03:future-inclusive' and first_save.updated_at is not null,
+    'saving a shortlink returns its ID and version';
+  update public.user_jobs set notes = 'My shortlink notes' where job_id = first_save.job_id
+    returning updated_at into first_save.updated_at;
+  select * into strict repeat_save from public.save_job('greenhouse:fixture:future-inclusive', 'applied');
+  assert repeat_save.job_id = first_save.job_id and repeat_save.updated_at = first_save.updated_at,
+    'a board save returns the original tracker row and version';
+  assert (select count(*) = 1 from public.user_jobs), 'the merged group has one tracker row';
+  assert (select status = 'saved' and notes = 'My shortlink notes'
+            from public.user_jobs where job_id = first_save.job_id),
+    'saving again leaves the existing status and notes intact';
+  assert (select count(*) = 1 from public.user_job_events),
+    'saving again creates no tracker event';
+  begin
+    perform public.save_job('greenhouse:fixture:future-inclusive', 'offer');
+    raise exception 'save accepted an invalid status';
+  exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform public.save_job('greenhouse:fixture:future-inclusive', null);
+    raise exception 'save accepted a null status';
+  exception when invalid_parameter_value then null;
+  end;
+end $$;
+
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000302', true);
+do $$ begin
+  assert (select count(*) = 0 from public.user_jobs), 'the second user sees no first-user history';
+  assert (select job_id = 'greenhouse:fixture:future-inclusive'
+            from public.save_job('greenhouse:fixture:future-inclusive', 'applied')),
+    'the second user can save their own board record';
+  assert (select count(*) = 1 from public.user_jobs where status = 'applied'),
+    'the second user receives their own applied status';
+end $$;
+reset role;
+
+do $$ begin
+  assert (select status = 'saved' and notes = 'My shortlink notes' from public.user_jobs
+            where user_id = '00000000-0000-0000-0000-000000000301'),
+    'the second user cannot affect the first user history';
+  assert not has_function_privilege('service_role', 'public.save_job(text,text)', 'execute'),
+    'only authenticated users have the save RPC grant';
+end $$;
+
+set local role anon;
+select set_config('request.jwt.claim.sub', '', true);
+do $$ begin
+  assert not has_function_privilege(current_user, 'public.save_job(text,text)', 'execute'),
+    'anon has no execute grant on the save RPC';
+  begin
+    perform public.save_job('greenhouse:fixture:future-inclusive', 'saved');
+    raise exception 'anon executed save_job';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+
+-- These copies share an exact identity that the closed direct board hides.
+insert into public.jobs (id, identity, company, title, url, source)
+values ('simplify:refresh', 'refresh-test', 'Fixture', 'Software Intern',
+        'https://board.example/refresh', 'simplify');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000301', true);
+do $$ begin
+  assert (select job_id = 'greenhouse:fixture:refresh' from public.save_job('greenhouse:fixture:refresh', 'saved')),
+    'a missing snapshot row falls back to the job identity';
+  assert (select job_id = 'greenhouse:fixture:refresh' from public.save_job('simplify:refresh', 'saved')),
+    'the identity fallback still deduplicates exact copies';
+end $$;
+reset role;
+
 rollback;

@@ -37,6 +37,7 @@ class ShortlinkPipelineTests(unittest.TestCase):
              patch.object(pipeline.db, 'load_unresolved_vansh_jobs', return_value=[]), \
              patch.object(pipeline.db, 'update_resolved_job_urls'), \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
              patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, 'close_missing_feed_jobs'), \
              patch.object(pipeline.db, 'close_missing_jobs'), \
@@ -65,6 +66,7 @@ class ShortlinkPipelineTests(unittest.TestCase):
              patch.object(pipeline.db, 'load_unresolved_vansh_jobs', return_value=[old]), \
              patch.object(pipeline.db, 'update_resolved_job_urls') as backfill, \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
              patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, 'close_missing_feed_jobs') as close, \
              patch.object(pipeline.db, 'close_missing_jobs'), \

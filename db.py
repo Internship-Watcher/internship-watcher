@@ -1,4 +1,5 @@
 """Database writes for discovered jobs and the repository default company list."""
+from contextlib import nullcontext
 import os
 from datetime import datetime, timezone
 
@@ -40,8 +41,8 @@ def sync_default_top_companies(cfg):
             )
 
 
-def upsert_jobs(jobs, now):
-    """Upsert jobs in bounded batches and return IDs inserted this run."""
+def upsert_jobs(jobs, now, *, conn=None):
+    """Upsert in batches and return new IDs. The caller owns a supplied connection."""
     now = _timestamp(now)
     rows_by_id = {}
     for job in jobs:
@@ -94,7 +95,7 @@ def upsert_jobs(jobs, now):
            or public.jobs.last_seen <= excluded.last_seen - interval '1 hour'
         returning id, (xmax = 0) as inserted""")
     inserted_ids = set()
-    with connect() as conn:
+    with (connect() if conn is None else nullcontext(conn)) as conn:
         for start in range(0, len(rows), batch_size):
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
@@ -196,14 +197,14 @@ MISSING_GRACE_SECONDS = 24 * 60 * 60
 
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
-                            title_excluded_ids=None):
-    """Close explicit removals or absences confirmed after the source grace period."""
+                            title_excluded_ids=None, *, conn=None):
+    """Close removals and confirmed absences. The caller owns a supplied connection."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     if not sources:
         return
     now = _timestamp(now)
     stamp = now.timestamp()
-    with connect() as conn:
+    with (connect() if conn is None else nullcontext(conn)) as conn:
         for source in sorted(sources):
             present = feed_seen_ids[source]
             inactive = (feed_inactive_ids or {}).get(source, set())

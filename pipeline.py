@@ -105,12 +105,13 @@ def main():
         write_attempted = True
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
-        # Count prior open rows before upserting the current snapshot.
-        db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
-                                   jobright_missing_grace_days=cfg.get("jobright", {}).get(
-                                       "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
-                                   title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}))
-        new_ids = db.upsert_jobs(all_jobs, now)
+        # Count prior open rows first and commit their closures with the new listings.
+        with db.connect() as conn:
+            db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
+                                       jobright_missing_grace_days=cfg.get("jobright", {}).get(
+                                           "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
+                                       title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}), conn=conn)
+            new_ids = db.upsert_jobs(all_jobs, now, conn=conn)
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {
             source for source in boards
@@ -137,7 +138,7 @@ def main():
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         sync_failed = True
     finally:
-        # The write helpers commit independently, so a later failure can leave jobs changed.
+        # An earlier transaction may have committed before a later failure.
         if write_attempted:
             try:
                 db.refresh_feed_snapshot()

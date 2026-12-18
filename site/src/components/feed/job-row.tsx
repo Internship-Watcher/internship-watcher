@@ -22,7 +22,7 @@ type Props = {
 export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop, userId, loginHref, moreHref, onToggleStar, onOpen, navigation }: Props) {
   const router = useRouter();
   const tracking = typeof row.tracking === "string" ? null : row.tracking;
-  const trackerId = tracking?.jobId ?? row.id;
+  const [trackerId, setTrackerId] = useState(tracking?.jobId ?? row.id);
   const [status, setStatus] = useState<string | null>(tracking?.status ?? null);
   // The row version this tab last saw; unsaving is refused if the tracker row changed since.
   const [version, setVersion] = useState<string | null>(tracking?.updatedAt ?? null);
@@ -48,6 +48,7 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
       if (status === "saved" && !next && !version) throw new Error("Unknown tracker version");
       const { data, error } = await writeTracking(createClient(), userId, trackerId, status === "saved", next, version ?? undefined);
       if (error) throw error;
+      if (data) setTrackerId(data.job_id);
       setVersion(data?.updated_at ?? null);
     } catch {
       setStatus(status);

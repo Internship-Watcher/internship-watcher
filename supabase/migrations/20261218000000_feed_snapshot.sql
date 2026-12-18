@@ -112,3 +112,46 @@ language sql security definer set search_path = pg_catalog, public as $$
 $$;
 revoke all on function public.refresh_feed_snapshot() from public, anon, authenticated;
 grant execute on function public.refresh_feed_snapshot() to service_role;
+
+create function public.save_job(p_job_id text, p_status text)
+returns table (job_id text, updated_at timestamptz)
+language plpgsql security invoker set search_path = '' as $$
+declare
+  caller_id uuid := auth.uid();
+  requested_identity text;
+  group_identities text[];
+begin
+  if caller_id is null then
+    raise exception 'Sign in to save a job' using errcode = '42501';
+  end if;
+  if p_status is null or p_status not in ('saved', 'applied') then
+    raise exception 'Invalid tracker status' using errcode = '22023';
+  end if;
+
+  -- Serialize saves by this user even when the tabs submit different job IDs.
+  perform pg_advisory_xact_lock(hashtextextended('save_job:' || caller_id::text, 0));
+  select j.identity into requested_identity from public.jobs j where j.id = p_job_id;
+  if not found then
+    raise exception 'Job no longer exists' using errcode = '23503';
+  end if;
+  select f.member_identities into group_identities
+    from public.feed_jobs_snapshot f where f.member_identities @> array[requested_identity];
+
+  return query
+    select u.job_id, u.updated_at
+      from public.user_jobs u join public.jobs j on j.id = u.job_id
+     where u.user_id = caller_id and j.identity = any(coalesce(group_identities, array[requested_identity]))
+     order by u.saved_at, u.job_id
+     limit 1;
+  if found then
+    return;
+  end if;
+
+  return query
+    insert into public.user_jobs as u (user_id, job_id, status)
+    values (caller_id, p_job_id, p_status::public.application_status)
+    returning u.job_id, u.updated_at;
+end;
+$$;
+revoke all on function public.save_job(text, text) from public, anon, authenticated, service_role;
+grant execute on function public.save_job(text, text) to authenticated;

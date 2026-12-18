@@ -4,6 +4,8 @@ These run the real migrations on Postgres (the CI `db` job) and query the feed
 the relation used by the public snapshot loader and the top_jobs function
 as the anon role. The website filters the public snapshot in memory.
 """
+from contextlib import redirect_stderr
+from io import StringIO
 import os
 import re
 import unittest
@@ -14,6 +16,8 @@ from unittest.mock import patch
 import psycopg
 
 import db
+import pipeline
+import watcher
 from job_utils import job_identity
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
@@ -88,6 +92,40 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                          (old, job_identity(self.board_copy)))
         db.refresh_feed_snapshot()
         self.assertEqual(db.read_data_summary(datetime.now(timezone.utc))["open_jobs"], 2)
+
+    def test_failed_replacement_rolls_back_feed_closure_and_checkpoint(self):
+        old = {**self.feed_copy, "id": "jobright:old", "source": "jobright", "url": "https://jobs.example/old"}
+        replacement = {**old, "id": "jobright:replacement", "url": "https://jobs.example/new"}
+        present = {"jobright": {replacement["id"]}}
+        db.upsert_jobs([old], self.feed_seen)
+        db.close_missing_feed_jobs(present, self.feed_seen, jobright_missing_grace_days=1)
+        db.refresh_feed_snapshot()
+        with db.connect() as conn:
+            checkpoint = conn.execute("""select value, updated_at from public.state_docs
+                                         where name = 'missing-feed:jobright'""").fetchone()
+            self.assertEqual(checkpoint[0]["missing"], {old["id"]: self.feed_seen.timestamp()})
+            conn.execute("""alter table public.jobs add constraint reject_replacement
+                            check (id <> 'jobright:replacement')""")
+
+        scan = watcher.DiscoveredJobs([replacement], {}, feed_present_ids=present)
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text",
+                          return_value='{"companies":[],"jobright":{"missing_grace_days":1}}'), \
+             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(pipeline.time, "time", return_value=self.board_seen.timestamp() + 1), \
+             patch.object(db, "refresh_feed_snapshot", wraps=db.refresh_feed_snapshot) as refresh, \
+             redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(pipeline.main(), 1)
+        self.assertIn("reject_replacement", stderr.getvalue())
+        refresh.assert_called_once_with()
+
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select id, closed_at from public.jobs where source = 'jobright'").fetchall(),
+                             [(old["id"], None)])
+            self.assertEqual(conn.execute("""select value, updated_at from public.state_docs
+                                             where name = 'missing-feed:jobright'""").fetchone(), checkpoint)
+            self.assertEqual(conn.execute("select id from public.feed_jobs where source = 'jobright'").fetchall(),
+                             [(old["id"],)])
 
     def test_expired_board_does_not_match_shortlink(self):
         for closed in (False, True):

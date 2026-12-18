@@ -2,7 +2,7 @@ from contextlib import contextmanager, redirect_stderr
 from io import StringIO
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, patch
 
 import pipeline
 import watcher
@@ -78,6 +78,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
              patch.object(pipeline.state_db, "load_health", return_value={}), \
              patch.object(pipeline.state_db, "save_health"), \
              patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, "connect"), \
              patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, "upsert_jobs", return_value=set()), \
              patch.object(pipeline.db, "close_missing_jobs"), \
@@ -198,11 +199,12 @@ class FeedSnapshotTests(unittest.TestCase):
         scan = watcher.DiscoveredJobs([], {}, set())
         scan.workday_checks = {"workday:board:job": "removed"}
         scan.workday_checked_at = 1
-        calls = Mock()
+        calls = MagicMock()
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
              patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
              patch.object(pipeline.state_db, "load_health", return_value={}), patch.object(pipeline.state_db, "save_health"), \
              patch.object(pipeline.db, "sync_default_top_companies", calls.companies), \
+             patch.object(pipeline.db, "connect", calls.transaction), \
              patch.object(pipeline.db, "upsert_jobs", calls.upsert), \
              patch.object(pipeline.db, "close_missing_feed_jobs", calls.feed), \
              patch.object(pipeline.db, "close_missing_jobs", calls.board), \
@@ -213,11 +215,15 @@ class FeedSnapshotTests(unittest.TestCase):
             calls.upsert.return_value = set()
             yield calls
 
-    def test_refresh_follows_all_closures(self):
+    def test_feed_closure_and_upsert_share_a_transaction_before_board_closures_and_refresh(self):
         with self.pipeline_calls() as calls:
             self.assertEqual(pipeline.main(), 0)
             self.assertEqual([call[0] for call in calls.mock_calls],
-                             ["companies", "feed", "upsert", "board", "workday", "refresh"])
+                             ["companies", "transaction", "transaction().__enter__", "feed", "upsert",
+                              "transaction().__exit__", "board", "workday", "refresh"])
+            connection = calls.transaction.return_value.__enter__.return_value
+            self.assertIs(calls.feed.call_args.kwargs["conn"], connection)
+            self.assertIs(calls.upsert.call_args.kwargs["conn"], connection)
 
     def test_refresh_failure_fails_the_sync(self):
         with self.pipeline_calls() as calls, redirect_stderr(StringIO()) as stderr:

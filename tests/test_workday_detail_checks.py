@@ -62,6 +62,7 @@ class DetailClosureTests(unittest.TestCase):
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
              patch.object(pipeline.state_db, 'save_health'), \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
              patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
              patch.object(pipeline.db, 'close_missing_jobs') as close, \

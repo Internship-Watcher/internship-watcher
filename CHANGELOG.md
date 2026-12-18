@@ -12,6 +12,10 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 - Pipeline: refresh the public feed snapshot after attempted database writes and count the same 45-day activity window the site uses.
 
+- Pipeline: commit feed closures and replacement listings together so a failed upsert preserves the previous listings and closure checkpoint.
+
+- Site: reuse the existing tracker entry when two tabs save different members of the same feed group.
+
 - Pinger: verify missing stuck run attempts before resolving their alerts.
 
 - Pinger: use the latest successful completion for status, freshness and recovery.

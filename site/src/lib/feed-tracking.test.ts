@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types.ts";
 import { fetchTracking, writeTracking } from "./feed-tracking.ts";
 
-function mockDatabase(rows: unknown[], status = 200) {
+function mockDatabase(rows: unknown, status = 200) {
   const requests: URL[] = [];
   const options: RequestInit[] = [];
   const db = createClient<Database>("https://example.test", "placeholder", {
@@ -77,12 +77,25 @@ test("apply and remove target the old saved record and reject stale writes", asy
   }
 });
 
-test("new applications never use a merge that can overwrite later stages", async () => {
-  const { db, options } = mockDatabase([], 409);
-  const { error } = await writeTracking(db, "viewer", "direct:123", false, "applied");
-  assert.ok(error);
-  assert.equal(options[0].method, "POST");
-  assert.doesNotMatch(new Headers(options[0].headers).get("prefer") ?? "", /merge-duplicates/);
+test("new saves and applications use the tracker RPC and get the stored ID and version", async () => {
+  const record = { job_id: saved.job_id, updated_at: saved.updated_at };
+  for (const status of ["saved", "applied"] as const) {
+    const { db, requests, options } = mockDatabase(record);
+    const { data, error } = await writeTracking(db, "viewer", "direct:123", false, status);
+    assert.equal(error, null);
+    assert.deepEqual(data, record);
+    assert.equal(requests[0].pathname, "/rest/v1/rpc/save_job");
+    assert.equal(options[0].method, "POST");
+    assert.deepEqual(JSON.parse(String(options[0].body)), { p_job_id: "direct:123", p_status: status });
+  }
+});
+
+test("a rejected tracker RPC is surfaced to the caller", async () => {
+  const { db, requests } = mockDatabase([], 403);
+  const { data, error } = await writeTracking(db, "viewer", "direct:123", false, "saved");
+  assert.equal(requests[0].pathname, "/rest/v1/rpc/save_job");
+  assert.equal(data, null);
+  assert.equal(error?.message, "test failure");
 });
 
 // A minimal in-memory PostgREST: applies eq./is. filters to one table, so a test can
