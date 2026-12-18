@@ -32,6 +32,23 @@ class FeedClosureEligibilityTests(unittest.TestCase):
             db.close_missing_feed_jobs({"jobright": set()}, now)
             connect.return_value.__enter__.return_value.execute.assert_not_called()
 
+    def test_inactive_ids_count_toward_coverage_including_all_inactive(self):
+        from datetime import datetime, timezone
+        from unittest.mock import MagicMock
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        ids = {f"simplify:{i}" for i in range(100)}
+        for active in (set(list(sorted(ids))[:40]), set()):
+            inactive = ids - active
+            conn = MagicMock()
+            conn.__enter__.return_value = conn
+            conn.execute.side_effect = [None, MagicMock(fetchone=lambda: ({},)),
+                                        [(job_id, now) for job_id in ids], None, None]
+            with patch.object(db, "connect", return_value=conn):
+                db.close_missing_feed_jobs({"simplify": active}, now, {"simplify": inactive})
+            updates = [c for c in conn.execute.call_args_list if "set closed_at" in c.args[0]]
+            self.assertEqual(len(updates), 1)
+            self.assertEqual(set(updates[0].args[1][2]), inactive)
+
     def test_partial_jobright_repo_cannot_supply_closure_snapshot(self):
         cfg = {"jobright": {"repos": ["one", "two"]}}
         def rows(n):

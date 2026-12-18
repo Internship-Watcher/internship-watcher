@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Count explicit inactive feed listings when checking snapshot coverage.
+
 - Prevent incomplete Workday results from closing absent jobs.
 
 - Restore a database feed test hidden by a duplicate method name.

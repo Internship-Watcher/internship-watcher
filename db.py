@@ -201,9 +201,9 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
     with connect() as conn:
         for source in sorted(sources):
             present = feed_seen_ids[source]
-            if not present:
-                continue
             inactive = (feed_inactive_ids or {}).get(source, set())
+            if not present and not inactive:
+                continue
             # One private checkpoint per feed. Lock it so status changes and the
             # first-missing times commit together, including across runner restarts.
             key = f"missing-feed:{source}"
@@ -216,7 +216,7 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             previous = dict(conn.execute(
                 """select id, last_seen from public.jobs where source = %s
                    and closed_at is null and id like %s""", (source, source + ':%')))
-            if source != "jobright" and len(previous.keys() & present) < len(previous) * MIN_FEED_RETAINED_FRACTION:
+            if source != "jobright" and len(previous.keys() & (present | inactive)) < len(previous) * MIN_FEED_RETAINED_FRACTION:
                 continue
 
             present = present - (title_excluded_ids or {}).get(source, set())
