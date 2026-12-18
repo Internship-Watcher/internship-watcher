@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Prevent incomplete Workday results from closing absent jobs.
+
 - Restore a database feed test hidden by a duplicate method name.
 
 - Fix: tracker posting status and filters consider all copies of the same job identity.

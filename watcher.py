@@ -307,6 +307,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
                          "url": canonical_url(f"https://{tenant}.{host}.myworkdayjobs.com/{site}{path}"),
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
+            if len(paths) < total:
+                SOURCE_HEALTH[url]["truncated"] = True
             return jobs
         if page + 1 == max_pages:
             SOURCE_HEALTH[url]["truncated"] = True
