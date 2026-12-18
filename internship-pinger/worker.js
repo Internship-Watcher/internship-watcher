@@ -167,35 +167,22 @@ async function checkTarget(target, headers, now, state) {
     const latest = recent[0];
     const lastRunAt = latest ? timestamp(latest.created_at, now) : null;
     // A normal queue or running interval is not a failure. Preserve the last
-    // completed outcome until an in-flight run exceeds its own deadline. Every
-    // in-flight run counts, so a newer queued or completed run cannot hide an
-    // older stuck one that the alert loop below reports.
+    // completed outcome until the new run exceeds its own deadline.
     const pending = IN_FLIGHT.includes(latest?.status);
-    // Runs are listed by creation. In one concurrency group a newer run can
-    // finish (for example, cancelled while pending) before an older one does,
-    // so the last outcome is the run that completed last.
-    const completedAt = (r) => timestamp(r.completed_at || r.updated_at, now) ?? -Infinity;
-    const completedRun = recent.filter((r) => r.status === "completed")
-      .reduce((last, r) => (!last || completedAt(r) > completedAt(last) ? r : last), undefined);
-    let overdue = false, unknownStart = false;
-    for (const run of runs) {
-      if (!IN_FLIGHT.includes(run.status) || isGhostQueue(prefix, run)) continue;
-      const running = run.status === "in_progress";
-      const since = timestamp(running ? run.run_started_at : run.created_at, now);
-      if (since === null) unknownStart = true;
-      else if (now - since >= (running ? target.runningMinutes : target.queueMinutes) * MINUTE) overdue = true;
-    }
+    const completedRun = recent.find((r) => r.status === "completed");
     let runState = "unknown";
     if (lastRunAt !== null && (pending || latest?.status === "completed")) {
       if (FAILED.has(completedRun?.conclusion)) runState = "outage";
       else if (completedRun?.conclusion === "success" || (!completedRun && successAt !== null)) runState = "operational";
-      if (runState !== "outage") {
-        if (unknownStart) runState = "unknown";
-        else if (overdue) runState = "degraded";
+      if (pending && runState !== "outage") {
+        const running = latest.status === "in_progress";
+        const since = running ? timestamp(latest.run_started_at, now) : lastRunAt;
+        if (since === null) runState = "unknown";
+        else if (now - since >= (running ? target.runningMinutes : target.queueMinutes) * MINUTE) runState = "degraded";
       }
     }
     state.targetStatus ||= {};
-    state.targetStatus[prefix] = { lastRunAt, successAt, pending, overdue, runState: !monitorOk ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
+    state.targetStatus[prefix] = { lastRunAt, successAt, pending, runState: !monitorOk ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
 
     if (target.scheduled) {
       if (!success) add("freshness", "no successful run found");
@@ -361,11 +348,7 @@ function monitor(env) {
 }
 
 export async function runScheduled(event, env = {}) {
-  // Healthchecks only covers a dead or mute Worker; Discord #alerts is the one place for
-  // failures. A tick that ran pings success even when checks failed (e.g. a dispatch blip):
-  // the incident monitor confirms those on the next tick and alerts in Discord. /fail is
-  // kept for when Discord can't tell anyone: the tick crashing / the monitor erroring
-  // ("Worker tick failed") and failed Discord delivery ("Alert delivery failed").
+  // The independent heartbeat reports the monitor's own health, not target incidents.
   await heartbeat(env.HEALTHCHECK_URL, "start");
   try {
     const parsed = new Date(event?.scheduledTime ?? Date.now()).getTime();
@@ -374,7 +357,8 @@ export async function runScheduled(event, env = {}) {
     });
     if (!response.ok) throw new Error(`Incident monitor failed (HTTP ${response.status})`);
     const result = await response.json();
-    const failure = result.deliveryOk === false ? "Alert delivery failed" : "";
+    const failure = result.monitorOk === false ? "Monitor checks failed"
+      : result.deliveryOk === false ? "Alert delivery failed" : "";
     await heartbeat(env.HEALTHCHECK_URL, failure ? "fail" : "success", failure);
     return result;
   } catch (error) {
@@ -410,7 +394,7 @@ export class IncidentMonitor {
           detail: checkStale ? "Monitoring data unavailable or stale" : stale ? "Last success is stale" :
             current === "operational" ? (data.pending ? "Run pending; last completed run succeeded" : "Last run succeeded") :
             current === "outage" ? "Workflow disabled or last completed run failed" :
-            current === "degraded" && data.overdue ? "Run exceeded its deadline" : "Run status unavailable or in progress" };
+            current === "degraded" && data.pending ? "Run exceeded its deadline" : "Run status unavailable or in progress" };
       });
       return Response.json({ version: 1, generated_at: new Date(now).toISOString(),
         last_check_at: state.lastTick == null ? null : new Date(state.lastTick).toISOString(), components, days: {} });

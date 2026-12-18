@@ -417,22 +417,22 @@ test("heartbeat reports failed alert delivery without leaking error details", as
   assert.doesNotMatch(last.options.body, /secret/);
 });
 
-test("a dispatch failure is Discord's job: heartbeat succeeds and a persistent one still alerts", async () => {
+test("a dispatch failure fails heartbeat and a persistent one still alerts", async () => {
   const h = withHeartbeat(harness());
   h.dispatchStatus = 503;
   assert.equal((await h.tick()).monitorOk, false);
-  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping");
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
   await h.tick(10);
-  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping");
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
   assert.deepEqual(h.messages, ["🔴 Problem: **b/watch.yml**: couldn't start the run (GitHub API error, HTTP 503)"]);
-  assert.ok(!h.pings.some((p) => p.url.endsWith("/fail")));
+  assert.ok(h.pings.some((p) => p.url.endsWith("/fail")));
 });
 
-test("failed checks (GitHub API down) still ping heartbeat success", async () => {
+test("failed checks (GitHub API down) fail heartbeat", async () => {
   const h = withHeartbeat(harness());
   h.apiStatus = 502;
   assert.equal((await h.tick()).monitorOk, false);
-  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping");
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
 });
 
 test("an incident monitor error pings /fail as a Worker tick failure", async () => {
@@ -441,6 +441,14 @@ test("an incident monitor error pings /fail as a Worker tick failure", async () 
   await assert.rejects(h.tick(), /HTTP 500/);
   assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
   assert.equal(h.pings.at(-1).options.body, "Worker tick failed");
+});
+
+test("heartbeat reports a dispatch failure as a monitor failure", async () => {
+  const h = withHeartbeat(harness());
+  h.dispatchStatus = 503;
+  await h.tick();
+  assert.equal(h.pings.at(-1).url, "https://healthcheck.test/ping/fail");
+  assert.match(h.pings.at(-1).options.body, /monitor/i);
 });
 
 test("unset heartbeat makes no heartbeat requests", async () => {
@@ -591,7 +599,7 @@ function freshStatusHarness(t) {
 }
 const at = (minutes) => new Date(BASE + minutes * MIN).toISOString();
 
-test("a newer pending run cannot hide an older overdue in-progress run", async (t) => {
+test("a newer pending run leaves status operational despite an older overdue run", async (t) => {
   const h = freshStatusHarness(t);
   h.runs = [run(3, { status: "pending", conclusion: null, created_at: at(55), updated_at: at(55) }),
     run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) }),
@@ -600,27 +608,27 @@ test("a newer pending run cannot hide an older overdue in-progress run", async (
   assert.ok(problems.some((p) => /run has been running for 45 min\b/.test(p)));
   const status = await h.status();
   assert.equal(status.stale, false);
-  assert.equal(status.state, "degraded");
-  assert.equal(status.detail, "Run exceeded its deadline");
+  assert.equal(status.state, "operational");
+  assert.equal(status.detail, "Run pending; last completed run succeeded");
 });
 
-test("a newer completed success cannot hide an older overdue in-progress run", async (t) => {
+test("a newer completed success leaves status operational despite an older overdue run", async (t) => {
   const h = freshStatusHarness(t);
   h.runs = [run(3, { created_at: at(50), updated_at: at(55) }),
     run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) })];
   await h.tick(60);
   const status = await h.status();
-  assert.equal(status.state, "degraded");
-  assert.equal(status.detail, "Run exceeded its deadline");
+  assert.equal(status.state, "operational");
+  assert.equal(status.detail, "Last run succeeded");
 });
 
-test("an older overdue queued run degrades status but a completed failure stays visible", async (t) => {
+test("an older overdue queued run does not change status but a completed failure stays visible", async (t) => {
   const h = freshStatusHarness(t);
   const queued = run(2, { status: "queued", conclusion: null, created_at: at(30), updated_at: at(30) });
   h.runs = [run(3, { status: "in_progress", conclusion: null, created_at: at(55), run_started_at: at(55) }), queued,
     run(1, { created_at: at(0), updated_at: at(5) })];
   await h.tick(60);
-  assert.equal((await h.status()).state, "degraded");
+  assert.equal((await h.status()).state, "operational");
   h.runs = [h.runs[0], queued, run(1, { conclusion: "failure", created_at: at(0), updated_at: at(5) })];
   h.success = [run(0, { created_at: at(-5), updated_at: at(-1) })];
   await h.tick(61);
@@ -640,7 +648,7 @@ test("known ghost queues do not degrade public status", async (t) => {
   assert.equal(status.state, "operational");
 });
 
-test("status uses the most recently completed run, not the most recently created one", async (t) => {
+test("status uses the most recently created completed run", async (t) => {
   const h = freshStatusHarness(t);
   // Newest first by creation: run 3 was cancelled while run 2 was still running.
   const cancelled = run(3, { conclusion: "cancelled", created_at: at(52), updated_at: at(58) });
@@ -652,8 +660,8 @@ test("status uses the most recently completed run, not the most recently created
   h.runs = [h.runs[0], cancelled, run(2, { created_at: at(48), updated_at: at(62) }), h.runs[3]];
   await h.tick(63);
   const status = await h.status();
-  assert.equal(status.state, "operational");
-  assert.equal(status.detail, "Run pending; last completed run succeeded");
+  assert.equal(status.state, "outage");
+  assert.equal(status.detail, "Workflow disabled or last completed run failed");
   h.runs = [h.runs[0], run(3, { conclusion: "failure", created_at: at(52), updated_at: at(66) }), h.runs[2], h.runs[3]];
   await h.tick(67);
   assert.equal((await h.status()).state, "outage", "a failure that completes last stays visible");

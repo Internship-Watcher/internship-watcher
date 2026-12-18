@@ -9,16 +9,13 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ## [Unreleased]
 
 - Correct analytics bounce rates, inactivity sessions and deduplicated 45-day open feed totals. Label visitor-days and raw discoveries explicitly. Require a server-only analytics writer. Refresh visible status tabs and preserve the last completed result during normal workflow queues.
-- Fix: public status shows `degraded` when any in-flight workflow run is past its queue or running deadline, so a newer queued or completed run no longer hides an older stuck one. A last completed failure still shows as `outage`.
-- Fix: public status takes the last outcome from the run that completed most recently, not the one created most recently, so an older run that succeeds after a newer one was cancelled no longer leaves status at `outage`.
-- Fix: analytics charts keep quiet hours and days as zero bars in time order, and bounce rate and visit duration show no change when either window had no visits instead of comparing with a 0 baseline.
-- Fix: analytics no longer records the site's own host as a referrer when a page is opened from another site page.
+
+- Fix: analytics charts keep quiet hours and days as zero bars in time order.
 
 - Fix job-data alerts so zero or an unavailable rolling maximum cannot falsely resolve a drop; recovery requires two verified checks. Malformed hourly history is discarded safely, and the website workflow is named **Website checks**.
 
 - Job data checks: the pipeline's health summary now carries open jobs (site window), a rolling 24 h maximum, the newest first-seen time and the website postings snapshot time. The alert Worker posts **Job data** incidents to Discord `#alerts` when open jobs are 0 or fall by more than half in 24 h, nothing new is first seen in 24 h, or the postings snapshot is over 36 h old. Failed reads are reported as unknown and never fail the run. No migration or new secret. Deploy the pipeline before the Worker.
 - Pinger: Discord `#alerts` messages read plainly: friendly names (Pipeline, Website postings refresh, Discord bot (legacy), Job sources, Alert Worker config), plain-English reasons, and `🔴 Problem:` / `⏰ Still failing:` / `✅ Resolved:` prefixes with how long a problem has lasted. Run links, embed suppression, the 1950-character cap and `/status.json` are unchanged; alerts queued before the update still deliver.
-- Pinger: the Healthchecks heartbeat now fails only when the Worker crashes or can't deliver to Discord. Failed checks (such as a one-off dispatch error) ping success and are left to Discord's confirmed alerts.
 - Reduce database round trips when confirming missing company-board jobs by batching board closure operations.
 
 - Site: the tracker marks saved roles whose posting has closed with a "Posting closed" badge (the link still works), adds an All / Open / Closed postings filter, and the CSV export gains a `postingClosed` column.
