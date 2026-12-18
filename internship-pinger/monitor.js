@@ -20,9 +20,14 @@ export function reconcile(state, observations, checked, now) {
     // run already succeeded between polls. Their tombstones prevent replay.
     if (incident?.closedAt != null && p.historical) continue;
     if (incident?.closedAt != null) {
-      if (incident.outbox.length) continue;
-      delete state.incidents[p.key];
-      incident = null;
+      if (incident.outbox.some((entry) => entry.kind === "All clear") && !p.resolved) {
+        incident.outbox = incident.outbox.filter((entry) => entry.kind !== "All clear");
+        delete incident.closedAt;
+      } else {
+        if (incident.outbox.length) continue;
+        delete state.incidents[p.key];
+        incident = null;
+      }
     }
     if (!incident) {
       incident = state.incidents[p.key] = { scope: p.scope, message: p.message,

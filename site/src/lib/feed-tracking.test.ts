@@ -19,18 +19,18 @@ function mockDatabase(rows: unknown[], status = 200) {
 }
 
 const identity = 'url:https://example.test/roles(a,b)?q="summer"&city=Austin';
-const saved = { job_id: "aggregate:123", status: "saved", jobs: { identity } };
+const saved = { job_id: "aggregate:123", status: "saved", updated_at: "2026-12-18T10:00:00.000000+00:00", jobs: { identity } };
 
 test("a preferred source change keeps the original tracker ID and status", async () => {
   const { db, requests } = mockDatabase([saved]);
   const { tracked, error } = await fetchTracking(db, "viewer", [identity, identity, "distinct-role"]);
   assert.equal(error, null);
-  assert.deepEqual(tracked.get(identity), { jobId: saved.job_id, status: "saved" });
+  assert.deepEqual(tracked.get(identity), { jobId: saved.job_id, status: "saved", updatedAt: saved.updated_at });
   assert.equal(tracked.has("distinct-role"), false);
   assert.equal(requests.length, 1);
   const params = requests[0].searchParams;
   assert.equal(params.get("user_id"), "eq.viewer");
-  assert.equal(params.get("select"), "job_id,status,jobs!inner(identity)");
+  assert.equal(params.get("select"), "job_id,status,updated_at,jobs!inner(identity)");
   assert.equal(params.get("jobs.identity"), `in.(${JSON.stringify(identity)},"distinct-role")`);
 });
 
@@ -61,13 +61,17 @@ test("long URL identities split across requests and errors are surfaced", async 
 test("apply and remove target the old saved record and reject stale writes", async () => {
   for (const next of ["applied", null] as const) {
     const { db, requests, options } = mockDatabase([], 406);
-    const { error } = await writeTracking(db, "viewer", saved.job_id, true, next);
+    const { error } = await writeTracking(db, "viewer", saved.job_id, true, next, saved.updated_at);
     assert.ok(error);
     assert.equal(options[0].method, next ? "PATCH" : "DELETE");
     const params = requests[0].searchParams;
     assert.equal(params.get("job_id"), "eq." + saved.job_id);
     assert.equal(params.get("user_id"), "eq.viewer");
     assert.equal(params.get("status"), "eq.saved");
+    if (!next) {
+      assert.equal(params.get("updated_at"), "eq." + saved.updated_at);
+      for (const column of ["notes", "applied_at", "follow_up_on"]) assert.equal(params.get(column), "is.null");
+    }
   }
 });
 
@@ -77,4 +81,61 @@ test("new applications never use a merge that can overwrite later stages", async
   assert.ok(error);
   assert.equal(options[0].method, "POST");
   assert.doesNotMatch(new Headers(options[0].headers).get("prefer") ?? "", /merge-duplicates/);
+});
+
+// A minimal in-memory PostgREST: applies eq./is. filters to one table, so a test can
+// change the row between what the UI saw and what the write hits.
+function statefulDatabase(initial: Record<string, unknown>[]) {
+  const rows = [...initial];
+  const db = createClient<Database>("https://example.test", "placeholder", {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async (input, init) => {
+      const url = new URL(String(input));
+      const matches = (row: Record<string, unknown>) => [...url.searchParams].every(([key, value]) => {
+        if (value.startsWith("eq.")) return String(row[key]) === value.slice(3);
+        if (value === "is.null") return row[key] === null;
+        return true;
+      });
+      const hit = rows.filter(matches);
+      const single = new Headers(init?.headers).get("accept")?.includes("vnd.pgrst.object");
+      if (init?.method === "DELETE") for (const row of hit) rows.splice(rows.indexOf(row), 1);
+      if (single && hit.length !== 1) return Response.json({ message: "no single row" }, { status: 406 });
+      return Response.json(single ? hit[0] : hit.map(({ job_id }) => ({ job_id })));
+    } },
+  });
+  return { db, rows };
+}
+
+test("unsaving from a stale tab never deletes notes added in the tracker", async () => {
+  const seen = "2026-12-18T10:00:00.000000+00:00";
+  const row = { user_id: "viewer", job_id: saved.job_id, status: "saved", notes: null, applied_at: null, follow_up_on: null, updated_at: seen };
+  const { db, rows } = statefulDatabase([row]);
+  rows[0] = { ...row, notes: "Recruiter call Tuesday", updated_at: "2026-12-18T10:05:00.000000+00:00" };
+  const { error } = await writeTracking(db, "viewer", saved.job_id, true, null, seen);
+  assert.ok(error, "refuses to delete");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].notes, "Recruiter call Tuesday");
+});
+
+test("unsaving a row that still has the seen version and no notes removes it", async () => {
+  const seen = "2026-12-18T10:00:00.000000+00:00";
+  const { db, rows } = statefulDatabase([{ user_id: "viewer", job_id: saved.job_id, status: "saved", notes: null, applied_at: null, follow_up_on: null, updated_at: seen }]);
+  const { error } = await writeTracking(db, "viewer", saved.job_id, true, null, seen);
+  assert.equal(error, null);
+  assert.equal(rows.length, 0);
+});
+
+test("unsaving a row that already had notes when the page loaded is also refused", async () => {
+  const seen = "2026-12-18T10:00:00.000000+00:00";
+  const { db, rows } = statefulDatabase([{ user_id: "viewer", job_id: saved.job_id, status: "saved", notes: "prep", applied_at: null, follow_up_on: null, updated_at: seen }]);
+  const { error } = await writeTracking(db, "viewer", saved.job_id, true, null, seen);
+  assert.ok(error);
+  assert.equal(rows.length, 1);
+});
+
+test("tracking lookups carry the version the write will be guarded by", async () => {
+  const { db, requests } = mockDatabase([{ ...saved, updated_at: "2026-12-18T10:00:00.123456+00:00" }]);
+  const { tracked } = await fetchTracking(db, "viewer", [identity]);
+  assert.deepEqual(tracked.get(identity), { jobId: saved.job_id, status: "saved", updatedAt: "2026-12-18T10:00:00.123456+00:00" });
+  assert.equal(requests[0].searchParams.get("select"), "job_id,status,updated_at,jobs!inner(identity)");
 });

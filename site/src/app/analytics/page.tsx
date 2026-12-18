@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { analyticsSummary, productMetrics, type Totals } from "@/lib/ops-data";
-import { RANGES, delta, formatBucket, formatCount, formatDuration, formatPercent, parseRange, rangeWindow, type Delta } from "@/lib/ops";
+import { RANGES, delta, fillBuckets, formatBucket, formatCount, formatDuration, formatPercent, parseRange, rangeWindow, sessionDelta, sessionValue, type Delta } from "@/lib/ops";
 import { queryText } from "@/lib/utils";
 import { BarChart, Heatmap, RankList, bucketLabels } from "@/components/ops/charts";
 import { RankedTabs } from "@/components/ops/ranked-tabs";
@@ -32,9 +32,11 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
   }
   const prev: Totals = summary.prev;
   const vs = `vs previous ${range}`;
-  const labels = bucketLabels(summary.series, bucket);
+  // Zero-fill quiet buckets so bars keep their position in time.
+  const series = fillBuckets(summary.series, from, to, bucket, { views: 0, visitors: 0 });
+  const labels = bucketLabels(series, bucket);
   const fmtDate = (iso: string) => formatBucket(iso, "day");
-  const jobs = product.new_jobs_per_day ?? [];
+  const jobs = fillBuckets(product.new_jobs_per_day ?? [], new Date(Date.parse(to) - 30 * 86_400_000).toISOString(), to, "day", { n: 0 });
   const tabs = [
     { id: "pages", label: "Pages", rows: summary.pages }, { id: "entry", label: "Entry", rows: summary.entry_pages },
     { id: "exit", label: "Exit", rows: summary.exit_pages }, { id: "referrers", label: "Referrers", rows: summary.referrers },
@@ -52,15 +54,15 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
       <Metric label="Visitor-days" value={formatCount(summary.visitors)} change={delta(summary.visitors, prev.visitors)} compare={vs} />
       <Metric label="Visits" value={formatCount(summary.visits)} change={delta(summary.visits, prev.visits)} compare={vs} />
       <Metric label="Views" value={formatCount(summary.views)} change={delta(summary.views, prev.views)} compare={vs} />
-      <Metric label="Bounce rate" value={formatPercent(summary.bounce_rate)} change={delta(summary.bounce_rate, prev.bounce_rate, "points", true)} compare={vs} />
-      <Metric label="Visit duration" value={formatDuration(summary.avg_duration_s)} change={delta(summary.avg_duration_s, prev.avg_duration_s)} compare={vs} />
+      <Metric label="Bounce rate" value={formatPercent(sessionValue(summary.bounce_rate, summary.visits))} change={sessionDelta(summary.bounce_rate, prev.bounce_rate, summary.visits, prev.visits, "points", true)} compare={vs} />
+      <Metric label="Visit duration" value={formatDuration(sessionValue(summary.avg_duration_s, summary.visits))} change={sessionDelta(summary.avg_duration_s, prev.avg_duration_s, summary.visits, prev.visits)} compare={vs} />
     </div>
     <p className="ops-footnote">Daily visitor estimates reset at midnight UTC. Visits end after 30 minutes of inactivity or at the daily reset. Duration spans the first to last page view.</p>
     <section className="ops-panel">
       <div className="ops-card-head"><div><h2>Traffic over time</h2><small>{bucket === "hour" ? "Hourly" : "Daily"} totals · UTC</small></div>
         <div className="ops-legend"><span>Views</span><span className="secondary">Daily visitor IDs</span></div></div>
       <BarChart id="traffic" labels={labels} label={`Traffic: ${formatCount(summary.views)} views and ${formatCount(summary.visitors)} visitor-days`}
-        series={[{ name: "views", className: "primary", values: summary.series.map((r) => r.views) }, { name: "visitors", className: "secondary", values: summary.series.map((r) => r.visitors) }]} />
+        series={[{ name: "views", className: "primary", values: series.map((r) => r.views) }, { name: "visitors", className: "secondary", values: series.map((r) => r.visitors) }]} />
     </section>
     <div className="ops-section-head"><h2>A closer look</h2><small>Traffic breakdown · {range}</small></div>
     <div className="ops-grid">

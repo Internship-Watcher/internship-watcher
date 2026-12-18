@@ -39,6 +39,10 @@ function harness(extra = {}) {
     }
     if (url.pathname.endsWith("/dispatches")) return new Response(null, { status: h.dispatchStatus });
     if (h.apiStatus !== 200) return new Response(null, { status: h.apiStatus });
+    if (/\/actions\/runs\/\d+\/attempts\/\d+$/.test(url.pathname)) {
+      if (h.directStatus) return new Response(null, { status: h.directStatus });
+      return Response.json(h.directRun ?? {});
+    }
     if (!url.pathname.endsWith("/runs")) return Response.json({ state: h.workflowState });
     if (h.badPayload) return Response.json(h.badPayload);
     let runs = h.runs;
@@ -599,7 +603,7 @@ function freshStatusHarness(t) {
 }
 const at = (minutes) => new Date(BASE + minutes * MIN).toISOString();
 
-test("a newer pending run leaves status operational despite an older overdue run", async (t) => {
+test("a newer pending run cannot hide an older overdue in-progress run", async (t) => {
   const h = freshStatusHarness(t);
   h.runs = [run(3, { status: "pending", conclusion: null, created_at: at(55), updated_at: at(55) }),
     run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) }),
@@ -608,27 +612,27 @@ test("a newer pending run leaves status operational despite an older overdue run
   assert.ok(problems.some((p) => /run has been running for 45 min\b/.test(p)));
   const status = await h.status();
   assert.equal(status.stale, false);
-  assert.equal(status.state, "operational");
-  assert.equal(status.detail, "Run pending; last completed run succeeded");
+  assert.equal(status.state, "degraded");
+  assert.equal(status.detail, "Run exceeded its deadline");
 });
 
-test("a newer completed success leaves status operational despite an older overdue run", async (t) => {
+test("a newer completed success cannot hide an older overdue in-progress run", async (t) => {
   const h = freshStatusHarness(t);
   h.runs = [run(3, { created_at: at(50), updated_at: at(55) }),
     run(2, { status: "in_progress", conclusion: null, created_at: at(15), run_started_at: at(15), updated_at: at(15) })];
   await h.tick(60);
   const status = await h.status();
-  assert.equal(status.state, "operational");
-  assert.equal(status.detail, "Last run succeeded");
+  assert.equal(status.state, "degraded");
+  assert.equal(status.detail, "Run exceeded its deadline");
 });
 
-test("an older overdue queued run does not change status but a completed failure stays visible", async (t) => {
+test("an older overdue queued run degrades status but a completed failure stays visible", async (t) => {
   const h = freshStatusHarness(t);
   const queued = run(2, { status: "queued", conclusion: null, created_at: at(30), updated_at: at(30) });
   h.runs = [run(3, { status: "in_progress", conclusion: null, created_at: at(55), run_started_at: at(55) }), queued,
     run(1, { created_at: at(0), updated_at: at(5) })];
   await h.tick(60);
-  assert.equal((await h.status()).state, "operational");
+  assert.equal((await h.status()).state, "degraded");
   h.runs = [h.runs[0], queued, run(1, { conclusion: "failure", created_at: at(0), updated_at: at(5) })];
   h.success = [run(0, { created_at: at(-5), updated_at: at(-1) })];
   await h.tick(61);
@@ -648,7 +652,7 @@ test("known ghost queues do not degrade public status", async (t) => {
   assert.equal(status.state, "operational");
 });
 
-test("status uses the most recently created completed run", async (t) => {
+test("status uses the most recently completed run, not the most recently created one", async (t) => {
   const h = freshStatusHarness(t);
   // Newest first by creation: run 3 was cancelled while run 2 was still running.
   const cancelled = run(3, { conclusion: "cancelled", created_at: at(52), updated_at: at(58) });
@@ -660,8 +664,8 @@ test("status uses the most recently created completed run", async (t) => {
   h.runs = [h.runs[0], cancelled, run(2, { created_at: at(48), updated_at: at(62) }), h.runs[3]];
   await h.tick(63);
   const status = await h.status();
-  assert.equal(status.state, "outage");
-  assert.equal(status.detail, "Workflow disabled or last completed run failed");
+  assert.equal(status.state, "operational");
+  assert.equal(status.detail, "Run pending; last completed run succeeded");
   h.runs = [h.runs[0], run(3, { conclusion: "failure", created_at: at(52), updated_at: at(66) }), h.runs[2], h.runs[3]];
   await h.tick(67);
   assert.equal((await h.status()).state, "outage", "a failure that completes last stays visible");
@@ -985,4 +989,47 @@ test("Job data: rolling peak remains the recovery reference across restart", asy
   await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 1000 }, BASE + 40 * MIN);
   h.fresh(40); await h.tick(40); h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
   assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
+});
+
+test("relapse cancels a failed recovery delivery and keeps the incident open", async () => {
+  const h = harness(); h.dispatchStatus = 500;
+  await h.tick(); await h.tick(10);
+  h.dispatchStatus = 204; await h.tick(20);
+  h.discordStatus = 503; h.fresh(30); await h.tick(30);
+  assert.match(h.messages.at(-1), /Resolved/);
+  h.dispatchStatus = 500; h.discordStatus = 204; h.fresh(40); await h.tick(40);
+  const incident = h.data.get("state").incidents[`${TARGET}/dispatch`];
+  assert.equal(incident.closedAt, undefined);
+  assert.equal(incident.confirmed, true);
+  assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 1);
+  h.dispatchStatus = 204; h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
+  assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 2);
+});
+
+test("latest completion among overlapping successes drives freshness and recovery", async (t) => {
+  const h = freshStatusHarness(t);
+  const newer = run(3, { created_at: at(20), updated_at: at(25) });
+  const failure = run(2, { conclusion: "failure", created_at: at(10), updated_at: at(30) });
+  const older = run(1, { created_at: at(0), updated_at: at(55) });
+  h.runs = [newer, failure, older]; h.success = [newer];
+  await h.tick(60); await h.tick(70); await h.tick(80); await h.tick(90);
+  const status = await h.status();
+  assert.equal(status.last_success_at, at(55));
+  assert.equal(status.state, "operational");
+  assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/2")));
+});
+
+test("stuck run beyond history stays open until its attempt is definitively complete", async () => {
+  const h = harness({ TARGETS: "a/b:test.yml", TARGET_CONFIG: "{}" });
+  const stuck = run(42, { status: "in_progress", conclusion: null, created_at: at(-60), run_started_at: at(-60) });
+  h.runs = [run(43), stuck]; await h.tick(); await h.tick(10);
+  h.runs = [run(44, { conclusion: "skipped", created_at: at(20), updated_at: at(20) })];
+  h.directRun = stuck; await h.tick(20); await h.tick(30);
+  assert.ok(!h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
+  h.directStatus = 503; assert.equal((await h.tick(40)).monitorOk, false);
+  await h.tick(50);
+  assert.ok(!h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
+  h.directStatus = 0; h.directRun = run(42, { created_at: at(-60), updated_at: at(55) });
+  await h.tick(60); await h.tick(70);
+  assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
 });
