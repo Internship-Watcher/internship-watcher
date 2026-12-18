@@ -19,7 +19,7 @@ class FeedClosureEligibilityTests(unittest.TestCase):
         def run(stamp, state, present):
             conn.reset_mock()
             conn.execute.side_effect = [None, MagicMock(fetchone=lambda: (state,)),
-                [("jobright:old", now)], None, None]
+                [("jobright:old", now)], None, None, None]
             with patch.object(db, "connect", return_value=conn):
                 db.close_missing_feed_jobs({"jobright": present}, stamp)
             return [c for c in conn.execute.call_args_list if "set closed_at" in c.args[0]]
@@ -44,12 +44,43 @@ class FeedClosureEligibilityTests(unittest.TestCase):
             conn = MagicMock()
             conn.__enter__.return_value = conn
             conn.execute.side_effect = [None, MagicMock(fetchone=lambda: ({},)),
-                                        [(job_id, now) for job_id in ids], None, None]
+                                        [(job_id, now) for job_id in ids], None, None, None]
             with patch.object(db, "connect", return_value=conn):
                 db.close_missing_feed_jobs({"simplify": active}, now, {"simplify": inactive})
             updates = [c for c in conn.execute.call_args_list if "set closed_at" in c.args[0]]
             self.assertEqual(len(updates), 1)
             self.assertEqual(set(updates[0].args[1][2]), inactive)
+
+    def test_refresh_only_present_nonexcluded_rows_after_coverage_check(self):
+        from datetime import datetime, timezone, timedelta
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        old = now - timedelta(days=46)
+        for source, present, excluded, expected in (
+            ('jobright', {'jobright:present', 'jobright:excluded'}, {'jobright:excluded'}, {'jobright:present'}),
+            ('simplify', {'simplify:present'}, set(), None),
+        ):
+            with self.subTest(source=source):
+                conn = MagicMock()
+                def execute(sql, params=()):
+                    if 'select value from public.state_docs' in sql:
+                        return MagicMock(fetchone=lambda: ({},))
+                    if 'select id, last_seen' in sql:
+                        return [(f'{source}:{name}', old) for name in ('present', 'excluded', 'missing', 'other')]
+                    return MagicMock()
+                conn.execute.side_effect = execute
+                db.close_missing_feed_jobs({source: present}, now,
+                    title_excluded_ids={source: excluded}, conn=conn)
+                updates = [c for c in conn.execute.call_args_list if 'set last_seen' in c.args[0]]
+                if expected is None:
+                    self.assertEqual(updates, [])
+                else:
+                    self.assertEqual(len(updates), 1)
+                    sql, params = updates[0].args
+                    self.assertIn("interval '1 hour'", sql)
+                    self.assertIn('closed_at is null', sql)
+                    self.assertIn(source, params)
+                    self.assertIn(now, params)
+                    self.assertTrue(any(set(v) == expected for v in params if isinstance(v, (list, set))))
 
     def test_partial_jobright_repo_cannot_supply_closure_snapshot(self):
         cfg = {"jobright": {"repos": ["one", "two"]}}

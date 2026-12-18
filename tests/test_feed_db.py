@@ -93,6 +93,23 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         db.refresh_feed_snapshot()
         self.assertEqual(db.read_data_summary(datetime.now(timezone.utc))["open_jobs"], 2)
 
+    def test_feed_presence_refreshes_only_eligible_open_rows(self):
+        old = self.feed_seen - timedelta(days=46)
+        ids = ('present', 'excluded', 'missing', 'recent', 'closed')
+        jobs = [{**self.feed_copy, 'id': f'jobright:{name}', 'source': 'jobright'} for name in ids]
+        db.upsert_jobs(jobs, old)
+        with db.connect() as conn:
+            conn.execute("update public.jobs set last_seen = %s where id = 'jobright:recent'", (self.feed_seen - timedelta(minutes=30),))
+            conn.execute("update public.jobs set closed_at = %s where id = 'jobright:closed'", (old,))
+        db.close_missing_feed_jobs({'jobright': {'jobright:present', 'jobright:excluded', 'jobright:recent', 'jobright:closed'}},
+                                   self.feed_seen, title_excluded_ids={'jobright': {'jobright:excluded'}})
+        with db.connect() as conn:
+            rows = dict(conn.execute("select id, last_seen from public.jobs where source = 'jobright'"))
+        self.assertEqual(rows['jobright:present'], self.feed_seen)
+        self.assertEqual(rows['jobright:recent'], self.feed_seen - timedelta(minutes=30))
+        for name in ('excluded', 'missing', 'closed'):
+            self.assertEqual(rows[f'jobright:{name}'], old)
+
     def test_failed_replacement_rolls_back_feed_closure_and_checkpoint(self):
         old = {**self.feed_copy, "id": "jobright:old", "source": "jobright", "url": "https://jobs.example/old"}
         replacement = {**old, "id": "jobright:replacement", "url": "https://jobs.example/new"}

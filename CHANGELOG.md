@@ -8,6 +8,11 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+### Fixed
+
+- Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.
+- Exclude pharmacy intern and pharmacy grad intern listings while retaining technical roles in pharmacy.
+
 ## [1.1.0] - 2026-12-18
 
 Rollout: apply migrations `20261214000500_vansh_feed_dedup.sql` and `20261215000100_site_analytics.sql`, then `20261218000000_feed_snapshot.sql` immediately before this reaches `main`. No new config key or secret.
