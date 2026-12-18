@@ -307,6 +307,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
                          "url": canonical_url(f"https://{tenant}.{host}.myworkdayjobs.com/{site}{path}"),
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
+            if len(paths) < total:
+                SOURCE_HEALTH[url]["truncated"] = True
             return jobs
         if page + 1 == max_pages:
             SOURCE_HEALTH[url]["truncated"] = True
@@ -728,10 +730,20 @@ def discover(cfg):
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
-    jobs = [clean_job(j) for j in jobs]
-    return DiscoveredJobs([j for j in jobs if not title_excluded(j["title"], cfg) and matches(j["title"], include, exclude)
-                           and not location_excluded(j.get("location", ""), cfg.get("exclude_locations", []))
-                           and term_matches(j, terms, cfg.get("keep_unknown_terms", True))], boards, feeds, workday_checks,
+    filtered = []
+    for job in jobs:
+        try:
+            job = clean_job(job)
+            raw_terms = job.get("terms")
+            if raw_terms is not None and (not isinstance(raw_terms, list) or any(not isinstance(t, str) for t in raw_terms)):
+                continue
+            if (not title_excluded(job["title"], cfg) and matches(job["title"], include, exclude)
+                    and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
+                    and term_matches(job, terms, cfg.get("keep_unknown_terms", True))):
+                filtered.append(job)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue  # Retain raw source IDs for closure, but quarantine this listing.
+    return DiscoveredJobs(filtered, boards, feeds, workday_checks,
                           laptop.get("fetched_at") if laptop else None,
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
                           feed_title_excluded_ids=feed_title_excluded_ids)

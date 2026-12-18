@@ -14,6 +14,14 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 - Pinger: cancel an undelivered recovery when the incident recurs.
 
+- Quarantine malformed listings without interrupting healthy sources.
+
+- Count explicit inactive feed listings when checking snapshot coverage.
+
+- Prevent incomplete Workday results from closing absent jobs.
+
+- Restore a database feed test hidden by a duplicate method name.
+
 - Fix: tracker posting status and filters consider all copies of the same job identity.
 
 - Fix: public status shows a stuck older run as degraded ("Run exceeded its deadline") and orders the last outcome by completion; analytics no longer counts the site as its own referrer and shows session metrics as no data for a window with no visits.
