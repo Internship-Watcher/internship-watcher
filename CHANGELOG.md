@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Fix: unsaving a role from the feed no longer deletes tracker notes or application details. The delete only runs for the exact row version the feed saw and only while the row has no notes, applied date or follow-up date; otherwise it is refused with a message to remove the role from the tracker.
+
 - Fix: tracker posting status and filters consider all copies of the same job identity.
 
 - Fix: public status shows a stuck older run as degraded ("Run exceeded its deadline") and orders the last outcome by completion; analytics no longer counts the site as its own referrer and shows session metrics as no data for a window with no visits.
