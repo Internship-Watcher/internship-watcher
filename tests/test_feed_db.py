@@ -228,7 +228,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         rows = self.anon_rows("select id from public.top_jobs(45, 24, 0, null, null, null, null)")
         self.assertEqual(sorted(r[0] for r in rows), ["greenhouse:acme:789"])
 
-    def test_closed_feed_copy_does_not_hide_open_board_copy(self):
+    def test_closed_feed_copy_preserves_board_terms(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("update public.jobs set closed_at = now() where id = %s", (self.feed_copy["id"],))
         rows = self.anon_rows(f"select id, terms from public.{main_feed_relation()} where id = %s",
