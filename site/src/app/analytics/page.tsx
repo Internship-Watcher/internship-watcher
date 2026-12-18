@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { analyticsSummary, productMetrics, type Totals } from "@/lib/ops-data";
-import { RANGES, delta, fillBuckets, formatBucket, formatCount, formatDuration, formatPercent, parseRange, rangeWindow, type Delta } from "@/lib/ops";
+import { RANGES, delta, fillBuckets, formatBucket, formatCount, formatDuration, formatPercent, parseRange, rangeWindow, sessionDelta, sessionValue, type Delta } from "@/lib/ops";
 import { queryText } from "@/lib/utils";
 import { BarChart, Heatmap, RankList, bucketLabels } from "@/components/ops/charts";
 import { RankedTabs } from "@/components/ops/ranked-tabs";
@@ -54,8 +54,8 @@ export default async function Analytics({ searchParams }: { searchParams: Promis
       <Metric label="Visitor-days" value={formatCount(summary.visitors)} change={delta(summary.visitors, prev.visitors)} compare={vs} />
       <Metric label="Visits" value={formatCount(summary.visits)} change={delta(summary.visits, prev.visits)} compare={vs} />
       <Metric label="Views" value={formatCount(summary.views)} change={delta(summary.views, prev.views)} compare={vs} />
-      <Metric label="Bounce rate" value={formatPercent(summary.bounce_rate)} change={delta(summary.bounce_rate, prev.bounce_rate, "points", true)} compare={vs} />
-      <Metric label="Visit duration" value={formatDuration(summary.avg_duration_s)} change={delta(summary.avg_duration_s, prev.avg_duration_s)} compare={vs} />
+      <Metric label="Bounce rate" value={formatPercent(sessionValue(summary.bounce_rate, summary.visits))} change={sessionDelta(summary.bounce_rate, prev.bounce_rate, summary.visits, prev.visits, "points", true)} compare={vs} />
+      <Metric label="Visit duration" value={formatDuration(sessionValue(summary.avg_duration_s, summary.visits))} change={sessionDelta(summary.avg_duration_s, prev.avg_duration_s, summary.visits, prev.visits)} compare={vs} />
     </div>
     <p className="ops-footnote">Daily visitor estimates reset at midnight UTC. Visits end after 30 minutes of inactivity or at the daily reset. Duration spans the first to last page view.</p>
     <section className="ops-panel">

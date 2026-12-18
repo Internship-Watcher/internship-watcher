@@ -30,8 +30,9 @@ export async function collectPageView(request: Request, env: CollectEnv, deps: C
     if (!path) return;
     let referrer: string | null = null;
     try {
+      // Navigation within the site is not a referral.
       const host = typeof body.referrer === 'string' ? new URL(body.referrer).hostname : '';
-      if (host) referrer = host.slice(0, 64);
+      if (host && host !== new URL(request.url).hostname) referrer = host.slice(0, 64);
     } catch { /* Invalid referrer. */ }
     const time = deps.now();
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? '';

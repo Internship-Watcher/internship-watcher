@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Fix: public status shows a stuck older run as degraded ("Run exceeded its deadline") and orders the last outcome by completion; analytics no longer counts the site as its own referrer and shows session metrics as no data for a window with no visits.
+
 - Correct analytics bounce rates, inactivity sessions and deduplicated 45-day open feed totals. Label visitor-days and raw discoveries explicitly. Require a server-only analytics writer. Refresh visible status tabs and preserve the last completed result during normal workflow queues.
 
 - Fix: analytics charts keep quiet hours and days as zero bars in time order.

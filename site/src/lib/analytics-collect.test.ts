@@ -72,10 +72,10 @@ test('collect reports rejected or failed writes without visitor details', async 
   assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [['Analytics write rejected', 401], ['Analytics collection unavailable']]);
 });
 
-test('collect records the site host as a referrer', async () => {
+test('collect does not count the site itself as a referrer', async () => {
   for (const referrer of ['https://intrn.test/jobs', 'https://INTRN.test:443/']) {
     const { calls, deps } = collector();
     await collectPageView(collectRequest({ path: '/tracker', referrer }), ENV, deps);
-    assert.equal(JSON.parse(String(calls[0].init.body)).p_referrer_host, 'intrn.test');
+    assert.equal(JSON.parse(String(calls[0].init.body)).p_referrer_host, null);
   }
 });
