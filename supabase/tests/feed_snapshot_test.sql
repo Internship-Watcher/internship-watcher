@@ -166,4 +166,23 @@ do $$ begin
   ), 'snapshot member lookups have a GIN index';
 end $$;
 
+-- An older internship seen today counts as open, not as a new discovery.
+insert into public.site_owners (user_id) values ('00000000-0000-0000-0000-000000000301');
+insert into public.jobs (id, identity, company, title, url, source, first_seen, last_seen)
+values ('greenhouse:fixture:older', 'older-active', 'Fixture', 'Software Intern',
+        'https://board.example/older', 'greenhouse', now() - interval '60 days', now());
+select public.refresh_feed_snapshot();
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000301', true);
+do $$ declare metrics jsonb := public.product_metrics(); begin
+  assert (select sum((item->>'n')::int) from jsonb_array_elements(metrics->'open_jobs_by_source') item
+           where item->>'key' = 'greenhouse') =
+         (select count(*) from public.feed_jobs where source = 'greenhouse' and last_seen >= now() - interval '45 days'),
+    'analytics includes older active internships in the open feed count';
+  assert (select sum((item->>'n')::int) from jsonb_array_elements(metrics->'new_jobs_per_day') item) =
+         (select count(*) from public.jobs where first_seen >= now() - interval '30 days'),
+    'new source records still use first discovery, not last sighting';
+end $$;
+reset role;
+
 rollback;

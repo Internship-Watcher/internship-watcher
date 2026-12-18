@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Analytics counts open feed jobs by last sighting, matching the website’s 45-day window. New discoveries still use the first sighting.
+
 - Site: the feed includes roles first seen more than 45 days ago that are still open (the default window uses the last time an open copy was seen; "posted within" filters, new-job counts and first-seen labels still use the first sighting), stays newest-first across pages, and loads from a snapshot built once per pipeline run instead of regrouping all history on every request.
 
 - Site: a vansh shortlink and a board listing count as one role only when each was live within 30 days of the other's first sighting, so an old match no longer hides a new opening or gives it an old date.

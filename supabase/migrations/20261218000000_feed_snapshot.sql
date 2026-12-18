@@ -156,3 +156,17 @@ end;
 $$;
 revoke all on function public.save_job(text, text) from public, anon, authenticated, service_role;
 grant execute on function public.save_job(text, text) to authenticated;
+
+-- Keep owner analytics aligned with the public feed. Discovery volume still
+-- uses the original first_seen date. CREATE OR REPLACE preserves the grants.
+create or replace function public.product_metrics() returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.site_owners where user_id = auth.uid()) then raise exception 'forbidden'; end if;
+  return jsonb_build_object(
+    'open_jobs_by_source', coalesce((select jsonb_agg(jsonb_build_object('key', source, 'n', n) order by n desc, source) from (select source, count(*) as n from public.feed_jobs where last_seen >= now() - interval '45 days' group by source) j), '[]'::jsonb),
+    'new_jobs_per_day', coalesce((select jsonb_agg(jsonb_build_object('t', day, 'n', n) order by day) from (select (first_seen at time zone 'UTC')::date as day, count(*) as n from public.jobs where first_seen >= now() - interval '30 days' group by 1) j), '[]'::jsonb),
+    'signups', (select jsonb_build_object('total', count(*), 'last_7d', count(*) filter (where created_at >= now() - interval '7 days')) from public.profiles),
+    'tracker', (select jsonb_build_object('saved', count(*) filter (where status = 'saved'), 'applied', count(*) filter (where status = 'applied')) from public.user_jobs),
+    'active_watches', null
+  );
+end $$;
