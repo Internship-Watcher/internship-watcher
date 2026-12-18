@@ -68,13 +68,20 @@ export async function trackerWithHistory(db: DB, userId: string, query: TrackerQ
   const { rows, total } = await trackerPage(db, userId, query, offset, pageSize);
   const events = new Map<string, Event[]>();
   if (rows.length) {
-    const { data, error } = await db.from("user_job_events").select("job_id,status,at")
-      .eq("user_id", userId).in("job_id", rows.map(row => row.jobId)).order("at", { ascending: false }).limit(500);
-    if (error) throw error;
-    for (const { job_id, ...event } of data) {
-      const history = events.get(job_id) ?? [];
-      history.push(event);
-      events.set(job_id, history);
+    // A page can hold far more than one request returns (six events per role is normal), so read
+    // every event. Ties on `at` are broken by id so pages never skip or repeat a row.
+    const eventPage = 500;
+    for (let start = 0; ; start += eventPage) {
+      const { data, error } = await db.from("user_job_events").select("job_id,status,at")
+        .eq("user_id", userId).in("job_id", rows.map(row => row.jobId))
+        .order("at", { ascending: false }).order("id", { ascending: false }).range(start, start + eventPage - 1);
+      if (error) throw error;
+      for (const { job_id, ...event } of data) {
+        const history = events.get(job_id) ?? [];
+        history.push(event);
+        events.set(job_id, history);
+      }
+      if (data.length < eventPage) break;
     }
   }
   return { rows: rows.map(row => ({ ...row, events: events.get(row.jobId) ?? [] })), total };
@@ -84,7 +91,9 @@ export type TrackerPage = Awaited<ReturnType<typeof trackerWithHistory>>;
 export async function saveTrackerEdit(db: DB, userId: string, row: { jobId: string; updatedAt: string },
   values: { status: ApplicationStatus } | { notes: string }) {
   // The database trigger advances updated_at on every write. Keep its full precision.
-  const { data, error } = await db.from("user_jobs").update(values).eq("user_id", userId)
+  // A cleared note is stored as null, so an empty note never blocks unsaving the job.
+  const write = "notes" in values && !values.notes.trim() ? { notes: null } : values;
+  const { data, error } = await db.from("user_jobs").update(write).eq("user_id", userId)
     .eq("job_id", row.jobId).eq("updated_at", row.updatedAt)
     .select("status,applied_at,follow_up_on,notes,updated_at").maybeSingle();
   if (error) throw error;

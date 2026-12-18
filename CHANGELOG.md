@@ -22,6 +22,15 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 - Restore a database feed test hidden by a duplicate method name.
 
+- Site: declare `@eslint/eslintrc` as a dev dependency (the ESLint config imports it directly; it was only available transitively).
+
+- Fix: tracker history no longer drops events when a page of roles has more than 500 of them; events are read in pages ordered by time then ID.
+
+- Fix: `/api/collect` is limited per client address (Vercel `x-forwarded-for` first hop, then `x-real-ip`; 120 requests a minute per server instance) before the body is parsed or Supabase is called, answers 429 when over quota and 413 for bodies over 2 KB. The SQL per-visitor guard is unchanged. The limiter is per instance, not a global quota.
+- Fix: analytics records only known page templates (`/`, `/tracker`, `/settings`, `/status`, `/analytics`, `/login`); any other path is stored as `/other`, so emails or tokens in a URL path are never persisted.
+
+- Fix: unsaving a role from the feed no longer deletes tracker notes or application details. The delete only runs for the exact row version the feed saw and only while the row has no notes, applied date or follow-up date; otherwise it is refused with a message to remove the role from the tracker.
+
 - Fix: tracker posting status and filters consider all copies of the same job identity.
 
 - Fix: public status shows a stuck older run as degraded ("Run exceeded its deadline") and orders the last outcome by completion; analytics no longer counts the site as its own referrer and shows session metrics as no data for a window with no visits.

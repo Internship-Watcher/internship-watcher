@@ -24,6 +24,8 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
   const tracking = typeof row.tracking === "string" ? null : row.tracking;
   const trackerId = tracking?.jobId ?? row.id;
   const [status, setStatus] = useState<string | null>(tracking?.status ?? null);
+  // The row version this tab last saw; unsaving is refused if the tracker row changed since.
+  const [version, setVersion] = useState<string | null>(tracking?.updatedAt ?? null);
   const [pay, setPay] = useState<string | null>(row.signals?.pay ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -43,11 +45,15 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
     setError("");
     setStatus(next);
     try {
-      const { error } = await writeTracking(createClient(), userId, trackerId, status === "saved", next);
+      if (status === "saved" && !next && !version) throw new Error("Unknown tracker version");
+      const { data, error } = await writeTracking(createClient(), userId, trackerId, status === "saved", next, version ?? undefined);
       if (error) throw error;
+      setVersion(data?.updated_at ?? null);
     } catch {
       setStatus(status);
-      setError("Couldn’t update this role. Refresh to check its latest status.");
+      setError(status === "saved" && !next
+        ? "Couldn’t unsave: this role has notes or changed in the tracker. Remove it from the tracker instead."
+        : "Couldn’t update this role. Refresh to check its latest status.");
     } finally {
       setBusy(false);
     }
