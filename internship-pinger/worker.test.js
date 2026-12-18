@@ -986,3 +986,18 @@ test("Job data: rolling peak remains the recovery reference across restart", asy
   h.fresh(40); await h.tick(40); h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
   assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
 });
+
+test("relapse cancels a failed recovery delivery and keeps the incident open", async () => {
+  const h = harness(); h.dispatchStatus = 500;
+  await h.tick(); await h.tick(10);
+  h.dispatchStatus = 204; await h.tick(20);
+  h.discordStatus = 503; h.fresh(30); await h.tick(30);
+  assert.match(h.messages.at(-1), /Resolved/);
+  h.dispatchStatus = 500; h.discordStatus = 204; h.fresh(40); await h.tick(40);
+  const incident = h.data.get("state").incidents[`${TARGET}/dispatch`];
+  assert.equal(incident.closedAt, undefined);
+  assert.equal(incident.confirmed, true);
+  assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 1);
+  h.dispatchStatus = 204; h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
+  assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 2);
+});
