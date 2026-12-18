@@ -91,7 +91,9 @@ export type TrackerPage = Awaited<ReturnType<typeof trackerWithHistory>>;
 export async function saveTrackerEdit(db: DB, userId: string, row: { jobId: string; updatedAt: string },
   values: { status: ApplicationStatus } | { notes: string }) {
   // The database trigger advances updated_at on every write. Keep its full precision.
-  const { data, error } = await db.from("user_jobs").update(values).eq("user_id", userId)
+  // A cleared note is stored as null, so an empty note never blocks unsaving the job.
+  const write = "notes" in values && !values.notes.trim() ? { notes: null } : values;
+  const { data, error } = await db.from("user_jobs").update(write).eq("user_id", userId)
     .eq("job_id", row.jobId).eq("updated_at", row.updatedAt)
     .select("status,applied_at,follow_up_on,notes,updated_at").maybeSingle();
   if (error) throw error;

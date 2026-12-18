@@ -165,3 +165,11 @@ test("history for a full page of roles is complete even beyond 500 events", asyn
   assert.ok(eventRequests.length > 1, "pages through the events");
   for (const params of eventRequests) assert.match(params.get("order") ?? "", /^at\.desc,id\.desc$/);
 });
+
+test("saveTrackerEdit stores a cleared note as null", async () => {
+  let written: unknown;
+  const chain = { eq: () => chain, select: () => chain, maybeSingle: async () => ({ data: { notes: null }, error: null }) };
+  const db = { from: () => ({ update: (values: unknown) => { written = values; return chain; } }) };
+  await saveTrackerEdit(db as never, "u", { jobId: "j", updatedAt: "t" }, { notes: "   " });
+  assert.deepEqual(written, { notes: null });
+});
