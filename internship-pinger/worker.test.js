@@ -802,12 +802,12 @@ function dataHarness() {
   return harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
 }
 // Problem on the confirming tick (10), then good data from 20 and Resolved on 30.
-async function dataLifecycle(bad) {
+async function dataLifecycle(bad, good = GOOD_DATA) {
   const h = dataHarness();
   await healthData(h, { ...GOOD_DATA, ...bad });
   const first = await h.tick();
   await h.tick(10);
-  await healthData(h, GOOD_DATA, BASE + 20 * MIN);
+  await healthData(h, good, BASE + 20 * MIN);
   h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
   return { h, first };
 }
@@ -830,7 +830,7 @@ test("Job data: zero open jobs alerts, confirms on the next tick and resolves", 
 });
 
 test("Job data: open jobs falling by more than half in 24 h alerts and resolves", async () => {
-  const { h } = await dataLifecycle({ open_jobs: 999, open_jobs_24h_max: 2000 });
+  const { h } = await dataLifecycle({ open_jobs: 999, open_jobs_24h_max: 2000 }, { ...GOOD_DATA, open_jobs: 1000 });
   assert.deepEqual(h.messages, [
     "🔴 Problem: **Job data**: open jobs fell by more than half in 24 h (2,000 → 999)",
     "✅ Resolved: **Job data**: open jobs fell by more than half in 24 h (2,000 → 999) — cleared after 20 min",
@@ -972,4 +972,17 @@ test("Job data: unavailable baseline leaves drop open without masking other chec
   h.fresh(30); await h.tick(30);
   assert.ok(!h.messages.some(m => m.includes("Resolved") && m.includes("fell by")));
   assert.equal(h.messages.filter(m => m.includes("Problem") && m.includes("fell by")).length, 1);
+});
+
+test("Job data: rolling peak remains the recovery reference across restart", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 800, open_jobs_24h_max: 2000 });
+  await h.tick(); await h.tick(10);
+  h.restart();
+  await healthData(h, { ...GOOD_DATA, open_jobs: 800, open_jobs_24h_max: 800 }, BASE + 20 * MIN);
+  h.fresh(20); await h.tick(20); h.fresh(30); await h.tick(30);
+  assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 0);
+  await healthData(h, { ...GOOD_DATA, open_jobs: 1000, open_jobs_24h_max: 1000 }, BASE + 40 * MIN);
+  h.fresh(40); await h.tick(40); h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
+  assert.equal(h.messages.filter(m => m.includes("Resolved") && m.includes("fell by")).length, 1);
 });

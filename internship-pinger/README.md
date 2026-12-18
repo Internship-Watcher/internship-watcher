@@ -69,7 +69,7 @@ confirmed independently, including when the baseline is unavailable. A drop stay
 open through zero or an unknown baseline and clears only after two checks with a
 positive count at least half of a valid maximum. An unknown comparison resets that
 recovery streak; other data checks continue. The rolling maximum can fall as older
-counts leave the 24 h window, allowing a drop to clear once the comparison is healthy.
+counts leave the 24 h window. An active drop retains its pre-drop maximum across restarts; recovery requires a positive count at least half of that reference, even after the rolling maximum falls.
 
 ## Public status
 

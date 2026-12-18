@@ -255,7 +255,7 @@ async function checkTarget(target, headers, now, state) {
   return { observations, checked, monitorOk };
 }
 
-function checkHealth(health, env, now) {
+function checkHealth(health, env, now, state) {
   const observations = [], checked = new Set(["health-summary"]);
   const add = (key, reason, scope = "health-summary", extra) =>
     observations.push(observation(key, scope, ALERT_NAMES.sources, reason, extra));
@@ -282,14 +282,14 @@ function checkHealth(health, env, now) {
       add(`source/${source}`, laptop ? "laptop Workday results are stale or missing" : `${source} has been down since ${discordTime(since)}`, scope);
     }
   }
-  checkData(health.data, now, observations, checked);
+  checkData(health.data, now, observations, checked, state);
   return { observations, checked, monitorOk: !observations.some((p) => p.unknown) };
 }
 
 // Runs that succeed but leave the job data wrong. A missing or invalid number (older
 // pipeline, failed read) is unknown: it raises a "can't check" incident and leaves its
 // scope unchecked, so it never alerts as data-wrong nor clears an open data incident.
-function checkData(data, now, observations, checked) {
+function checkData(data, now, observations, checked, state) {
   const add = (key, reason, scope, extra) =>
     observations.push(observation(`data/${key}`, scope, ALERT_NAMES.data, reason, extra));
   const missing = "(the pipeline didn't report it)";
@@ -310,9 +310,14 @@ function checkData(data, now, observations, checked) {
       add("open-jobs-baseline-unknown", `can't check open jobs against the 24 h maximum ${missing}`, "data/open-jobs-drop", { unknown: true });
     } else {
       checked.add("data/open-jobs-drop");
-      if (open < max * DATA_LIMITS.openJobsDropFraction) {
+      const incident = state.incidents["data/open-jobs-drop"];
+      // Older incidents have the original maximum in their persisted reason.
+      const previous = incident?.closedAt == null && incident
+        ? incident.reference ?? Number((incident.reason?.match(/\(([\d,]+) →/)?.[1] || "0").replaceAll(",", "")) : 0;
+      const reference = Math.max(max, previous);
+      if (open < reference * DATA_LIMITS.openJobsDropFraction) {
         const n = (v) => v.toLocaleString("en-US");
-        add("open-jobs-drop", `open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(max)} → ${n(open)})`, "data/open-jobs");
+        add("open-jobs-drop", `open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(reference)} → ${n(open)})`, "data/open-jobs", { reference });
       }
     }
   }
@@ -345,7 +350,7 @@ async function checkAll(event, env, state, health) {
   const results = await Promise.all(targets.map((target) => checkTarget(target, githubHeaders(env), now, state)));
   const healthEnabled = env.SOURCE_HEALTH_ENABLED === "true" ||
     (env.SOURCE_HEALTH_ENABLED !== "false" && targets.some((t) => t.repo === DEFAULT_REPO && t.workflow === "pipeline.yml"));
-  if (healthEnabled) results.push(checkHealth(health, env, now));
+  if (healthEnabled) results.push(checkHealth(health, env, now, state));
   for (const result of results) {
     observations.push(...result.observations);
     for (const scope of result.checked) checked.add(scope);
