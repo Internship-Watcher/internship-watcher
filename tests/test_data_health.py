@@ -97,6 +97,7 @@ class PipelineDataSummaryTests(unittest.TestCase):
              patch.object(pipeline.state_db, "load_health", return_value=previous), \
              patch.object(pipeline.state_db, "save_health") as save, \
              patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, "close_missing_feed_jobs"), \
              patch.object(pipeline.db, "upsert_jobs", return_value=[]), \
              patch.object(pipeline.db, "close_missing_jobs"), \

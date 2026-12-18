@@ -108,6 +108,11 @@ set role anon;
 select set_config('request.jwt.claim.sub', '', false);
 do $$ begin
   assert (select count(*) from public.jobs) = 2, 'anon can read jobs';
+  perform count(*) from public.feed_jobs;
+  begin
+    perform public.refresh_feed_snapshot();
+    raise exception 'FAIL: anon refreshed feed snapshot';
+  exception when insufficient_privilege then null; end;
   assert (select count(*) from public.posting_snapshot) = 1, 'anon can read posting snapshot';
   begin
     insert into public.posting_snapshot (generated_ms, payload)

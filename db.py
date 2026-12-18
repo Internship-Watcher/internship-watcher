@@ -23,6 +23,11 @@ def _timestamp(value):
     return value
 
 
+def refresh_feed_snapshot():
+    with connect() as conn:
+        conn.execute("select public.refresh_feed_snapshot()")
+
+
 def sync_default_top_companies(cfg):
     # "top": false wins over company_keywords: such companies are collected, not default-top.
     names = default_top_names(cfg)

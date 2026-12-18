@@ -103,9 +103,9 @@ test("publicFeed loads anonymous all-company jobs in ordered bounded pages", asy
     const jobRequests = requests.filter(({ url }) => url.pathname.endsWith("/feed_jobs"));
     assert.equal(jobRequests.length, 2);
     assert.deepEqual(jobRequests.map(({ url }) => url.searchParams.get("offset") ?? "0"), ["0", "1000"]);
-    assert.ok(jobRequests.every(({ url }) => url.searchParams.get("select") === "id,identity,company,title,location,url,source,terms,category,first_seen"));
-    assert.ok(jobRequests.every(({ url }) => url.searchParams.has("first_seen")));
-    assert.ok(jobRequests.every(({ url }) => url.searchParams.get("order") === "first_seen.desc,id.asc"));
+    assert.ok(jobRequests.every(({ url }) => url.searchParams.get("select") === "id,identity,company,title,location,url,source,terms,category,first_seen,last_seen,member_identities"));
+    assert.ok(jobRequests.every(({ url }) => url.searchParams.has("last_seen")));
+    assert.ok(jobRequests.every(({ url }) => url.searchParams.get("order") === "last_seen.desc,id.asc"));
     assert.ok(requests.every(({ url }) => !url.pathname.includes("user_jobs") && !url.pathname.includes("user_preferences")));
     assert.ok(requests.every(({ headers }) => !headers.has("authorization") || headers.get("authorization") === "Bearer public-fixture-key"));
   } finally {

@@ -76,6 +76,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
              patch.object(pipeline.state_db, "load_health", return_value={}), \
              patch.object(pipeline.state_db, "save_health"), \
              patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, "upsert_jobs", return_value=set()), \
              patch.object(pipeline.db, "close_missing_jobs"), \
              patch.object(pipeline.db, "close_missing_feed_jobs", create=True) as close:
@@ -182,3 +183,31 @@ class RawFeedPresenceTests(unittest.TestCase):
              patch.object(watcher, "JOBRIGHT_MIN_ROWS_PER_REPO", 1):
             result = watcher.discover(cfg)
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
+
+class FeedSnapshotTests(unittest.TestCase):
+    def test_config_dedup_window_matches_feed_sql(self):
+        import json
+        from pathlib import Path
+        self.assertEqual(json.loads(Path("config.json").read_text())["dedup_days"], 30)
+
+    def test_refresh_follows_all_closures(self):
+        from unittest.mock import Mock
+        scan = watcher.DiscoveredJobs([], {}, set())
+        scan.workday_checks = {"workday:board:job": "removed"}
+        scan.workday_checked_at = 1
+        calls = Mock()
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps({"companies": []})), \
+             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.object(pipeline.state_db, "load_health", return_value={}), patch.object(pipeline.state_db, "save_health"), \
+             patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, "upsert_jobs", calls.upsert), \
+             patch.object(pipeline.db, "close_missing_feed_jobs", calls.feed), \
+             patch.object(pipeline.db, "close_missing_jobs", calls.board), \
+             patch.object(pipeline.db, "close_confirmed_workday_jobs", calls.workday), \
+             patch.object(pipeline.db, "refresh_feed_snapshot", calls.refresh), \
+             patch.object(pipeline.db, "read_data_summary", return_value={"open_jobs": 0}):
+            calls.upsert.return_value = set()
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual([call[0] for call in calls.mock_calls], ["feed", "upsert", "board", "workday", "refresh"])
+            calls.refresh.side_effect = RuntimeError("refresh failed")
+            self.assertEqual(pipeline.main(), 1)

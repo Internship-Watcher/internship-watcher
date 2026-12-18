@@ -9,7 +9,7 @@ const MAX_STALE_MS = 5 * 60_000;
 const RETRY_COOLDOWN_MS = 10_000;
 const PAGE_SIZE = 1000;
 const PAGE_BATCH_SIZE = 4;
-const JOB_COLUMNS = "id,identity,company,title,location,url,source,terms,category,first_seen";
+const JOB_COLUMNS = "id,identity,company,title,location,url,source,terms,category,first_seen,last_seen,member_identities";
 
 type Loader = () => Promise<PublicFeedSnapshot>;
 
@@ -75,7 +75,7 @@ async function loadSnapshot(): Promise<PublicFeedSnapshot> {
   const cutoff = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
   const [firstPage, firstCompanies] = await Promise.all([
     db.from("feed_jobs").select(JOB_COLUMNS, { count: "exact" })
-      .gte("first_seen", cutoff).order("first_seen", { ascending: false }).order("id", { ascending: true })
+      .gte("last_seen", cutoff).order("last_seen", { ascending: false }).order("id", { ascending: true })
       .range(0, PAGE_SIZE - 1),
     db.from("default_top_companies").select("name", { count: "exact" }).order("name", { ascending: true })
       .range(0, PAGE_SIZE - 1),
@@ -95,7 +95,7 @@ async function loadSnapshot(): Promise<PublicFeedSnapshot> {
     const page = pageNumber;
     pageTasks.push(async () => {
       const result = await db.from("feed_jobs").select(JOB_COLUMNS)
-        .gte("first_seen", cutoff).order("first_seen", { ascending: false }).order("id", { ascending: true })
+        .gte("last_seen", cutoff).order("last_seen", { ascending: false }).order("id", { ascending: true })
         .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
       if (result.error) throw new Error(`Could not load public feed jobs: ${result.error.message}`);
       jobPageData[page] = result.data;

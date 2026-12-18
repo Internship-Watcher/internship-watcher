@@ -24,7 +24,7 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
   return {
     id, identity: `identity-${id}`, company: "Acme", title: "Software Intern",
     location: "Seattle, WA", url: `https://example.test/${id}`, terms: [],
-    source: "careers", category: "SWE", first_seen: "2026-12-10T12:00:00Z",
+    source: "careers", category: "SWE", last_seen: "2026-12-10T12:00:00Z", member_identities: [`identity-${id}`], first_seen: "2026-12-10T12:00:00Z",
     ...overrides,
   };
 }

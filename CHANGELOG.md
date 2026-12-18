@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Site: show recently active older jobs, avoid expired shortlink matches, preserve tracking across merged identities, and serve the feed from a refreshed database snapshot.
+
 - Pinger: verify missing stuck run attempts before resolving their alerts.
 
 - Pinger: use the latest successful completion for status, freshness and recovery.

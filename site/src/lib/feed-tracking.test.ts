@@ -18,12 +18,14 @@ function mockDatabase(rows: unknown[], status = 200) {
   return { db, requests, options };
 }
 
+const groups = (ids: string[]) => ids.map(identity => ({ identity, member_identities: [identity] }));
+
 const identity = 'url:https://example.test/roles(a,b)?q="summer"&city=Austin';
 const saved = { job_id: "aggregate:123", status: "saved", updated_at: "2026-12-18T10:00:00.000000+00:00", jobs: { identity } };
 
 test("a preferred source change keeps the original tracker ID and status", async () => {
   const { db, requests } = mockDatabase([saved]);
-  const { tracked, error } = await fetchTracking(db, "viewer", [identity, identity, "distinct-role"]);
+  const { tracked, error } = await fetchTracking(db, "viewer", groups([identity, identity, "distinct-role"]));
   assert.equal(error, null);
   assert.deepEqual(tracked.get(identity), { jobId: saved.job_id, status: "saved", updatedAt: saved.updated_at });
   assert.equal(tracked.has("distinct-role"), false);
@@ -38,23 +40,23 @@ test("existing duplicate histories are flagged regardless of source order", asyn
   const applied = { ...saved, job_id: "direct:123", status: "applied" };
   for (const rows of [[saved, applied], [applied, saved]]) {
     const { db } = mockDatabase(rows);
-    assert.equal((await fetchTracking(db, "viewer", [identity])).tracked.get(identity), "multiple");
+    assert.equal((await fetchTracking(db, "viewer", groups([identity]))).tracked.get(identity), "multiple");
   }
 });
 
 test("signed-out and empty pages make no private requests", async () => {
   const { db, requests } = mockDatabase([]);
-  await fetchTracking(db, null, [identity]);
+  await fetchTracking(db, null, groups([identity]));
   await fetchTracking(db, "viewer", []);
   assert.equal(requests.length, 0);
 });
 
 test("long URL identities split across requests and errors are surfaced", async () => {
   const { db, requests } = mockDatabase([]);
-  await fetchTracking(db, "viewer", Array.from({ length: 50 }, (_, i) => identity + "x".repeat(200) + i));
+  await fetchTracking(db, "viewer", groups(Array.from({ length: 50 }, (_, i) => identity + "x".repeat(200) + i)));
   assert.ok(requests.length > 1);
   assert.ok(requests.every(url => url.href.length < 6000));
-  const failed = await fetchTracking(mockDatabase([], 403).db, "viewer", [identity]);
+  const failed = await fetchTracking(mockDatabase([], 403).db, "viewer", groups([identity]));
   assert.equal(failed.error?.message, "test failure");
 });
 
@@ -135,7 +137,22 @@ test("unsaving a row that already had notes when the page loaded is also refused
 
 test("tracking lookups carry the version the write will be guarded by", async () => {
   const { db, requests } = mockDatabase([{ ...saved, updated_at: "2026-12-18T10:00:00.123456+00:00" }]);
-  const { tracked } = await fetchTracking(db, "viewer", [identity]);
+  const { tracked } = await fetchTracking(db, "viewer", groups([identity]));
   assert.deepEqual(tracked.get(identity), { jobId: saved.job_id, status: "saved", updatedAt: "2026-12-18T10:00:00.123456+00:00" });
   assert.equal(requests[0].searchParams.get("select"), "job_id,status,updated_at,jobs!inner(identity)");
+});
+
+test("a saved shortlink is tracked under the merged board identity", async () => {
+  const short = "url:https://go.vansh.nyc/short";
+  const { db, requests } = mockDatabase([{ ...saved, jobs: { identity: short } }]);
+  const { tracked } = await fetchTracking(db, "viewer", [{ identity, member_identities: [identity, short] }]);
+  assert.deepEqual(tracked.get(identity), { jobId: saved.job_id, status: "saved", updatedAt: saved.updated_at });
+  assert.match(requests[0].searchParams.get("jobs.identity")!, /go.vansh.nyc/);
+});
+
+test("multiple histories across members are flagged for review", async () => {
+  const short = "url:https://go.vansh.nyc/short";
+  const { db } = mockDatabase([saved, { ...saved, job_id: "short:1", jobs: { identity: short } }]);
+  const { tracked } = await fetchTracking(db, "viewer", [{ identity, member_identities: [identity, short] }]);
+  assert.equal(tracked.get(identity), "multiple");
 });

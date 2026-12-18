@@ -128,6 +128,7 @@ def main():
                    if status == "removed"}
         if removed:
             db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, all_jobs.workday_checked_at)
+        db.refresh_feed_snapshot()
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

@@ -47,7 +47,7 @@ export type Database = {
     };
     Views: {
       user_top_companies: { Row: { user_id: string; company: string }; Relationships: [] };
-      feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string }; Relationships: [] };
+      feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; member_identities: string[] }; Relationships: [] };
     };
     Functions: {
       top_jobs: {
