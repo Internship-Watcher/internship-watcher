@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Pinger: verify missing stuck run attempts before resolving their alerts.
+
 - Pinger: use the latest successful completion for status, freshness and recovery.
 
 - Pinger: cancel an undelivered recovery when the incident recurs.

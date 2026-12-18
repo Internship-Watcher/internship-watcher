@@ -161,6 +161,25 @@ async function checkTarget(target, headers, now, state) {
     ]);
     const [recent, successes, schedules, ...inFlight] = groups;
     const runs = [...new Map([...recent, ...inFlight.flat()].map((r) => [`${r.id}:${r.run_attempt || 1}`, r])).values()];
+    // Recheck outstanding attempts omitted by bounded history. Unknown reads keep the
+    // incident active, and the cap keeps the cron within its request budget.
+    let rechecks = 0;
+    for (const [key, incident] of Object.entries(state.incidents)) {
+      if (!key.startsWith(`${prefix}/stuck/`) || incident.closedAt != null) continue;
+      const match = key.slice(`${prefix}/stuck/`.length).match(/^(\d+):(\d+)$/);
+      if (match && runs.some((r) => String(r.id) === match[1] && String(r.run_attempt || 1) === match[2])) continue;
+      try {
+        if (!match || ++rechecks > 10) throw new Error("recheck unavailable");
+        const run = await github(`https://api.github.com/repos/${target.repo}/actions/runs/${match[1]}/attempts/${match[2]}`, headers);
+        if (String(run?.id) !== match[1] || String(run.run_attempt || 1) !== match[2] ||
+            !(IN_FLIGHT.includes(run.status) || (run.status === "completed" && typeof run.conclusion === "string"))) throw new Error("invalid run");
+        runs.push(run);
+      } catch {
+        monitorOk = false;
+        observations.push({ key, scope: `${prefix}/runs`, message: incident.message, name: incident.name,
+          reason: incident.reason, link: incident.link, unknown: true });
+      }
+    }
     checked.add(`${prefix}/runs`);
     const successfulRuns = [...successes, ...recent.filter((r) => r.status === "completed" && r.conclusion === "success")];
     const successTimes = successfulRuns.map((r) => timestamp(r.completed_at || r.updated_at, now)).filter((at) => at !== null);

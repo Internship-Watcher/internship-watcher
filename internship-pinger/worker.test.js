@@ -39,6 +39,10 @@ function harness(extra = {}) {
     }
     if (url.pathname.endsWith("/dispatches")) return new Response(null, { status: h.dispatchStatus });
     if (h.apiStatus !== 200) return new Response(null, { status: h.apiStatus });
+    if (/\/actions\/runs\/\d+\/attempts\/\d+$/.test(url.pathname)) {
+      if (h.directStatus) return new Response(null, { status: h.directStatus });
+      return Response.json(h.directRun ?? {});
+    }
     if (!url.pathname.endsWith("/runs")) return Response.json({ state: h.workflowState });
     if (h.badPayload) return Response.json(h.badPayload);
     let runs = h.runs;
@@ -1013,4 +1017,19 @@ test("latest completion among overlapping successes drives freshness and recover
   assert.equal(status.last_success_at, at(55));
   assert.equal(status.state, "operational");
   assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/2")));
+});
+
+test("stuck run beyond history stays open until its attempt is definitively complete", async () => {
+  const h = harness({ TARGETS: "a/b:test.yml", TARGET_CONFIG: "{}" });
+  const stuck = run(42, { status: "in_progress", conclusion: null, created_at: at(-60), run_started_at: at(-60) });
+  h.runs = [run(43), stuck]; await h.tick(); await h.tick(10);
+  h.runs = [run(44, { conclusion: "skipped", created_at: at(20), updated_at: at(20) })];
+  h.directRun = stuck; await h.tick(20); await h.tick(30);
+  assert.ok(!h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
+  h.directStatus = 503; assert.equal((await h.tick(40)).monitorOk, false);
+  await h.tick(50);
+  assert.ok(!h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
+  h.directStatus = 0; h.directRun = run(42, { created_at: at(-60), updated_at: at(55) });
+  await h.tick(60); await h.tick(70);
+  assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
 });
