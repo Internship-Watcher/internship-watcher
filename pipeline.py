@@ -85,6 +85,8 @@ def main():
     }
     now = time.time()
 
+    write_attempted = False
+    sync_failed = False
     try:
         if cfg.get("vanshb03", {}).get("enabled", False):
             cache = state_db.load_shortlinks()
@@ -96,8 +98,11 @@ def main():
             shortlinks.resolve_jobs([*all_jobs, *stored_jobs], cache)
             if cache != previous_cache:
                 # Save before job writes: retries reuse successful resolutions.
+                write_attempted = True
                 state_db.save_shortlinks(cache)
+            write_attempted = True
             db.update_resolved_job_urls(stored_jobs, original_urls)
+        write_attempted = True
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
         # Count prior open rows before upserting the current snapshot.
@@ -128,9 +133,18 @@ def main():
                    if status == "removed"}
         if removed:
             db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, all_jobs.workday_checked_at)
-        db.refresh_feed_snapshot()
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        sync_failed = True
+    finally:
+        # The write helpers commit independently, so a later failure can leave jobs changed.
+        if write_attempted:
+            try:
+                db.refresh_feed_snapshot()
+            except Exception as exc:
+                print(f"Feed snapshot refresh failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                sync_failed = True
+    if sync_failed:
         return 1
 
     # Cheap reads after this run's writes; a failure is reported as unknown, never fatal.

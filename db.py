@@ -254,16 +254,15 @@ SITE_WINDOW_DAYS = 45
 def read_data_summary(now):
     """Three cheap job-data numbers for the alert Worker; any failed read is None.
 
-    - open_jobs: open rows first seen within the site's window (a range over
-      jobs_first_seen_idx, not a full scan), i.e. roughly what the site can show;
-    - newest_first_seen: max(first_seen), read from the same index;
+    - open_jobs: visible feed groups last seen within the site's window;
+    - newest_first_seen: max(jobs.first_seen), read from jobs_first_seen_idx;
     - postings_snapshot_at: the one posting_snapshot row's generated_ms, in seconds.
     Never raises: these checks must not fail a pipeline run.
     """
     summary = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
     reads = {
-        "open_jobs": ("""select count(*) from public.jobs
-                         where first_seen >= %s - make_interval(days => %s) and closed_at is null""",
+        "open_jobs": ("""select count(*) from public.feed_jobs
+                         where last_seen >= %s - make_interval(days => %s)""",
                       (_timestamp(now), SITE_WINDOW_DAYS), int),
         "newest_first_seen": ("select max(first_seen) from public.jobs", None, lambda v: v.timestamp()),
         "postings_snapshot_at": ("select generated_ms from public.posting_snapshot where id",

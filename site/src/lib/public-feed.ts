@@ -8,7 +8,6 @@ const FRESH_MS = 60_000;
 const MAX_STALE_MS = 5 * 60_000;
 const RETRY_COOLDOWN_MS = 10_000;
 const PAGE_SIZE = 1000;
-const PAGE_BATCH_SIZE = 4;
 const JOB_COLUMNS = "id,identity,company,title,location,url,source,terms,category,first_seen,last_seen,member_identities";
 
 type Loader = () => Promise<PublicFeedSnapshot>;
@@ -70,67 +69,53 @@ function configuredClient() {
   });
 }
 
+async function loadJobs(db: ReturnType<typeof configuredClient>, cutoff: string) {
+  const jobs = new Map<string, Candidate>();
+  let after: Pick<Candidate, "id" | "first_seen"> | undefined;
+  for (;;) {
+    let query = db.from("feed_jobs").select(JOB_COLUMNS)
+      .gte("last_seen", cutoff).order("first_seen", { ascending: false }).order("id", { ascending: true })
+      .limit(PAGE_SIZE);
+    if (after) {
+      // A job ID can contain PostgREST filter punctuation.
+      query = query.or(`first_seen.lt.${after.first_seen},and(first_seen.eq.${after.first_seen},id.gt.${JSON.stringify(after.id)})`);
+    }
+    const { data, error } = await query;
+    if (error) throw new Error(`Could not load public feed jobs: ${error.message}`);
+    // A merge between pages can move a previously loaded job to an older first_seen.
+    for (const job of data) if (!jobs.has(job.id)) jobs.set(job.id, job);
+    if (data.length < PAGE_SIZE) return [...jobs.values()];
+    after = data.at(-1);
+  }
+}
+
+async function loadCompanies(db: ReturnType<typeof configuredClient>) {
+  const companies = new Set<string>();
+  const companyNames: string[] = [];
+  let after: string | undefined;
+  for (;;) {
+    let query = db.from("default_top_companies").select("name").order("name", { ascending: true }).limit(PAGE_SIZE);
+    if (after !== undefined) query = query.gt("name", after);
+    const { data, error } = await query;
+    if (error) throw new Error(`Could not load default top companies: ${error.message}`);
+    for (const { name } of data) {
+      const trimmed = name.trim();
+      const key = trimmed.toLocaleLowerCase("en-US");
+      if (key && !companies.has(key)) {
+        companies.add(key);
+        companyNames.push(trimmed);
+      }
+    }
+    if (data.length < PAGE_SIZE) return companyNames;
+    after = data.at(-1)?.name;
+  }
+}
+
 async function loadSnapshot(): Promise<PublicFeedSnapshot> {
   const db = configuredClient();
   const cutoff = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
-  const [firstPage, firstCompanies] = await Promise.all([
-    db.from("feed_jobs").select(JOB_COLUMNS, { count: "exact" })
-      .gte("last_seen", cutoff).order("last_seen", { ascending: false }).order("id", { ascending: true })
-      .range(0, PAGE_SIZE - 1),
-    db.from("default_top_companies").select("name", { count: "exact" }).order("name", { ascending: true })
-      .range(0, PAGE_SIZE - 1),
-  ]);
-  if (firstPage.error) throw new Error(`Could not load public feed jobs: ${firstPage.error.message}`);
-  if (firstPage.count === null) throw new Error("Public feed job count was unavailable");
-  if (firstCompanies.error) throw new Error(`Could not load default top companies: ${firstCompanies.error.message}`);
-  if (firstCompanies.count === null) throw new Error("Default top company count was unavailable");
-
-  const jobPageData: Candidate[][] = [[...firstPage.data]];
-  const companyPageData: { name: string }[][] = [[...firstCompanies.data]];
-  const jobPages = Math.ceil(firstPage.count / PAGE_SIZE);
-  const companyPages = Math.ceil(firstCompanies.count / PAGE_SIZE);
-  const pageTasks: (() => Promise<void>)[] = [];
-
-  for (let pageNumber = 1; pageNumber < jobPages; pageNumber++) {
-    const page = pageNumber;
-    pageTasks.push(async () => {
-      const result = await db.from("feed_jobs").select(JOB_COLUMNS)
-        .gte("last_seen", cutoff).order("last_seen", { ascending: false }).order("id", { ascending: true })
-        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
-      if (result.error) throw new Error(`Could not load public feed jobs: ${result.error.message}`);
-      jobPageData[page] = result.data;
-    });
-  }
-  for (let pageNumber = 1; pageNumber < companyPages; pageNumber++) {
-    const page = pageNumber;
-    pageTasks.push(async () => {
-      const result = await db.from("default_top_companies").select("name")
-        .order("name", { ascending: true }).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
-      if (result.error) throw new Error(`Could not load default top companies: ${result.error.message}`);
-      companyPageData[page] = result.data;
-    });
-  }
-  for (let start = 0; start < pageTasks.length; start += PAGE_BATCH_SIZE) {
-    await Promise.all(pageTasks.slice(start, start + PAGE_BATCH_SIZE).map(task => task()));
-  }
-  const companies = new Set<string>();
-  const companyNames: string[] = [];
-  for (const { name } of companyPageData.flat()) {
-    const key = name.trim().toLocaleLowerCase("en-US");
-    if (key && !companies.has(key)) {
-      companies.add(key);
-      companyNames.push(name.trim());
-    }
-  }
-  // An insertion during a multi-page refresh can shift a boundary by one.
-  // Keep the first occurrence in the original server order.
-  const seen = new Set<string>();
-  const jobs = jobPageData.flat().filter(job => {
-    if (seen.has(job.id)) return false;
-    seen.add(job.id);
-    return true;
-  });
-  return { jobs, companies: companyNames };
+  const [jobs, companies] = await Promise.all([loadJobs(db, cutoff), loadCompanies(db)]);
+  return { jobs, companies };
 }
 
 const shared = globalThis as typeof globalThis & { __internshipWatcherPublicFeedCache?: ReturnType<typeof createPublicFeedCache> };

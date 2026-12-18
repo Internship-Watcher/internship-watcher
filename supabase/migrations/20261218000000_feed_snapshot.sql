@@ -1,4 +1,5 @@
--- Apply after 20261214000500 and before deploying site code that reads last_seen.
+-- Apply after 20261214000500 and immediately before this code reaches main.
+-- Confirm the production DATABASE_URL role can execute public.refresh_feed_snapshot().
 -- Snapshot the existing grouping so public reads do not recompute it.
 create materialized view public.feed_jobs_snapshot as
 with identity_terms as (
@@ -46,6 +47,7 @@ with identity_terms as (
     from normalized v cross join match_window w join normalized b
       on v.shortlink and not b.shortlink
      and v.company_key <> '' and v.title_key <> '' and v.location_key <> ''
+     and b.first_seen <= v.first_seen + w.duration
      and b.live_until >= v.first_seen - w.duration
      and v.company_key = b.company_key and v.title_key = b.title_key
      and v.location_key = b.location_key

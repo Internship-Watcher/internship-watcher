@@ -81,6 +81,14 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         rows = self.anon_rows("select first_seen, last_seen from public.feed_jobs where id = %s and last_seen >= now() - interval '45 days'", (self.board_copy["id"],))
         self.assertEqual(rows, [(old, self.board_seen)])
 
+    def test_health_counts_visible_groups_with_recent_activity(self):
+        old = self.feed_seen - timedelta(days=46)
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set first_seen = %s where identity = %s",
+                         (old, job_identity(self.board_copy)))
+        db.refresh_feed_snapshot()
+        self.assertEqual(db.read_data_summary(datetime.now(timezone.utc))["open_jobs"], 2)
+
     def test_expired_board_does_not_match_shortlink(self):
         for closed in (False, True):
             with self.subTest(closed=closed):

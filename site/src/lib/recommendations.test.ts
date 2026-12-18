@@ -49,6 +49,14 @@ test("cold start has no personalized recommendations; default top companies alon
   assert.deepEqual(rankRecommendations([candidate()], cold, now), []);
 });
 
+test("a tracked member of a merged job does not take one of the ten shortlist spots", () => {
+  const p = profile({ preferences: preferences({ roles: ["software"] }), tracked: new Set(["shortlink"]) });
+  const merged = candidate({ id: "board", identity: "board", member_identities: ["board", "shortlink"] });
+  const untracked = Array.from({ length: 10 }, (_, index) => candidate({ id: `untracked-${index}` }));
+  assert.deepEqual(rankRecommendations([merged, ...untracked], p, now).map(({ job }) => job.id),
+    untracked.map(job => job.id));
+});
+
 test("role matching respects word boundaries so ML does not match HTML", () => {
   const p = profile({ preferences: preferences({ roles: ["ML"] }) });
   const html = candidate({ id: "html", title: "HTML Frontend Intern" });

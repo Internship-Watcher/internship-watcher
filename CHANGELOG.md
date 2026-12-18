@@ -8,7 +8,9 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-- Site: show recently active older jobs, avoid expired shortlink matches, preserve tracking across merged identities, and serve the feed from a refreshed database snapshot.
+- Site: include recently active older jobs, keep newest discoveries first across pages, and match shortlinks within 30 days of discovery. Preserve tracker status when identities merge and exclude tracked roles from recommendations.
+
+- Pipeline: refresh the public feed snapshot after attempted database writes and count the same 45-day activity window the site uses.
 
 - Pinger: verify missing stuck run attempts before resolving their alerts.
 

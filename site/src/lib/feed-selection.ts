@@ -1,5 +1,5 @@
 // Pure, in-memory equivalent of the PostgREST feed queries (applyFilters, fetchCounts, fetchDigest).
-// Input is the public 45-day window ordered last_seen desc, id asc; output preserves that order.
+// Input is the public 45-day activity window ordered first_seen desc, id asc.
 import { CATEGORY_RULES, inferLevel, type Level } from "./classify.ts";
 import { POSTED, searchTerms, parseSearch, type FeedContext, type FeedFilters } from "./feed.ts";
 import { matchesSignals } from "./role-highlights.ts";
