@@ -30,6 +30,7 @@ export function reconcile(state, observations, checked, now) {
         sequence: 0, outbox: [], historical: !!p.historical, historicalAt: p.historicalAt };
     }
     if (p.resolved && incident.confirmed) continue;
+    if (p.reference != null) incident.reference = p.reference;
     incident.message = p.message;
     // Structured wording for Discord; absent on incidents persisted before it existed.
     incident.name = p.name; incident.reason = p.reason; incident.link = p.link;
