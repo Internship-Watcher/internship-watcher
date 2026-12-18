@@ -93,6 +93,24 @@ class RawFeedPresenceTests(unittest.TestCase):
         watcher.SOURCE_HEALTH.clear()
         self.addCleanup(watcher.SOURCE_HEALTH.clear)
 
+    def test_bad_url_and_terms_are_quarantined_while_other_sources_sync(self):
+        import time
+        cfg = {"companies": [], "terms": ["Summer 2027"],
+               "simplify": {"enabled": True, "url": "feed"},
+               "vanshb03": {"enabled": True, "url": "other"}}
+        def row(i, **fields):
+            return {"id": i, "active": True, "date_posted": time.time(),
+                    "company_name": "Acme", "title": "Software Intern", "locations": ["Remote"],
+                    "url": "https://example.com/" + i, "terms": ["Summer 2027"], **fields}
+        raw = [row("badurl", url="https://[broken"), row("badterms", terms=[2027]), row("good")]
+        def get(url, **kwargs):
+            return unittest.mock.Mock(status_code=200, headers={}, json=lambda: raw if url == "feed" else [])
+        with patch.object(watcher.requests, "get", side_effect=get):
+            result = watcher.discover(cfg)
+        self.assertEqual({j["id"] for j in result}, {"simplify:good"})
+        self.assertEqual(result.feed_present_ids["simplify"], {"simplify:badurl", "simplify:badterms", "simplify:good"})
+        self.assertIn("vanshb03", result.feeds)
+
     def test_simplify_raw_presence_ignores_filters_and_excludes_inactive(self):
         import time
         cfg = {"companies": [], "include_keywords": ["software"], "terms": ["Summer 2027"],

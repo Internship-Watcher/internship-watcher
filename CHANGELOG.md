@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Quarantine malformed listings without interrupting healthy sources.
+
 - Count explicit inactive feed listings when checking snapshot coverage.
 
 - Prevent incomplete Workday results from closing absent jobs.
