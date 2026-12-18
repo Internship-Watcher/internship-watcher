@@ -10,6 +10,11 @@ on:
       - 'requirements.txt'
       - 'internship-pinger/**'
       - '.github/workflows/**'
+      - 'requirements-dev.txt'
+      - 'ruff.toml'
+      - 'pyrightconfig.json'
+      - '.gitleaks.toml'
+      - '.pre-commit-config.yaml'
 permissions:
   contents: read
 jobs:
