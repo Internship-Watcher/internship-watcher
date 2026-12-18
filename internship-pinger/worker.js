@@ -162,8 +162,9 @@ async function checkTarget(target, headers, now, state) {
     const [recent, successes, schedules, ...inFlight] = groups;
     const runs = [...new Map([...recent, ...inFlight.flat()].map((r) => [`${r.id}:${r.run_attempt || 1}`, r])).values()];
     checked.add(`${prefix}/runs`);
-    const success = successes[0];
-    const successAt = success ? timestamp(success.completed_at || success.updated_at, now) : null;
+    const successfulRuns = [...successes, ...recent.filter((r) => r.status === "completed" && r.conclusion === "success")];
+    const successTimes = successfulRuns.map((r) => timestamp(r.completed_at || r.updated_at, now)).filter((at) => at !== null);
+    const successAt = successTimes.length ? Math.max(...successTimes) : null;
     const latest = recent[0];
     const lastRunAt = latest ? timestamp(latest.created_at, now) : null;
     // A normal queue or running interval is not a failure. Preserve the last
@@ -187,8 +188,8 @@ async function checkTarget(target, headers, now, state) {
     }
     let runState = "unknown";
     if (lastRunAt !== null && (pending || latest?.status === "completed")) {
-      if (FAILED.has(completedRun?.conclusion)) runState = "outage";
-      else if (completedRun?.conclusion === "success" || (!completedRun && successAt !== null)) runState = "operational";
+      if (FAILED.has(completedRun?.conclusion) && !(successAt !== null && successAt > completedAt(completedRun))) runState = "outage";
+      else if (completedRun?.conclusion === "success" || successAt !== null) runState = "operational";
       if (runState !== "outage") {
         if (unknownStart) runState = "unknown";
         else if (overdue) runState = "degraded";
@@ -198,7 +199,7 @@ async function checkTarget(target, headers, now, state) {
     state.targetStatus[prefix] = { lastRunAt, successAt, pending, overdue, runState: !monitorOk ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
 
     if (target.scheduled) {
-      if (!success) add("freshness", "no successful run found");
+      if (!successfulRuns.length) add("freshness", "no successful run found");
       else if (successAt === null) add("success-timestamp", `can't tell when the last successful run finished (${noTime})`, undefined, { unknown: true });
       else if (now - successAt >= target.staleMs) add("freshness", `no successful run in ${formatDuration(now - successAt)}`);
       const scheduleAt = schedules[0] ? timestamp(schedules[0].created_at, now) : null;

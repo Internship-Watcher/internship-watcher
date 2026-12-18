@@ -8,6 +8,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+- Pinger: use the latest successful completion for status, freshness and recovery.
+
 - Pinger: cancel an undelivered recovery when the incident recurs.
 
 - Fix: tracker posting status and filters consider all copies of the same job identity.

@@ -1001,3 +1001,16 @@ test("relapse cancels a failed recovery delivery and keeps the incident open", a
   h.dispatchStatus = 204; h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
   assert.equal(h.messages.filter((m) => m.includes("Resolved")).length, 2);
 });
+
+test("latest completion among overlapping successes drives freshness and recovery", async (t) => {
+  const h = freshStatusHarness(t);
+  const newer = run(3, { created_at: at(20), updated_at: at(25) });
+  const failure = run(2, { conclusion: "failure", created_at: at(10), updated_at: at(30) });
+  const older = run(1, { created_at: at(0), updated_at: at(55) });
+  h.runs = [newer, failure, older]; h.success = [newer];
+  await h.tick(60); await h.tick(70); await h.tick(80); await h.tick(90);
+  const status = await h.status();
+  assert.equal(status.last_success_at, at(55));
+  assert.equal(status.state, "operational");
+  assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/2")));
+});
