@@ -1,7 +1,7 @@
 # Internship pinger
 
 Cloudflare cron invokes this Worker every 10 minutes. It dispatches the pipeline
-and legacy Discord bot, and monitors workflows and pipeline source health.
+and legacy Discord bot every tick, dispatches postings every 12 hours, and monitors workflows and pipeline source health.
 Cloudflare cron and GitHub schedules are best effort, **not a ten-minute execution
 or notification guarantee**.
 
@@ -10,7 +10,7 @@ or notification guarantee**.
 | Default target | Dispatch | Successful completion age | GitHub schedule age |
 | --- | --- | --- | --- |
 | `Internship-Watcher/internship-watcher:pipeline.yml` | Every tick | 25 minutes | 30 minutes |
-| `Internship-Watcher/internship-watcher:postings.yml` | Never | 14 hours | 14 hours |
+| `Internship-Watcher/internship-watcher:postings.yml` | Every 12 hours | 14 hours | 14 hours |
 | `avyukthNarra/internship-watcher-discord:watch.yml` | Every tick | 30 minutes | 30 minutes |
 | `Internship-Watcher/internship-watcher:website.yml` | Never | Event driven; no absence deadline | None |
 | `Internship-Watcher/internship-watcher:test.yml` | Never | Event driven; no absence deadline | None |
@@ -21,7 +21,7 @@ All targets default to branch `main`, a **20-minute queue/wait deadline** and a
 hide a failed/cancelled/timed-out run, an older stuck run, a disabled workflow,
 or an unhealthy primary schedule. A missing or late fallback GitHub cron is a
 Worker log warning, not a Discord incident, while dispatch succeeds, the workflow
-is enabled and a recent completion is healthy. The postings schedule still alerts.
+is enabled and a recent completion is healthy. Postings dispatches 12 hours after its last successful dispatch (retrying failures on the next tick); its fallback GitHub cron runs at 03:23 and 15:23 UTC.
 Only the original queued attempts of the three Dec 7 GitHub ghost runs listed in
 `GHOST_QUEUES` are ignored; remove those exceptions when GitHub clears them.
 Failure runs are keyed by run ID **and attempt**. Completed `skipped`
@@ -40,10 +40,46 @@ problems, not silent green status.
 ### Source health
 
 After saving health in Supabase, `pipeline.py` sends **only source keys,
-ok/skipped flags and outage timestamps** to authenticated `POST /health`.
-No jobs, error bodies, database credentials or private artifacts are sent.
-The latest snapshot lives in the Durable Object; there is **no public read API**.
+ok/skipped flags, outage timestamps and four job-data numbers** to authenticated
+`POST /health`. No jobs, error bodies, database credentials or private artifacts are sent.
+The latest snapshot lives in the Durable Object; the raw snapshot is not public.
 Older snapshots cannot overwrite newer ones.
+
+### Job data
+
+Runs can succeed and still leave the job data wrong. Each pipeline run adds a
+`data` object to its health summary (Supabase `health.json` and `POST /health`),
+read cheaply after its writes:
+
+| Number | Read | Worker alerts (**Job data**) when |
+|---|---|---|
+| `open_jobs` | visible feed groups last seen in the site's 45-day activity window | it is 0 |
+| `open_jobs_24h_max` | highest `open_jobs` in the last 24 h, from hourly buckets kept in `health.json` (no query) | `open_jobs` is below half of it |
+| `newest_first_seen` | `max(jobs.first_seen)` (from `jobs_first_seen_idx`) | nothing new in 24 h |
+| `postings_snapshot_at` | the one `posting_snapshot` row's `generated_ms` | older than 36 h (the site turns pay/sponsorship filters off at 48 h) |
+
+Thresholds are `DATA_LIMITS` in `worker.js` (the 24 h window is also
+`OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`). A failed read is sent as `null`
+and never fails the run. A `null`, invalid or missing number is unknown: the Worker
+raises a "can't check …" incident instead of a data-wrong one and does not clear
+an open data incident. A pipeline that sends no `data` at all raises one
+"can't check job data" incident, so roll out the pipeline before the Worker.
+These incidents use the usual confirm, hourly reminder and Resolved flow. Zero is
+confirmed independently, including when the baseline is unavailable. A drop stays
+open through zero or an unknown baseline and clears only after two checks with a
+positive count at least half of a valid maximum. An unknown comparison resets that
+recovery streak; other data checks continue. The rolling maximum can fall as older
+counts leave the 24 h window. An active drop retains its pre-drop maximum across restarts; recovery requires a positive count at least half of that reference, even after the rolling maximum falls.
+
+## Public status
+
+Unauthenticated `GET /status.json` returns version 1 component status from the latest
+persisted check, with run and success times, stale flags and check times. Responses
+allow cross-origin reads and cache for 60 seconds; the endpoint performs no GitHub
+requests. Missing or older-than-30-minute checks are unknown; scheduled targets
+whose latest success exceeds their deadline are stale. The endpoint exposes no
+credentials, URLs, incident IDs or raw health data. Daily history, source summaries
+and incidents are not yet provided; consumers should treat them as unavailable.
 
 ## Independent Worker heartbeat
 
@@ -52,12 +88,16 @@ then configure email integrations for Sai and Avy. Store its private ping URL as
 the Worker secret `HEALTHCHECK_URL` using `wrangler secret put HEALTHCHECK_URL`.
 Do not commit or share the URL. If the secret is unset, heartbeat requests are disabled.
 
-Each tick sends a start ping, followed by success after dispatches, checks, and
-any required Discord alert delivery succeed. A dispatch, check, or delivery
-failure sends a failure ping. Heartbeat requests have a short timeout; failed
-pings do not interrupt the Worker, and a missing heartbeat can alert after the
-grace period. A successful heartbeat confirms the monitor ran and delivered any
-required alert, not that every monitored workflow is healthy. Verify the email
+Healthchecks only covers a dead or mute Worker; Discord `#alerts` is the one
+place for failures. Each tick sends a start ping, then success once the tick has
+run and any required Discord alert was delivered, even if a check failed (for
+example a one-off dispatch error): the incident monitor confirms that on the next
+tick and alerts in Discord. A failure ping is sent only when Discord can't tell
+anyone: the tick crashing or the incident monitor erroring ("Worker tick failed"),
+or Discord delivery failing ("Alert delivery failed"). Heartbeat requests have a
+short timeout; failed pings do not interrupt the Worker, and a missing heartbeat
+can alert after the grace period. A successful heartbeat confirms the monitor ran
+and delivered any required alert, not that every monitored workflow is healthy. Verify the email
 destinations and missed-heartbeat alert after configuring the check.
 
 
@@ -78,6 +118,16 @@ destinations and missed-heartbeat alert after configuring the check.
   explicitly disables them for staged rollout. Without the handoff configured,
   enabled source monitoring correctly reports health as missing.
 
+### Alert wording
+
+Messages in `#alerts` use one of three prefixes: `🔴 Problem:`, `⏰ Still failing:`
+(the hourly reminder, with how long it has lasted) and `✅ Resolved:` (with how long
+it lasted, or "a later run succeeded" for a failed run). Targets show friendly
+names (`Pipeline`, `Website postings refresh`, `Discord bot (legacy)`, `Job sources`,
+`Alert Worker config`); the map is `ALERT_NAMES` in `alert-text.js`, and targets
+not in it keep their `repo/workflow.yml` label. Times use Discord's `<t:…>` markup,
+so each reader sees their own time zone.
+
 ### Confirmation, delivery and recovery
 
 A problem must still exist on a **later tick at least 10 minutes after first
@@ -90,7 +140,7 @@ One named SQLite Durable Object (`monitor-v1`) serializes concurrent ticks and
 stores incidents and a notification outbox. Replayed/out-of-order scheduled times
 do not dispatch again or count as confirmation. Each confirmed incident sends an
 initial alert, a reminder after each **hour since successful delivery**, and
-**one all-clear after two healthy observations at least 10 minutes apart**.
+**one Resolved message after two healthy observations at least 10 minutes apart**.
 Unknown observations do not count as recovery. Run-failure recovery requires a
 later success; historical run tombstones remain for 7 days.
 
@@ -98,7 +148,7 @@ Outbox events persist **before** Discord delivery. Missing webhook, HTTP errors
 and timeouts never mark an event sent. Retry occurs on the next distinct cron
 tick (10-minute backoff), even if the underlying problem recovered. Initial alerts
 precede their queued all-clears. At most 30 messages are attempted per tick;
-excess stays queued. Messages include stable event IDs. Discord has no idempotency
+excess stays queued. Event IDs remain internal; messages suppress link previews. Discord has no idempotency
 key: acceptance followed by a lost response, or a crash before recording delivery,
 can still duplicate a message. This is **not exactly-once delivery**.
 
@@ -124,7 +174,7 @@ Optional `TARGET_CONFIG` JSON overrides metadata **for listed targets**:
   "Internship-Watcher/internship-watcher:postings.yml": {
     "branch": "main",
     "scheduled": true,
-    "dispatch": false,
+    "dispatch": true,
     "staleMinutes": 840,
     "scheduleMinutes": 840,
     "queueMinutes": 20,
@@ -134,7 +184,7 @@ Optional `TARGET_CONFIG` JSON overrides metadata **for listed targets**:
 ```
 
 Deadlines must be positive numbers. Invalid entries/configuration alert after
-confirmation. Names `pipeline.yml` and `watch.yml` retain dispatch behavior,
+confirmation. Names `pipeline.yml`, `postings.yml` and `watch.yml` default to dispatch,
 including legacy overrides; others are opt-in. Checks cover the chosen branch,
 not every PR branch. Removing a target/source does not count as recovery of an
 existing incident: unobservability is not evidence that the problem is fixed.

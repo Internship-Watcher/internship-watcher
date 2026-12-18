@@ -1,4 +1,4 @@
-"""Read and write the pipeline's compact health summary."""
+"""Read and write private pipeline value documents in the existing state store."""
 import os
 
 import psycopg
@@ -27,6 +27,26 @@ def save_health(value):
         conn.execute(
             """insert into public.state_docs (name, kind, value)
                values ('health.json', 'value', %s)
+               on conflict (name) do update set kind = 'value', value = excluded.value,
+                   updated_at = now()""",
+            (Jsonb(value),),
+        )
+
+
+def load_shortlinks():
+    """Private, durable ID-to-target cache; no new table or runtime file."""
+    with _connect() as conn:
+        row = conn.execute(
+            "select value from public.state_docs where name = 'vansh_shortlinks' and kind = 'value'"
+        ).fetchone()
+    return row[0] if row else {}
+
+
+def save_shortlinks(value):
+    with _connect() as conn:
+        conn.execute(
+            """insert into public.state_docs (name, kind, value)
+               values ('vansh_shortlinks', 'value', %s)
                on conflict (name) do update set kind = 'value', value = excluded.value,
                    updated_at = now()""",
             (Jsonb(value),),

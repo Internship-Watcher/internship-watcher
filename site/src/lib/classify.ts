@@ -35,10 +35,11 @@ export const CATEGORY_RULES: Rule[] = [
 const COLUMN_TO_CATEGORY: Record<string, Category> = {};
 for (const rule of CATEGORY_RULES) for (const value of rule.column) COLUMN_TO_CATEGORY[value] = rule.category;
 
-/** The title is more specific than the source's coarse category, so it wins; the column is the fallback. */
+/** Only use a source category when the title contains a technical signal. */
 export function inferCategory(title: string, category: string | null | undefined): Category | null {
   for (const rule of CATEGORY_RULES) if (rule.title.test(title)) return rule.category;
-  return category ? COLUMN_TO_CATEGORY[category] ?? null : null;
+  const tech = /\b(?:engineer(?:ing)?|technolog\w*|technical|data|analytics|analyst|robotics|computer|programming|automation|systems|cloud|quantitative|science|developer|software|hardware|cyber|security)\b/i;
+  return category && tech.test(title) ? COLUMN_TO_CATEGORY[category] ?? null : null;
 }
 
 export function isCategory(value: string): value is Category {

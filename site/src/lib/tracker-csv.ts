@@ -7,10 +7,11 @@ export type CsvRow = {
   appliedAt: string | null;
   followUpOn: string | null;
   notes: string | null;
+  postingClosed: boolean;
 };
 
 const PAGE_LIMIT = 100;
-const HEADER = "company,title,status,appliedAt,followUpOn,notes,url";
+const HEADER = "company,title,status,appliedAt,followUpOn,notes,postingClosed,url";
 
 function csvCell(value: string | null): string {
   const text = value === null ? "" : value;
@@ -26,6 +27,7 @@ function rowLine(row: CsvRow): string {
     csvCell(row.appliedAt),
     csvCell(row.followUpOn),
     csvCell(row.notes),
+    csvCell(String(row.postingClosed)),
     csvCell(row.url),
   ].join(",");
 }

@@ -42,7 +42,7 @@ class WorkdayPageCapTests(unittest.TestCase):
                 else:
                     data = None
                 open_ids = {past_cap}
-                def upsert(jobs, now):
+                def upsert(jobs, now, *, conn):
                     open_ids.update(job['id'] for job in jobs)
                     return set()
                 def close(sources, seen, now):
@@ -52,6 +52,8 @@ class WorkdayPageCapTests(unittest.TestCase):
                      patch.object(pipeline.state_db, 'load_health', return_value={}), \
                      patch.object(pipeline.state_db, 'save_health') as save, \
                      patch.object(pipeline.db, 'sync_default_top_companies'), \
+                     patch.object(pipeline.db, 'connect'), \
+                     patch.object(pipeline.db, 'refresh_feed_snapshot'), \
                      patch.object(pipeline.db, 'upsert_jobs', side_effect=upsert), \
                      patch.object(pipeline.db, 'close_missing_jobs', side_effect=close), \
                      patch.object(workday_results, 'read_results_db', return_value=data), \
@@ -83,12 +85,37 @@ class WorkdayPageCapTests(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 workday_results.validate_results(data, [BOARD])
 
+    def test_incomplete_pages_never_authorize_absence_closure(self):
+        good = lambda i: {'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
+        cases = [([good(i) for i in range(19)], None, 150),
+                 ([good(0), {'title': 'bad'}], None, 2),
+                 ([good(i) for i in range(20)], [good(19), good(20)], 22)]
+        for first, second, total in cases:
+            with self.subTest(total=total):
+                watcher.SOURCE_HEALTH.clear()
+                pages = [first] + ([second] if second is not None else [])
+                responses = [Mock(status_code=200, headers={}, json=lambda items=items: {'total': total, 'jobPostings': items}) for items in pages]
+                with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(CFG)), \
+                     patch.object(pipeline.state_db, 'load_health', return_value={}), \
+                     patch.object(pipeline.state_db, 'save_health'), \
+                     patch.object(pipeline.db, 'sync_default_top_companies'), \
+                     patch.object(pipeline.db, 'connect'), \
+                     patch.object(pipeline.db, 'refresh_feed_snapshot'), \
+                     patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
+                     patch.object(pipeline.db, 'close_missing_jobs') as close, \
+                     patch.object(watcher.requests, 'post', side_effect=responses), \
+                     patch.object(watcher.time, 'sleep'):
+                    pipeline.main()
+                    self.assertNotIn(f'workday:{BOARD}', close.call_args.args[0])
+
     def test_complete_direct_board_allows_closure_and_persists_attempt(self):
         response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(CFG)), \
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
              patch.object(pipeline.state_db, 'save_health') as save, \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
              patch.object(pipeline.db, 'close_missing_jobs') as close, \
              patch.object(watcher.requests, 'post', return_value=response):
@@ -121,6 +148,8 @@ class WorkdayPageCapTests(unittest.TestCase):
                      patch.object(pipeline.state_db, 'load_health', side_effect=lambda: dict(state)), \
                      patch.object(pipeline.state_db, 'save_health', side_effect=save_health), \
                      patch.object(pipeline.db, 'sync_default_top_companies'), \
+                     patch.object(pipeline.db, 'connect'), \
+                     patch.object(pipeline.db, 'refresh_feed_snapshot'), \
                      patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
                      patch.object(pipeline.db, 'close_missing_jobs') as close, \
                      patch.object(workday_results, 'read_results_db', side_effect=load_results), \
