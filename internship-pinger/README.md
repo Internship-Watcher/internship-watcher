@@ -53,9 +53,9 @@ read cheaply after its writes:
 
 | Number | Read | Worker alerts (**Job data**) when |
 |---|---|---|
-| `open_jobs` | open jobs first seen in the site's 45-day window (range over `jobs_first_seen_idx`) | it is 0 |
+| `open_jobs` | visible feed groups last seen in the site's 45-day activity window | it is 0 |
 | `open_jobs_24h_max` | highest `open_jobs` in the last 24 h, from hourly buckets kept in `health.json` (no query) | `open_jobs` is below half of it |
-| `newest_first_seen` | `max(first_seen)` (same index) | nothing new in 24 h |
+| `newest_first_seen` | `max(jobs.first_seen)` (from `jobs_first_seen_idx`) | nothing new in 24 h |
 | `postings_snapshot_at` | the one `posting_snapshot` row's `generated_ms` | older than 36 h (the site turns pay/sponsorship filters off at 48 h) |
 
 Thresholds are `DATA_LIMITS` in `worker.js` (the 24 h window is also

@@ -1,5 +1,5 @@
 // Pure, in-memory equivalent of the PostgREST feed queries (applyFilters, fetchCounts, fetchDigest).
-// Input is the public 45-day window ordered first_seen desc, id asc; output preserves that order.
+// Input is the public 45-day activity window ordered first_seen desc, id asc.
 import { CATEGORY_RULES, inferLevel, type Level } from "./classify.ts";
 import { POSTED, searchTerms, parseSearch, type FeedContext, type FeedFilters } from "./feed.ts";
 import { matchesSignals } from "./role-highlights.ts";
@@ -57,10 +57,11 @@ export function selectFeed(
     if (closed.has(job.id)) continue;
     const level: Level = inferLevel(job.title);
     const firstSeen = Date.parse(job.first_seen);
+    const lastSeen = Date.parse(job.last_seen);
     const companyKey = job.company.toLowerCase();
 
     // Company counts and the digest ignore explicit filters but stay within the selected degree.
-    if (level === filters.level && firstSeen >= windowFrom) {
+    if (level === filters.level && lastSeen >= windowFrom) {
       companyCounts.set(companyKey, (companyCounts.get(companyKey) ?? 0) + 1);
       if (firstSeen > digestSince && top.has(companyKey)) {
         const entry = digestByName.get(companyKey);
@@ -69,7 +70,7 @@ export function selectFeed(
       }
     }
 
-    if (!(firstSeen >= postedFrom)) continue;
+    if (!((filters.posted === "45d" ? lastSeen : firstSeen) >= postedFrom)) continue;
     if (company && companyKey !== company) continue;
     if (filters.top && !top.has(companyKey)) continue;
     if (term && !(job.terms ?? []).includes(term)) continue;

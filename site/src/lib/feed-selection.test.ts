@@ -19,6 +19,7 @@ function job(overrides: Partial<Candidate> = {}): Candidate {
     terms: ["Summer 2027"],
     source: "careers",
     category: "SWE",
+    last_seen: "2026-12-10T12:00:00.000Z", member_identities: ["identity"],
     first_seen: "2026-12-10T12:00:00.000Z",
     ...overrides,
   };
@@ -227,4 +228,13 @@ test("state names match whole state suffixes only", () => {
   assert.deepEqual(runSearch("new york", rows), ["Buffalo"]);
   assert.deepEqual(runSearch("New York City", rows), []);
   assert.deepEqual(runSearch("tx", [{ title: "Full", location: "Austin, Texas" }]), []);
+});
+
+test("default window includes active older jobs but posted filters and digest use first seen", () => {
+  const old = job({ first_seen: new Date(now - 46 * 86_400_000).toISOString(), last_seen: new Date(now).toISOString() });
+  const all = selectFeed([old], filters(), ctx());
+  assert.equal(all.jobs.length, 1);
+  assert.equal(all.counts.newSince, 0);
+  assert.equal(all.digest.total, 0);
+  assert.equal(selectFeed([old], filters({ posted: "7d" }), ctx()).jobs.length, 0);
 });

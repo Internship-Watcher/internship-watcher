@@ -4,6 +4,8 @@ These run the real migrations on Postgres (the CI `db` job) and query the feed
 the relation used by the public snapshot loader and the top_jobs function
 as the anon role. The website filters the public snapshot in memory.
 """
+from contextlib import redirect_stderr
+from io import StringIO
 import os
 import re
 import unittest
@@ -14,6 +16,8 @@ from unittest.mock import patch
 import psycopg
 
 import db
+import pipeline
+import watcher
 from job_utils import job_identity
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
@@ -69,9 +73,96 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute("update public.jobs set closed_at = now() where id = %s", (closed["id"],))
 
     def anon_rows(self, query, params=()):
+        db.refresh_feed_snapshot()
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
+
+    def test_active_old_job_uses_last_seen_and_preserves_first_seen(self):
+        old = self.feed_seen - timedelta(days=46)
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set first_seen = %s, last_seen = %s where id = %s", (old, self.board_seen, self.board_copy["id"]))
+        rows = self.anon_rows("select first_seen, last_seen from public.feed_jobs where id = %s and last_seen >= now() - interval '45 days'", (self.board_copy["id"],))
+        self.assertEqual(rows, [(old, self.board_seen)])
+
+    def test_health_counts_visible_groups_with_recent_activity(self):
+        old = self.feed_seen - timedelta(days=46)
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set first_seen = %s where identity = %s",
+                         (old, job_identity(self.board_copy)))
+        db.refresh_feed_snapshot()
+        self.assertEqual(db.read_data_summary(datetime.now(timezone.utc))["open_jobs"], 2)
+
+    def test_failed_replacement_rolls_back_feed_closure_and_checkpoint(self):
+        old = {**self.feed_copy, "id": "jobright:old", "source": "jobright", "url": "https://jobs.example/old"}
+        replacement = {**old, "id": "jobright:replacement", "url": "https://jobs.example/new"}
+        present = {"jobright": {replacement["id"]}}
+        db.upsert_jobs([old], self.feed_seen)
+        db.close_missing_feed_jobs(present, self.feed_seen, jobright_missing_grace_days=1)
+        db.refresh_feed_snapshot()
+        with db.connect() as conn:
+            checkpoint = conn.execute("""select value, updated_at from public.state_docs
+                                         where name = 'missing-feed:jobright'""").fetchone()
+            self.assertEqual(checkpoint[0]["missing"], {old["id"]: self.feed_seen.timestamp()})
+            conn.execute("""alter table public.jobs add constraint reject_replacement
+                            check (id <> 'jobright:replacement')""")
+
+        scan = watcher.DiscoveredJobs([replacement], {}, feed_present_ids=present)
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text",
+                          return_value='{"companies":[],"jobright":{"missing_grace_days":1}}'), \
+             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(pipeline.time, "time", return_value=self.board_seen.timestamp() + 1), \
+             patch.object(db, "refresh_feed_snapshot", wraps=db.refresh_feed_snapshot) as refresh, \
+             redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(pipeline.main(), 1)
+        self.assertIn("reject_replacement", stderr.getvalue())
+        refresh.assert_called_once_with()
+
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select id, closed_at from public.jobs where source = 'jobright'").fetchall(),
+                             [(old["id"], None)])
+            self.assertEqual(conn.execute("""select value, updated_at from public.state_docs
+                                             where name = 'missing-feed:jobright'""").fetchone(), checkpoint)
+            self.assertEqual(conn.execute("select id from public.feed_jobs where source = 'jobright'").fetchall(),
+                             [(old["id"],)])
+
+    def test_expired_board_does_not_match_shortlink(self):
+        for closed in (False, True):
+            with self.subTest(closed=closed):
+                with psycopg.connect(TEST_URL, autocommit=True) as conn:
+                    conn.execute("delete from public.jobs where id = %s", (self.feed_copy["id"],))
+                    conn.execute("update public.jobs set first_seen = %s, last_seen = %s, closed_at = %s where id = %s", (self.feed_seen - timedelta(days=60), self.feed_seen - timedelta(days=45), self.feed_seen - timedelta(days=40) if closed else None, self.board_copy["id"]))
+                vansh = {**self.feed_copy, "id": "vanshb03:short", "source": "vanshb03", "url": "https://go.vansh.nyc/1Im"}
+                db.upsert_jobs([vansh], self.feed_seen)
+                rows = self.anon_rows("select id, first_seen, member_identities from public.feed_jobs where title = 'SWE Intern'")
+                short = next(row for row in rows if row[0] == vansh["id"])
+                self.assertEqual(short[1:], (self.feed_seen, [job_identity(vansh)]))
+                self.assertEqual(len(rows), 1 if closed else 2)
+
+    def test_fuzzy_last_seen_ignores_closed_copies(self):
+        vansh = {**self.feed_copy, "id": "vanshb03:short", "source": "vanshb03", "url": "https://go.vansh.nyc/1Im"}
+        db.upsert_jobs([vansh], self.board_seen + timedelta(hours=1))
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now(), last_seen = now() where id = %s", (self.feed_copy["id"],))
+        rows = self.anon_rows("select last_seen from public.feed_jobs where id = %s", (self.board_copy["id"],))
+        self.assertEqual(rows, [(self.board_seen + timedelta(hours=1),)])
+
+    def test_expired_candidate_does_not_make_live_match_ambiguous(self):
+        expired = {**self.board_copy, "id": "greenhouse:acme:124", "url": "https://boards.greenhouse.io/acme/jobs/124"}
+        vansh = {**self.feed_copy, "id": "vanshb03:short", "source": "vanshb03", "url": "https://go.vansh.nyc/1Im"}
+        db.upsert_jobs([expired], self.feed_seen - timedelta(days=45))
+        db.upsert_jobs([vansh], self.feed_seen)
+        rows = self.anon_rows("select id, member_identities from public.feed_jobs where title = 'SWE Intern'")
+        board = next(row for row in rows if row[0] == self.board_copy["id"])
+        self.assertIn(job_identity(vansh), board[1])
+        self.assertEqual(len(rows), 2)
+
+    def test_matched_members_include_shortlink(self):
+        vansh = {**self.feed_copy, "id": "vanshb03:short", "source": "vanshb03", "url": "https://go.vansh.nyc/1Im"}
+        db.upsert_jobs([vansh], self.feed_seen)
+        rows = self.anon_rows("select identity, member_identities from public.feed_jobs where id = %s", (self.board_copy["id"],))
+        self.assertEqual(set(rows[0][1]), {job_identity(vansh), job_identity(self.board_copy)})
 
     def test_feed_plan_has_no_per_row_job_or_cte_aggregate_subplans(self):
         # No timing threshold: CI hardware varies. A correlated scan over jobs
@@ -97,6 +188,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         viewer = "00000000-0000-0000-0000-00000000000a"
         other = "00000000-0000-0000-0000-00000000000b"
         original = self.feed_copy["id"]
+        db.refresh_feed_snapshot()
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("insert into auth.users (id, email) values (%s, 'a@example.test'), (%s, 'b@example.test')",
                          (viewer, other))

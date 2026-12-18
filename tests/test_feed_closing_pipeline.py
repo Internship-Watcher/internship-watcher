@@ -1,6 +1,8 @@
+from contextlib import contextmanager, redirect_stderr
+from io import StringIO
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pipeline
 import watcher
@@ -76,6 +78,8 @@ class FeedClosingPipelineTests(unittest.TestCase):
              patch.object(pipeline.state_db, "load_health", return_value={}), \
              patch.object(pipeline.state_db, "save_health"), \
              patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, "connect"), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, "upsert_jobs", return_value=set()), \
              patch.object(pipeline.db, "close_missing_jobs"), \
              patch.object(pipeline.db, "close_missing_feed_jobs", create=True) as close:
@@ -182,3 +186,65 @@ class RawFeedPresenceTests(unittest.TestCase):
              patch.object(watcher, "JOBRIGHT_MIN_ROWS_PER_REPO", 1):
             result = watcher.discover(cfg)
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
+
+class FeedSnapshotTests(unittest.TestCase):
+    def test_default_config_uses_30_day_dedup_window(self):
+        from pathlib import Path
+        self.assertEqual(json.loads(Path("config.json").read_text())["dedup_days"], 30)
+
+    @contextmanager
+    def pipeline_calls(self, cfg=None):
+        if cfg is None:
+            cfg = {"companies": []}
+        scan = watcher.DiscoveredJobs([], {}, set())
+        scan.workday_checks = {"workday:board:job": "removed"}
+        scan.workday_checked_at = 1
+        calls = MagicMock()
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
+             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.object(pipeline.state_db, "load_health", return_value={}), patch.object(pipeline.state_db, "save_health"), \
+             patch.object(pipeline.db, "sync_default_top_companies", calls.companies), \
+             patch.object(pipeline.db, "connect", calls.transaction), \
+             patch.object(pipeline.db, "upsert_jobs", calls.upsert), \
+             patch.object(pipeline.db, "close_missing_feed_jobs", calls.feed), \
+             patch.object(pipeline.db, "close_missing_jobs", calls.board), \
+             patch.object(pipeline.db, "close_confirmed_workday_jobs", calls.workday), \
+             patch.object(pipeline.db, "refresh_feed_snapshot", calls.refresh), \
+             patch.object(pipeline.db, "read_data_summary", return_value={"open_jobs": 0}), \
+             patch.object(pipeline, "publish_monitor_health", return_value=True):
+            calls.upsert.return_value = set()
+            yield calls
+
+    def test_feed_closure_and_upsert_share_a_transaction_before_board_closures_and_refresh(self):
+        with self.pipeline_calls() as calls:
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual([call[0] for call in calls.mock_calls],
+                             ["companies", "transaction", "transaction().__enter__", "feed", "upsert",
+                              "transaction().__exit__", "board", "workday", "refresh"])
+            connection = calls.transaction.return_value.__enter__.return_value
+            self.assertIs(calls.feed.call_args.kwargs["conn"], connection)
+            self.assertIs(calls.upsert.call_args.kwargs["conn"], connection)
+
+    def test_refresh_failure_fails_the_sync(self):
+        with self.pipeline_calls() as calls, redirect_stderr(StringIO()) as stderr:
+            calls.refresh.side_effect = RuntimeError("refresh failed")
+            self.assertEqual(pipeline.main(), 1)
+            self.assertIn("refresh failed", stderr.getvalue())
+
+    def test_refresh_attempted_after_first_or_later_write_fails(self):
+        for write in ("companies", "workday"):
+            with self.subTest(write=write), self.pipeline_calls() as calls, redirect_stderr(StringIO()) as stderr:
+                getattr(calls, write).side_effect = RuntimeError("write failed")
+                calls.refresh.side_effect = RuntimeError("refresh failed")
+                self.assertEqual(pipeline.main(), 1)
+                calls.refresh.assert_called_once_with()
+                self.assertIn("write failed", stderr.getvalue())
+                self.assertIn("refresh failed", stderr.getvalue())
+
+    def test_failed_read_before_first_write_skips_refresh(self):
+        with self.pipeline_calls({"companies": [], "vanshb03": {"enabled": True}}) as calls, \
+             patch.object(pipeline.state_db, "load_shortlinks", side_effect=RuntimeError("read failed")), \
+             redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(pipeline.main(), 1)
+            calls.refresh.assert_not_called()
+            self.assertIn("read failed", stderr.getvalue())

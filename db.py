@@ -1,4 +1,5 @@
 """Database writes for discovered jobs and the repository default company list."""
+from contextlib import nullcontext
 import os
 from datetime import datetime, timezone
 
@@ -23,6 +24,11 @@ def _timestamp(value):
     return value
 
 
+def refresh_feed_snapshot():
+    with connect() as conn:
+        conn.execute("select public.refresh_feed_snapshot()")
+
+
 def sync_default_top_companies(cfg):
     # "top": false wins over company_keywords: such companies are collected, not default-top.
     names = default_top_names(cfg)
@@ -35,8 +41,8 @@ def sync_default_top_companies(cfg):
             )
 
 
-def upsert_jobs(jobs, now):
-    """Upsert jobs in bounded batches and return IDs inserted this run."""
+def upsert_jobs(jobs, now, *, conn=None):
+    """Upsert in batches and return new IDs. The caller owns a supplied connection."""
     now = _timestamp(now)
     rows_by_id = {}
     for job in jobs:
@@ -89,7 +95,7 @@ def upsert_jobs(jobs, now):
            or public.jobs.last_seen <= excluded.last_seen - interval '1 hour'
         returning id, (xmax = 0) as inserted""")
     inserted_ids = set()
-    with connect() as conn:
+    with (connect() if conn is None else nullcontext(conn)) as conn:
         for start in range(0, len(rows), batch_size):
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
@@ -191,14 +197,14 @@ MISSING_GRACE_SECONDS = 24 * 60 * 60
 
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
-                            title_excluded_ids=None):
-    """Close explicit removals or absences confirmed after the source grace period."""
+                            title_excluded_ids=None, *, conn=None):
+    """Close removals and confirmed absences. The caller owns a supplied connection."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     if not sources:
         return
     now = _timestamp(now)
     stamp = now.timestamp()
-    with connect() as conn:
+    with (connect() if conn is None else nullcontext(conn)) as conn:
         for source in sorted(sources):
             present = feed_seen_ids[source]
             inactive = (feed_inactive_ids or {}).get(source, set())
@@ -249,16 +255,15 @@ SITE_WINDOW_DAYS = 45
 def read_data_summary(now):
     """Three cheap job-data numbers for the alert Worker; any failed read is None.
 
-    - open_jobs: open rows first seen within the site's window (a range over
-      jobs_first_seen_idx, not a full scan), i.e. roughly what the site can show;
-    - newest_first_seen: max(first_seen), read from the same index;
+    - open_jobs: visible feed groups last seen within the site's window;
+    - newest_first_seen: max(jobs.first_seen), read from jobs_first_seen_idx;
     - postings_snapshot_at: the one posting_snapshot row's generated_ms, in seconds.
     Never raises: these checks must not fail a pipeline run.
     """
     summary = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
     reads = {
-        "open_jobs": ("""select count(*) from public.jobs
-                         where first_seen >= %s - make_interval(days => %s) and closed_at is null""",
+        "open_jobs": ("""select count(*) from public.feed_jobs
+                         where last_seen >= %s - make_interval(days => %s)""",
                       (_timestamp(now), SITE_WINDOW_DAYS), int),
         "newest_first_seen": ("select max(first_seen) from public.jobs", None, lambda v: v.timestamp()),
         "postings_snapshot_at": ("select generated_ms from public.posting_snapshot where id",
