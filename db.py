@@ -226,6 +226,12 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                 continue
 
             present = present - (title_excluded_ids or {}).get(source, set())
+            if present:
+                conn.execute("""update public.jobs set last_seen = %s
+                                where source = %s and id = any(%s::text[])
+                                  and closed_at is null
+                                  and last_seen <= %s - interval '1 hour'""",
+                             (now, source, list(present), now))
             grace = jobright_missing_grace_days * 86400 if source == "jobright" else MISSING_GRACE_SECONDS
             pending = {}
             close = []

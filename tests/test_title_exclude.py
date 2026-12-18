@@ -23,6 +23,14 @@ class TitleExcludeTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertFalse(any(p.search(title) for p in patterns))
 
+    def test_pharmacy_intern_titles(self):
+        cfg = json.loads(Path('config.json').read_text())
+        for title in ('Pharmacy Intern', '(CAN) Pharmacy Intern', 'Pharmacy Grad Intern (Hrly)'):
+            with self.subTest(title=title):
+                self.assertFalse(watcher.matches(title, cfg['include_keywords'], cfg['exclude_keywords']))
+        self.assertTrue(watcher.matches('2027 Data Analytics Intern, Specialty Pharmacy (Undergraduate)',
+                                        cfg['include_keywords'], cfg['exclude_keywords']))
+
     def test_validation(self):
         for value in ('retail', [2], ['[']):
             with self.subTest(value=value), self.assertRaises(ValueError):
