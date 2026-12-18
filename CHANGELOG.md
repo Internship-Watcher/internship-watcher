@@ -2,73 +2,73 @@
 
 All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-The repository has never been tagged. The owner picks the version when merging: treat current `main` as `1.0.0`, and this branch as `1.1.0` (new features, existing `config.json` keys unchanged). Entries stay under Unreleased until then.
+1.0.0 is `main` as it stood before the 1.1.0 release; it was never tagged. Record new changes under Unreleased; the owner picks the version and tags a release.
 
 For semver here, a major bump means a breaking change to `config.json`, the state file formats, or the workflow's required secrets. A minor bump adds a feature or source. A patch is a fix with no new config.
 
 ## [Unreleased]
 
-- Site: the feed includes roles first seen more than 45 days ago that are still open (the default window uses the last time an open copy was seen; "posted within" filters, new-job counts and first-seen labels still use the first sighting), stays newest-first across pages, and loads from a snapshot built once per pipeline run instead of regrouping all history on every request.
+### Fixed
 
-- Site: a vansh shortlink and a board listing count as one role only when each was live within 30 days of the other's first sighting, so an old match no longer hides a new opening or gives it an old date.
+- Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.
+- Exclude pharmacy intern and pharmacy grad intern listings while retaining technical roles in pharmacy.
 
-- Site: tracker entries follow a role across its copies. A role saved under its shortlink stays saved after it merges with the board listing, saving from two tabs reuses the existing entry and shows its stored status, and recommendations skip roles already tracked.
+## [1.1.0] - 2026-12-18
 
-- Pipeline: feed closures and their replacement listings commit in one transaction; the public feed snapshot is refreshed after every run that wrote to the database (a failed refresh fails the run); the job-data alert counts the same open roles the site shows.
+Rollout: apply migrations `20261214000500_vansh_feed_dedup.sql` and `20261215000100_site_analytics.sql`, then `20261218000000_feed_snapshot.sql` immediately before this reaches `main`. No new config key or secret.
 
-- Database: migration `20261218000000_feed_snapshot.sql` adds the `feed_jobs_snapshot` materialized view, `refresh_feed_snapshot()` and `save_job()`, and turns `feed_jobs` into a view over the snapshot (new columns `last_seen`, `member_identities`). Apply it immediately before this code reaches `main`, after confirming the pipeline's `DATABASE_URL` role can execute `public.refresh_feed_snapshot()`. No new config key or secret.
-
-- Pinger: verify missing stuck run attempts before resolving their alerts.
-
-- Pinger: use the latest successful completion for status, freshness and recovery.
-
-- Pinger: cancel an undelivered recovery when the incident recurs.
-
-- Quarantine malformed listings without interrupting healthy sources.
-
-- Count explicit inactive feed listings when checking snapshot coverage.
-
-- Prevent incomplete Workday results from closing absent jobs.
-
-- Restore a database feed test hidden by a duplicate method name.
-
-- Site: declare `@eslint/eslintrc` as a dev dependency (the ESLint config imports it directly; it was only available transitively).
-
-- Fix: tracker history no longer drops events when a page of roles has more than 500 of them; events are read in pages ordered by time then ID.
-
-- Fix: `/api/collect` is limited per client address (Vercel `x-forwarded-for` first hop, then `x-real-ip`; 120 requests a minute per server instance) before the body is parsed or Supabase is called, answers 429 when over quota and 413 for bodies over 2 KB. The SQL per-visitor guard is unchanged. The limiter is per instance, not a global quota.
-- Fix: analytics records only known page templates (`/`, `/tracker`, `/settings`, `/status`, `/analytics`, `/login`); any other path is stored as `/other`, so emails or tokens in a URL path are never persisted.
-
-- Fix: unsaving a role from the feed no longer deletes tracker notes or application details. The delete only runs for the exact row version the feed saw and only while the row has no notes, applied date or follow-up date; otherwise it is refused with a message to remove the role from the tracker.
-
-- Fix: tracker posting status and filters consider all copies of the same job identity.
-
-- Fix: public status shows a stuck older run as degraded ("Run exceeded its deadline") and orders the last outcome by completion; analytics no longer counts the site as its own referrer and shows session metrics as no data for a window with no visits.
-
-- Correct analytics bounce rates, inactivity sessions and deduplicated 45-day open feed totals. Label visitor-days and raw discoveries explicitly. Require a server-only analytics writer. Refresh visible status tabs and preserve the last completed result during normal workflow queues.
-
-- Fix: analytics charts keep quiet hours and days as zero bars in time order.
-
-- Fix job-data alerts so zero, an unavailable maximum, or an aged-out peak cannot falsely resolve a drop; recovery requires two verified checks against the retained reference. Malformed hourly history is discarded safely, and the website workflow is named **Website checks**.
+### Added
 
 - Job data checks: the pipeline's health summary now carries open jobs (site window), a rolling 24 h maximum, the newest first-seen time and the website postings snapshot time. The alert Worker posts **Job data** incidents to Discord `#alerts` when open jobs are 0 or fall by more than half in 24 h, nothing new is first seen in 24 h, or the postings snapshot is over 36 h old. Failed reads are reported as unknown and never fail the run. No migration or new secret. Deploy the pipeline before the Worker.
-- Pinger: Discord `#alerts` messages read plainly: friendly names (Pipeline, Website postings refresh, Discord bot (legacy), Job sources, Alert Worker config), plain-English reasons, and `🔴 Problem:` / `⏰ Still failing:` / `✅ Resolved:` prefixes with how long a problem has lasted. Run links, embed suppression, the 1950-character cap and `/status.json` are unchanged; alerts queued before the update still deliver.
-- Reduce database round trips when confirming missing company-board jobs by batching board closure operations.
-
 - Site: the tracker marks saved roles whose posting has closed with a "Posting closed" badge (the link still works), adds an All / Open / Closed postings filter, and the CSV export gains a `postingClosed` column.
 - Add privacy-conscious page-view collection and owner-only site and product analytics.
 - Site: public `/status` page (reads the pinger's `status.json`, or `STATUS_JSON_URL`; calm fallback when unavailable) and owner-only `/analytics` page (traffic cards with change vs the previous window, bar chart, tabbed breakdowns, hour/weekday heatmap, product metrics) with a footer link to Status. `/analytics` needs the analytics migration and owner rows in `site_owners`.
-
-- Exclude configured non-tech job titles across sources, close existing matches through source-specific rules, and avoid assigning a tech category to titles without a technical signal.
-
-- Company-board jobs now close only after a second successful scan confirms they have been missing for at least 24 hours.
-- Fix: companies marked `"top": false` no longer leak into the default top-company list (and the site export's `top` flag) when they also match `simplify.company_keywords` (e.g. Rockwell Automation, Motorola, Sierra Nevada). Coverage is unchanged: their postings are still collected.
-- Site: the search watch now backs off on HTTP 429 (honoring `Retry-After`, bounded to 5 s–10 min) instead of retrying right away or showing an error; job details hide "First seen" when the date is missing or invalid instead of throwing.
 - The pinger exposes a public, safe status feed, dispatches website postings every 12 hours, and labels recovery alerts as resolved.
 - Close Jobright listings after 30 days absent from complete rolling-window snapshots; configure the delay with `jobright.missing_grace_days`. Invalid or unexpectedly small snapshots cannot trigger closure, and reappearance resets the timer.
-
-- Docs: `laptop/README.md` now explains the Supabase-only Workday path (data flow, detail checks, debugging flags, troubleshooting).
 - Resolve vanshb03 shortlinks to canonical job identities with a bounded, paced HEAD/GET resolver and a durable private `state_docs` cache. Backfill the website’s 45-day window without changing IDs, history, timestamps, or closure state; failures retain the existing conservative fuzzy fallback. The feed view aggregates identity/group metadata once instead of rescanning it per output row. Apply `20261214000500_vansh_feed_dedup.sql` after the existing migrations for that fallback; no new table, dependency, or secret is required.
+- Database: migration `20261218000000_feed_snapshot.sql` adds the `feed_jobs_snapshot` materialized view, `refresh_feed_snapshot()` and `save_job()`, and turns `feed_jobs` into a view over the snapshot (new columns `last_seen`, `member_identities`). Apply it immediately before this code reaches `main`, after confirming the pipeline's `DATABASE_URL` role can execute `public.refresh_feed_snapshot()`. No new config key or secret.
+
+### Changed
+
+- Analytics counts open feed jobs by last sighting, matching the website’s 45-day window. New discoveries still use the first sighting.
+- Site: the feed includes roles first seen more than 45 days ago that are still open (the default window uses the last time an open copy was seen; "posted within" filters, new-job counts and first-seen labels still use the first sighting), stays newest-first across pages, and loads from a snapshot built once per pipeline run instead of regrouping all history on every request.
+- Pipeline: feed closures and their replacement listings commit in one transaction; the public feed snapshot is refreshed after every run that wrote to the database (a failed refresh fails the run); the job-data alert counts the same open roles the site shows.
+- Quarantine malformed listings without interrupting healthy sources.
+- Site: declare `@eslint/eslintrc` as a dev dependency (the ESLint config imports it directly; it was only available transitively).
+- Pinger: Discord `#alerts` messages read plainly: friendly names (Pipeline, Website postings refresh, Discord bot (legacy), Job sources, Alert Worker config), plain-English reasons, and `🔴 Problem:` / `⏰ Still failing:` / `✅ Resolved:` prefixes with how long a problem has lasted. Run links, embed suppression, the 1950-character cap and `/status.json` are unchanged; alerts queued before the update still deliver.
+- Reduce database round trips when confirming missing company-board jobs by batching board closure operations.
+- Exclude configured non-tech job titles across sources, close existing matches through source-specific rules, and avoid assigning a tech category to titles without a technical signal.
+- Company-board jobs now close only after a second successful scan confirms they have been missing for at least 24 hours.
+- Site: the search watch now backs off on HTTP 429 (honoring `Retry-After`, bounded to 5 s–10 min) instead of retrying right away or showing an error; job details hide "First seen" when the date is missing or invalid instead of throwing.
+- Docs: `laptop/README.md` now explains the Supabase-only Workday path (data flow, detail checks, debugging flags, troubleshooting).
+- The alert Worker supports an optional independent healthchecks.io heartbeat for missed ticks, Worker crashes and failed alert delivery.
+
+### Fixed
+
+- Site: a vansh shortlink and a board listing count as one role only when each was live within 30 days of the other's first sighting, so an old match no longer hides a new opening or gives it an old date.
+- Site: tracker entries follow a role across its copies. A role saved under its shortlink stays saved after it merges with the board listing, saving from two tabs reuses the existing entry and shows its stored status, and recommendations skip roles already tracked.
+- Pinger: verify missing stuck run attempts before resolving their alerts.
+- Pinger: use the latest successful completion for status, freshness and recovery.
+- Pinger: cancel an undelivered recovery when the incident recurs.
+- Count explicit inactive feed listings when checking snapshot coverage.
+- Prevent incomplete Workday results from closing absent jobs.
+- Restore a database feed test hidden by a duplicate method name.
+- Fix: tracker history no longer drops events when a page of roles has more than 500 of them; events are read in pages ordered by time then ID.
+- Fix: `/api/collect` is limited per client address (Vercel `x-forwarded-for` first hop, then `x-real-ip`; 120 requests a minute per server instance) before the body is parsed or Supabase is called, answers 429 when over quota and 413 for bodies over 2 KB. The SQL per-visitor guard is unchanged. The limiter is per instance, not a global quota.
+- Fix: analytics records only known page templates (`/`, `/tracker`, `/settings`, `/status`, `/analytics`, `/login`); any other path is stored as `/other`, so emails or tokens in a URL path are never persisted.
+- Fix: unsaving a role from the feed no longer deletes tracker notes or application details. The delete only runs for the exact row version the feed saw and only while the row has no notes, applied date or follow-up date; otherwise it is refused with a message to remove the role from the tracker.
+- Fix: tracker posting status and filters consider all copies of the same job identity.
+- Fix: public status shows a stuck older run as degraded ("Run exceeded its deadline") and orders the last outcome by completion; analytics no longer counts the site as its own referrer and shows session metrics as no data for a window with no visits.
+- Correct analytics bounce rates, inactivity sessions and deduplicated 45-day open feed totals. Label visitor-days and raw discoveries explicitly. Require a server-only analytics writer. Refresh visible status tabs and preserve the last completed result during normal workflow queues.
+- Fix: analytics charts keep quiet hours and days as zero bars in time order.
+- Fix job-data alerts so zero, an unavailable maximum, or an aged-out peak cannot falsely resolve a drop; recovery requires two verified checks against the retained reference. Malformed hourly history is discarded safely, and the website workflow is named **Website checks**.
+- Fix: companies marked `"top": false` no longer leak into the default top-company list (and the site export's `top` flag) when they also match `simplify.company_keywords` (e.g. Rockwell Automation, Motorola, Sierra Nevada). Coverage is unchanged: their postings are still collected.
+
+### Removed
+
+- The `planning-docs` CI guard: `.gitignore` now keeps every top-level `*_docs/` folder untracked.
+
+## [1.0.0]
 
 - Retired Notion tracker sync, pin prompts and applied-link collection. Legacy delivery queues skip retired destinations without replaying successful alerts. Historical records and Notion employer listings are unchanged.
 - Discord alerts are compact: links no longer expand into GitHub preview cards, and the internal event ID line is gone (still kept in the Worker's state for deduplication).
@@ -86,7 +86,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Late backup schedules log warnings while dispatched workflows are healthy. Ignore only three confirmed stuck GitHub queue records, not later attempts.
 - Worker monitoring now confirms problems on the next tick, persists incidents/outbox in an `INCIDENTS` SQLite Durable Object, retries failed Discord delivery, deduplicates incidents, reminds hourly and sends one confirmed all-clear. It catches failed/cancelled runs hidden by newer successes, stuck queues/runs, disabled workflows, missing schedules, API failures and unknown timestamps. Website/test/source-doctor workflows are monitor-only defaults. Owner provisioning and a sufficient Worker subrequest budget are required.
 - Pipeline source health can be sent to authenticated Worker `POST /health` using `PIPELINE_HEALTH_URL` and `PIPELINE_HEALTH_TOKEN` (optional for local runs). Individual failed/blocked sources alert after five hours; stale/missing laptop Workday results alert after next-tick confirmation without the additional 12-hour Supabase grace. Missing/stale health is explicit and never clears existing outages; no database credentials or private health artifacts are exposed. See `internship-pinger/README.md` for rollout.
-- The alert Worker supports an optional independent healthchecks.io heartbeat for missed ticks, Worker crashes and failed alert delivery.
+- The alert Worker supports an optional independent healthchecks.io heartbeat for missed ticks, failed checks and failed alert delivery.
 
 - Board and feed fetches now honor `Retry-After` (capped at 30 seconds) on HTTP 429 and 503 instead of retrying after a fixed 1–2 seconds.
 - The repository moved to `Internship-Watcher/internship-watcher`. The alert Worker's default targets, its README, the laptop setup steps and `CLAUDE.md` now use the new name. GitHub redirects the old name for web and git but not for workflow dispatches, so a deployed Worker must also have its `TARGETS` updated.
