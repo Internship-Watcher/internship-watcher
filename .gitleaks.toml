@@ -1,0 +1,20 @@
+# Allowlists match the detected secret itself (regexTarget = "secret"), never the whole line,
+# so a real secret on the same line as an allowed value is still flagged.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Supabase publishable (anon) client key in site/.env.example; intentionally public and RLS-enforced (not a service_role secret)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^site/\.env\.example$''']
+regexes = ['''^sb_publishable_[A-Za-z0-9_-]+$''']
+regexTarget = "secret"
+
+[[allowlists]]
+description = "Synthetic Discord user ID test fixture (111222333444555666) in supabase/tests/rls_test.sql."
+targetRules = ["discord-client-id"]
+condition = "AND"
+paths = ['''^supabase/tests/rls_test\.sql$''']
+regexes = ['''^111222333444555666$''']
+regexTarget = "secret"
