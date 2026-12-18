@@ -38,9 +38,9 @@ class ReadDataSummaryTests(unittest.TestCase):
         # Each read stands alone: one failure must not abort the others' transaction.
         self.assertTrue(conn.autocommit)
         queries = [c.args[0] for c in conn.execute.call_args_list]
-        # Open jobs: the site's 45-day window, range-scanned through jobs_first_seen_idx.
-        self.assertIn("closed_at is null", queries[0])
-        self.assertIn("first_seen >=", queries[0])
+        # The activity window and deduplicated rows match the site's public feed.
+        self.assertIn("from public.feed_jobs", queries[0])
+        self.assertIn("last_seen >=", queries[0])
         self.assertEqual(conn.execute.call_args_list[0].args[1][1], 45)
         self.assertIn("max(first_seen)", queries[1])
         self.assertIn("posting_snapshot", queries[2])
@@ -97,6 +97,8 @@ class PipelineDataSummaryTests(unittest.TestCase):
              patch.object(pipeline.state_db, "load_health", return_value=previous), \
              patch.object(pipeline.state_db, "save_health") as save, \
              patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, "connect"), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, "close_missing_feed_jobs"), \
              patch.object(pipeline.db, "upsert_jobs", return_value=[]), \
              patch.object(pipeline.db, "close_missing_jobs"), \

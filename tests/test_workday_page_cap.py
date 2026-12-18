@@ -42,7 +42,7 @@ class WorkdayPageCapTests(unittest.TestCase):
                 else:
                     data = None
                 open_ids = {past_cap}
-                def upsert(jobs, now):
+                def upsert(jobs, now, *, conn):
                     open_ids.update(job['id'] for job in jobs)
                     return set()
                 def close(sources, seen, now):
@@ -52,6 +52,8 @@ class WorkdayPageCapTests(unittest.TestCase):
                      patch.object(pipeline.state_db, 'load_health', return_value={}), \
                      patch.object(pipeline.state_db, 'save_health') as save, \
                      patch.object(pipeline.db, 'sync_default_top_companies'), \
+                     patch.object(pipeline.db, 'connect'), \
+                     patch.object(pipeline.db, 'refresh_feed_snapshot'), \
                      patch.object(pipeline.db, 'upsert_jobs', side_effect=upsert), \
                      patch.object(pipeline.db, 'close_missing_jobs', side_effect=close), \
                      patch.object(workday_results, 'read_results_db', return_value=data), \
@@ -97,6 +99,8 @@ class WorkdayPageCapTests(unittest.TestCase):
                      patch.object(pipeline.state_db, 'load_health', return_value={}), \
                      patch.object(pipeline.state_db, 'save_health'), \
                      patch.object(pipeline.db, 'sync_default_top_companies'), \
+                     patch.object(pipeline.db, 'connect'), \
+                     patch.object(pipeline.db, 'refresh_feed_snapshot'), \
                      patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
                      patch.object(pipeline.db, 'close_missing_jobs') as close, \
                      patch.object(watcher.requests, 'post', side_effect=responses), \
@@ -110,6 +114,8 @@ class WorkdayPageCapTests(unittest.TestCase):
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
              patch.object(pipeline.state_db, 'save_health') as save, \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
              patch.object(pipeline.db, 'close_missing_jobs') as close, \
              patch.object(watcher.requests, 'post', return_value=response):
@@ -142,6 +148,8 @@ class WorkdayPageCapTests(unittest.TestCase):
                      patch.object(pipeline.state_db, 'load_health', side_effect=lambda: dict(state)), \
                      patch.object(pipeline.state_db, 'save_health', side_effect=save_health), \
                      patch.object(pipeline.db, 'sync_default_top_companies'), \
+                     patch.object(pipeline.db, 'connect'), \
+                     patch.object(pipeline.db, 'refresh_feed_snapshot'), \
                      patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
                      patch.object(pipeline.db, 'close_missing_jobs') as close, \
                      patch.object(workday_results, 'read_results_db', side_effect=load_results), \

@@ -12,12 +12,12 @@ export function feedAlternatives(
   if (filters.posted !== "45d") {
     const wider = selectFeed(jobs, { ...filters, posted: "45d" }, context).jobs;
     if (wider.length) {
-      // Results are newest first. Offer the shortest window with a match.
-      const newest = Date.parse(wider[0].first_seen);
-      const posted = POSTED_OPTIONS.find(key => newest >= context.now - POSTED[key]);
+      // Short windows use first sighting; the default window uses activity.
+      const newest = wider.reduce((latest, job) => Math.max(latest, Date.parse(job.first_seen)), -Infinity);
+      const posted = POSTED_OPTIONS.find(key => key === "45d" || newest >= context.now - POSTED[key]);
       if (posted) {
         const cutoff = context.now - POSTED[posted];
-        const count = wider.filter(job => Date.parse(job.first_seen) >= cutoff).length;
+        const count = posted === "45d" ? wider.length : wider.filter(job => Date.parse(job.first_seen) >= cutoff).length;
         choices.push({ href: feedHref(filters, { posted }), label: `Search the ${POSTED_LABEL[posted]}`, count });
       }
     }

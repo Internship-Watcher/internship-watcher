@@ -85,6 +85,8 @@ def main():
     }
     now = time.time()
 
+    write_attempted = False
+    sync_failed = False
     try:
         if cfg.get("vanshb03", {}).get("enabled", False):
             cache = state_db.load_shortlinks()
@@ -96,16 +98,20 @@ def main():
             shortlinks.resolve_jobs([*all_jobs, *stored_jobs], cache)
             if cache != previous_cache:
                 # Save before job writes: retries reuse successful resolutions.
+                write_attempted = True
                 state_db.save_shortlinks(cache)
+            write_attempted = True
             db.update_resolved_job_urls(stored_jobs, original_urls)
+        write_attempted = True
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
-        # Count prior open rows before upserting the current snapshot.
-        db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
-                                   jobright_missing_grace_days=cfg.get("jobright", {}).get(
-                                       "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
-                                   title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}))
-        new_ids = db.upsert_jobs(all_jobs, now)
+        # Count prior open rows first and commit their closures with the new listings.
+        with db.connect() as conn:
+            db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
+                                       jobright_missing_grace_days=cfg.get("jobright", {}).get(
+                                           "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
+                                       title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}), conn=conn)
+            new_ids = db.upsert_jobs(all_jobs, now, conn=conn)
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {
             source for source in boards
@@ -130,6 +136,16 @@ def main():
             db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, all_jobs.workday_checked_at)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        sync_failed = True
+    finally:
+        # An earlier transaction may have committed before a later failure.
+        if write_attempted:
+            try:
+                db.refresh_feed_snapshot()
+            except Exception as exc:
+                print(f"Feed snapshot refresh failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                sync_failed = True
+    if sync_failed:
         return 1
 
     # Cheap reads after this run's writes; a failure is reported as unknown, never fatal.

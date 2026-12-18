@@ -79,7 +79,8 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
 
   const scored: Scored[] = [];
   for (const job of candidates) {
-    if (profile.tracked.has(job.identity) || profile.dismissed?.has(job.identity)) continue;
+    if (profile.tracked.has(job.identity) || job.member_identities.some(identity => profile.tracked.has(identity))
+        || profile.dismissed?.has(job.identity)) continue;
     const title = job.title ?? "";
     if (firstMatch(excluded, title)) continue;
 

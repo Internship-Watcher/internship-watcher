@@ -28,7 +28,7 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
   const { jobs, counts, companyCounts, digest } = selectFeed(snapshot.jobs, filters, context);
   const alternatives = !after && !jobs.length ? feedAlternatives(counts, snapshot.jobs, filters, context) : [];
   const { items, hasMore } = pageWindow(jobs, PAGE_SIZE, after);
-  const tracking = await fetchTracking(db, userId, items.map(job => job.identity));
+  const tracking = await fetchTracking(db, userId, items);
   const rows: FeedRow[] = items.map(job => ({
     id: job.id, company: job.company, title: job.title, location: job.location, url: job.url,
     source: job.source, terms: job.terms ?? [], category: job.category, firstSeen: job.first_seen,
@@ -60,7 +60,7 @@ export async function feedPage(db: DB, filters: FeedFilters, userId: string | nu
   if (dismissed) profile.dismissed = dismissed;
   profile.topCompanies = topCompanies;
   if (!hasPreferences(profile)) return { ...empty, state: "setup" as const };
-  const rows = await shortlist(filters, { now, closed, topCompanies, listings: index?.jobs }, profile);
+  const rows = await shortlist(filters, { now, closed, topCompanies, listings: index?.jobs }, profile, db, userId);
   return { ...empty, rows, coverage: coverage(index), topCompanies, topOnly: profile.preferences.only_top_companies,
     state: rows.length ? "ready" as const : "empty" as const };
 }

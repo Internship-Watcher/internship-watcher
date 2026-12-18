@@ -11,6 +11,7 @@ const filters = { ...DEFAULT_FILTERS, top: true, posted: "1h" as const, q: "swe"
 function job(id: string, hours: number, patch: Partial<Candidate> = {}): Candidate {
   return { id, identity: id, title: "Software Intern", company: "Acme", terms: [], category: "SWE",
     url: "https://example.test/", location: "Remote", source: "test",
+    last_seen: new Date(now - hours * 3600000).toISOString(), member_identities: [id],
     first_seen: new Date(now - hours * 3600000).toISOString(), ...patch };
 }
 
