@@ -52,7 +52,7 @@ export type Database = {
     Functions: {
       save_job: {
         Args: { p_job_id: string; p_status: string };
-        Returns: { job_id: string; updated_at: string }[];
+        Returns: { job_id: string; updated_at: string; status: string }[];
       };
       top_jobs: {
         Args: { p_days: number; p_limit: number; p_offset: number; p_query: string | null; p_term: string | null; p_location: string | null; p_source: string | null };

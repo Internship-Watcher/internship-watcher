@@ -97,6 +97,7 @@ select distinct on (j.group_identity)
 create unique index feed_jobs_snapshot_id_idx on public.feed_jobs_snapshot (id);
 create index feed_jobs_snapshot_last_seen_idx on public.feed_jobs_snapshot (last_seen desc, id);
 create index feed_jobs_snapshot_first_seen_idx on public.feed_jobs_snapshot (first_seen desc, id);
+create index feed_jobs_snapshot_members_idx on public.feed_jobs_snapshot using gin (member_identities);
 revoke all on public.feed_jobs_snapshot from public, anon, authenticated;
 grant select on public.feed_jobs_snapshot to anon, authenticated;
 
@@ -114,7 +115,7 @@ revoke all on function public.refresh_feed_snapshot() from public, anon, authent
 grant execute on function public.refresh_feed_snapshot() to service_role;
 
 create function public.save_job(p_job_id text, p_status text)
-returns table (job_id text, updated_at timestamptz)
+returns table (job_id text, updated_at timestamptz, status text)
 language plpgsql security invoker set search_path = '' as $$
 declare
   caller_id uuid := auth.uid();
@@ -138,7 +139,7 @@ begin
     from public.feed_jobs_snapshot f where f.member_identities @> array[requested_identity];
 
   return query
-    select u.job_id, u.updated_at
+    select u.job_id, u.updated_at, u.status::text
       from public.user_jobs u join public.jobs j on j.id = u.job_id
      where u.user_id = caller_id and j.identity = any(coalesce(group_identities, array[requested_identity]))
      order by u.saved_at, u.job_id
@@ -150,7 +151,7 @@ begin
   return query
     insert into public.user_jobs as u (user_id, job_id, status)
     values (caller_id, p_job_id, p_status::public.application_status)
-    returning u.job_id, u.updated_at;
+    returning u.job_id, u.updated_at, u.status::text;
 end;
 $$;
 revoke all on function public.save_job(text, text) from public, anon, authenticated, service_role;

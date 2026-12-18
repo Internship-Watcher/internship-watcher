@@ -84,13 +84,13 @@ declare
   repeat_save record;
 begin
   select * into strict first_save from public.save_job('vanshb03:future-inclusive', 'saved');
-  assert first_save.job_id = 'vanshb03:future-inclusive' and first_save.updated_at is not null,
-    'saving a shortlink returns its ID and version';
+  assert first_save.job_id = 'vanshb03:future-inclusive' and first_save.updated_at is not null
+    and first_save.status = 'saved', 'saving a shortlink returns its ID, version, and status';
   update public.user_jobs set notes = 'My shortlink notes' where job_id = first_save.job_id
     returning updated_at into first_save.updated_at;
   select * into strict repeat_save from public.save_job('greenhouse:fixture:future-inclusive', 'applied');
-  assert repeat_save.job_id = first_save.job_id and repeat_save.updated_at = first_save.updated_at,
-    'a board save returns the original tracker row and version';
+  assert repeat_save.job_id = first_save.job_id and repeat_save.updated_at = first_save.updated_at
+    and repeat_save.status = 'saved', 'a board save returns the original ID, version, and status';
   assert (select count(*) = 1 from public.user_jobs), 'the merged group has one tracker row';
   assert (select status = 'saved' and notes = 'My shortlink notes'
             from public.user_jobs where job_id = first_save.job_id),
@@ -112,9 +112,12 @@ end $$;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000302', true);
 do $$ begin
   assert (select count(*) = 0 from public.user_jobs), 'the second user sees no first-user history';
-  assert (select job_id = 'greenhouse:fixture:future-inclusive'
+  assert (select job_id = 'greenhouse:fixture:future-inclusive' and status = 'applied'
             from public.save_job('greenhouse:fixture:future-inclusive', 'applied')),
     'the second user can save their own board record';
+  assert (select job_id = 'greenhouse:fixture:future-inclusive' and status = 'applied'
+            from public.save_job('vanshb03:future-inclusive', 'saved')),
+    'saving a member of an already-applied group returns the stored applied status';
   assert (select count(*) = 1 from public.user_jobs where status = 'applied'),
     'the second user receives their own applied status';
 end $$;
@@ -154,5 +157,13 @@ do $$ begin
     'the identity fallback still deduplicates exact copies';
 end $$;
 reset role;
+
+do $$ begin
+  assert exists (
+    select from pg_indexes
+     where schemaname = 'public' and tablename = 'feed_jobs_snapshot'
+       and indexname = 'feed_jobs_snapshot_members_idx' and indexdef like '% USING gin (member_identities)'
+  ), 'snapshot member lookups have a GIN index';
+end $$;
 
 rollback;

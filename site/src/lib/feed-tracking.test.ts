@@ -77,14 +77,15 @@ test("apply and remove target the old saved record and reject stale writes", asy
   }
 });
 
-test("new saves and applications use the tracker RPC and get the stored ID and version", async () => {
-  const record = { job_id: saved.job_id, updated_at: saved.updated_at };
+test("new saves and applications get the tracker row's stored ID, version, and status", async () => {
   for (const status of ["saved", "applied"] as const) {
+    const record = { job_id: saved.job_id, updated_at: saved.updated_at, status: status === "saved" ? "applied" : "saved" };
     const { db, requests, options } = mockDatabase(record);
     const { data, error } = await writeTracking(db, "viewer", "direct:123", false, status);
     assert.equal(error, null);
     assert.deepEqual(data, record);
     assert.equal(requests[0].pathname, "/rest/v1/rpc/save_job");
+    assert.equal(requests[0].searchParams.get("select"), "job_id,updated_at,status");
     assert.equal(options[0].method, "POST");
     assert.deepEqual(JSON.parse(String(options[0].body)), { p_job_id: "direct:123", p_status: status });
   }
