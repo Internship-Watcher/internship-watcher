@@ -33,6 +33,14 @@ class TopRoutingTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_workday_board_facets_cannot_be_combined_with_searches(self):
+        company = {"name": "Example", "ats": "workday", "tenant": "example",
+                   "site": "Careers", "host": "wd5",
+                   "workday_facets": {"type": ["intern"]},
+                   "workday_searches": [{"search_text": "intern"}]}
+        with self.assertRaisesRegex(ValueError, "workday_searches"):
+            validate_config({"companies": [company]})
+
     def test_workday_search_count_limit(self):
         company = {"name": "Example", "ats": "workday", "tenant": "example",
                    "site": "Careers", "host": "wd5"}

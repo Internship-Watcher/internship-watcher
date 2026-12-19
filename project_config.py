@@ -71,6 +71,8 @@ def validate_config(cfg):
                     raise ValueError("Workday needs valid tenant, site, and host strings")
             if "max_pages" in company and (type(company["max_pages"]) is not int or not 1 <= company["max_pages"] <= 20):
                 raise ValueError("Workday max_pages must be an integer from 1 to 20")
+            if "workday_facets" in company and "workday_searches" in company:
+                raise ValueError("workday_searches cannot be combined with workday_facets")
             if "workday_facets" in company:
                 _validate_workday_facets(company["workday_facets"], "workday_facets")
             if "workday_searches" in company:
