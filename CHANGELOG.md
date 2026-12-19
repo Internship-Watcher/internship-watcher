@@ -11,7 +11,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ### Added
 
 - Workday boards can set `workday_facets` to filter search results by facet ID and value IDs.
-- Workday boards can set `workday_searches` with search text and optional facets per search. The collector combines results by job path and applies the configured page cap to each search.
+- Workday boards can set `workday_searches`: up to five searches, each with search text and optional facets (not combined with board-level `workday_facets`). The collector combines results by job path and applies the configured page cap to each search.
 - Migration `20261218000100_jobright_check_candidates.sql` grants the laptop read access to open Jobright IDs absent from complete feed snapshots for at least a day.
 - The laptop checks up to eight missing Jobright listings per run and reports their status in the Workday handoff.
 - Add deterministic PR checks: `ruff` (`F`, `E9`), `pyright` (basic mode, non-blocking in CI), `gitleaks` (blocking with narrow allowlists), `.pre-commit-config.yaml`, `requirements-dev.txt`, and a `lint` job in `.github/workflows/test.yml`.
