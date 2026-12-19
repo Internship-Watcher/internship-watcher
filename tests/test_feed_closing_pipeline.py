@@ -4,6 +4,8 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+import psycopg
+
 import pipeline
 import watcher
 import db
@@ -219,6 +221,19 @@ class RawFeedPresenceTests(unittest.TestCase):
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
 
 class FeedSnapshotTests(unittest.TestCase):
+    def test_jobright_closure_database_error_does_not_abort_upsert(self):
+        with self.pipeline_calls() as calls, redirect_stderr(StringIO()) as stderr:
+            scan = watcher.discover.return_value
+            scan.feed_present_ids = {"jobright": set()}
+            scan.jobright_checks = {"jobright:abc": "removed"}
+            with patch.object(pipeline.db, "close_confirmed_jobright_jobs",
+                              side_effect=psycopg.OperationalError("failed")):
+                self.assertEqual(pipeline.main(), 0)
+            calls.upsert.assert_called_once()
+            connection = calls.transaction.return_value.__enter__.return_value
+            connection.transaction.assert_called_once()
+            self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+
     def test_default_config_uses_30_day_dedup_window(self):
         from pathlib import Path
         self.assertEqual(json.loads(Path("config.json").read_text())["dedup_days"], 30)
