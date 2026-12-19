@@ -42,7 +42,7 @@ def parse_fetched_at(value):
     if not isinstance(value, str) or not FETCHED_AT.fullmatch(value):
         raise ValueError('Invalid timestamp')
     try:
-        return datetime.fromisoformat(value)
+        return datetime.fromisoformat(value.replace('Z', '+00:00'))  # Z needs Python 3.11+
     except ValueError:
         raise ValueError('Invalid timestamp') from None
 
