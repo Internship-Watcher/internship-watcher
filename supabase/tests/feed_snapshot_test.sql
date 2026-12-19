@@ -29,6 +29,27 @@ do $$ begin
     'the service role refresh publishes the closure';
 end $$;
 
+insert into public.jobs (id, identity, company, title, url, source, first_seen, last_seen)
+values
+  ('simplify:smartrecruiters-copy', 'smartrecruiters:fixture:123', 'Fixture', 'Software Intern',
+   'https://jobs.smartrecruiters.com/Fixture/123-software-intern', 'simplify', now() - interval '1 day', now()),
+  ('smartrecruiters:Fixture:123', 'smartrecruiters:fixture:123', 'Fixture', 'Software Intern',
+   'https://jobs.smartrecruiters.com/Fixture/123', 'smartrecruiters', now(), now());
+
+select public.refresh_feed_snapshot();
+do $$ begin
+  assert (select id = 'smartrecruiters:Fixture:123' and source = 'smartrecruiters'
+            from public.feed_jobs where identity = 'smartrecruiters:fixture:123'),
+    'the SmartRecruiters posting outranks the earlier feed copy';
+end $$;
+
+update public.jobs set closed_at = now() where id = 'smartrecruiters:Fixture:123';
+select public.refresh_feed_snapshot();
+do $$ begin
+  assert not exists (select from public.feed_jobs where identity = 'smartrecruiters:fixture:123'),
+    'the closed SmartRecruiters posting hides the open feed copy';
+end $$;
+
 with cases (name, board_first, board_last, board_closed, short_closed) as (
   values ('past-inclusive', interval '-60 days', interval '-31 days', interval '-30 days', null::interval),
          ('past-outside', interval '-60 days', interval '-31 days', interval '-30 days -1 second', null),
