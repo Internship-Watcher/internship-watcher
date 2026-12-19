@@ -1491,7 +1491,12 @@
       "tenant": "ngc",
       "site": "Northrop_Grumman_External_Site",
       "host": "wd1",
-      "max_pages": 20
+      "max_pages": 20,
+      "workday_searches": [
+        {
+          "search_text": "internship"
+        }
+      ]
     },
     {
       "name": "General Motors",
@@ -1513,7 +1518,32 @@
       "site": "vernova_externalsite",
       "host": "wd5",
       "top": false,
-      "max_pages": 20
+      "max_pages": 20,
+      "workday_searches": [
+        {
+          "search_text": "student"
+        },
+        {
+          "search_text": "intern",
+          "facets": {
+            "workerSubType": [
+              "0235f30695e810014f5b8ff4a6f90000"
+            ]
+          }
+        },
+        {
+          "search_text": "internship",
+          "facets": {
+            "locations": [
+              "4bbb63dfb11f10016158d77d3cb80000",
+              "4bbb63dfb11f1001615d041949370000",
+              "4bbb63dfb11f1001616536c3d5f90000",
+              "4bbb63dfb11f1001616b7496c40e0000",
+              "4bbb63dfb11f1001616cbae951c00000"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "CACI",
