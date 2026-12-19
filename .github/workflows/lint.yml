@@ -43,18 +43,22 @@ jobs:
             "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .
             exit
           fi
-          # New commits only. Fall back to "everything not on main" when the base is unknown
-          # (first push of a branch: before is all zeros) or outside the shallow history.
-          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] \
-             || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main' || git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
-            range="origin/main..HEAD"
-          else
-            range="${BASE_SHA}..HEAD"
+          # New commits only: base..HEAD. If the base isn't in the shallow history, fetch everything
+          # and retry; if it still can't be found (new branch, force push), scan the full history.
+          known() { [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ] \
+                    && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; }
+          shallow="$(git rev-parse --git-dir)/shallow"
+          if ! known && [ -f "$shallow" ]; then git fetch --no-tags --unshallow origin; fi
+          if ! known; then
+            echo "Base unknown: full-history scan"
+            "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .
+            exit
           fi
+          range="${BASE_SHA}..HEAD"
           # If the range reaches the shallow boundary, part of it is missing: fetch everything.
-          if [ -f "$(git rev-parse --git-dir)/shallow" ] && git rev-list "$range" | grep -qxFf "$(git rev-parse --git-dir)/shallow"; then
+          if [ -f "$shallow" ] && git rev-list "$range" | grep -qxFf "$shallow"; then
             git fetch --no-tags --unshallow origin
           fi
           echo "Scanning $range ($(git rev-list --count "$range") commits)"
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --log-opts="$range" .
+          # --diff-merges=first-parent also scans changes made while resolving merge conflicts.
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --log-opts="--diff-merges=first-parent $range" .
