@@ -1461,12 +1461,7 @@
       "tenant": "globalhr",
       "site": "rec_rtx_ext_gateway",
       "host": "wd5",
-      "max_pages": 10,
-      "workday_facets": {
-        "workerSubType": [
-          "bac5186f63f2103219f0c765df903245"
-        ]
-      }
+      "max_pages": 20
     },
     {
       "name": "Booz Allen",
@@ -1475,11 +1470,7 @@
       "site": "bah_jobs",
       "host": "wd1",
       "top": false,
-      "workday_facets": {
-        "workerSubType": [
-          "12aea2bdfbdb10dbf53be9b8e38a2a1d"
-        ]
-      }
+      "max_pages": 5
     },
     {
       "name": "Marvell",
@@ -1543,13 +1534,7 @@
       "tenant": "globalfoundries",
       "site": "External",
       "host": "wd1",
-      "workday_facets": {
-        "workerSubType": [
-          "51f993b53bda010524990ac0ea5d0004",
-          "51f993b53bda010524990ac0ea5d0001",
-          "51f993b53bda010524990b5b0d4a0002"
-        ]
-      }
+      "max_pages": 5
     },
     {
       "name": "T-Mobile",
@@ -1558,11 +1543,7 @@
       "site": "External",
       "host": "wd1",
       "top": false,
-      "workday_facets": {
-        "Job_Family_Group": [
-          "426b19690b7b1036f85c59a787b10a19"
-        ]
-      }
+      "max_pages": 5
     },
     {
       "name": "General Dynamics Information Technology",
@@ -1640,11 +1621,7 @@
       "tenant": "analogdevices",
       "site": "External",
       "host": "wd1",
-      "workday_facets": {
-        "workerSubType": [
-          "633b03df4f5d1000ec10ab4627a80000"
-        ]
-      }
+      "max_pages": 5
     },
     {
       "name": "HP Inc.",
@@ -1652,11 +1629,7 @@
       "tenant": "hp",
       "site": "externalcareersite",
       "host": "wd5",
-      "workday_facets": {
-        "workerSubType": [
-          "98cbd30d374e1033353f1fbd0c2452f5"
-        ]
-      }
+      "max_pages": 20
     },
     {
       "name": "Walmart",
