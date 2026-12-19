@@ -10,6 +10,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
+- Company boards for Raft, Base Power, Emerson Collective, Quest Analytics, Trace3, Reflect Orbital, iCapital, QuEra Computing, Austin Sensing Company, Starfish Space, HP IQ, Xcimer Energy, Contoro Robotics and Kira (each has US tech internships missing from SimplifyJobs, vanshb03 and Jobright).
+
 - Company boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower and Tanium (each has US tech internships missing from all three feeds).
 - Workday boards can set `workday_facets` to filter search results by facet ID and value IDs.
 - Workday boards can set `workday_searches`: up to five searches, each with search text and optional facets (not combined with board-level `workday_facets`). The collector combines results by job path and applies the configured page cap to each search.
