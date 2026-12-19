@@ -119,6 +119,10 @@ def main():
                         db.close_confirmed_jobright_jobs(jobright_checks, feed_seen_ids["jobright"],
                                                         now, all_jobs.workday_checked_at, conn=conn)
                 except psycopg.Error as exc:
+                    # A failed SAVEPOINT/ROLLBACK TO leaves the outer transaction aborted,
+                    # and its COMMIT would silently drop earlier closures: fail the run.
+                    if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
+                        raise
                     print(f"Jobright detail closure failed: {type(exc).__name__}", file=sys.stderr)
             new_ids = db.upsert_jobs(all_jobs, now, conn=conn)
         boards = getattr(all_jobs, "boards", {})
