@@ -75,6 +75,17 @@ class KeywordTests(unittest.TestCase):
 
 
 class IdentityTests(unittest.TestCase):
+    def test_smartrecruiters_feed_and_board_share_canonical_url_and_identity(self):
+        board = {"id": "smartrecruiters:Example:744000000123456",
+                 "url": "https://jobs.smartrecruiters.com/Example/744000000123456"}
+        feed = {"id": "simplify:123",
+                "url": board["url"] + "-software-intern/?utm_source=list"}
+        self.assertEqual(canonical_url(feed["url"]), canonical_url(board["url"]))
+        self.assertEqual(job_identity(feed), job_identity(board))
+        self.assertEqual(job_identity(feed), "smartrecruiters:example:744000000123456")
+        other = {**feed, "url": feed["url"].replace("123456", "123457")}
+        self.assertNotEqual(job_identity(feed), job_identity(other))
+
     def test_preserves_job_query_and_fragments(self):
         url = 'https://careers.example.com/job?gh_jid=123&utm_source=mail&lang=en#/apply'
         clean = canonical_url(url)

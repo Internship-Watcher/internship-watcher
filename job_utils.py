@@ -51,6 +51,15 @@ def clean_job(job):
     return cleaned
 
 
+_SMARTRECRUITERS_POSTING_PATH = re.compile(r'/([^/]+)/([0-9]+)(?:-[^/]+)?/?')
+
+
+def _smartrecruiters_posting(host, path):
+    if host == 'smartrecruiters.com' or (host or '').endswith('.smartrecruiters.com'):
+        return _SMARTRECRUITERS_POSTING_PATH.fullmatch(path)
+    return None
+
+
 def canonical_url(url):
     """Remove known campaign tags, preserving job IDs and SPA fragments."""
     p = urlsplit(url or '')
@@ -58,7 +67,10 @@ def canonical_url(url):
              if not k.lower().startswith('utm_')
              and k.lower() not in {'gh_src', 'lever-source', 'lever-origin',
                                    'fbclid', 'gclid', 'mc_cid', 'mc_eid'}]
-    return urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path,
+    # SmartRecruiters public links optionally append the job title to the ID.
+    posting = _smartrecruiters_posting(p.hostname, p.path)
+    path = f'/{posting[1]}/{posting[2]}' if posting else p.path
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(), path,
                        urlencode(sorted(query)), p.fragment))
 
 
@@ -77,6 +89,9 @@ def job_identity(job):
         if host == domain or host.endswith('.' + domain):
             if len(parts) >= 2:
                 return ats + ':' + parts[0].lower() + ':' + parts[1]
+    posting = _smartrecruiters_posting(host, p.path)
+    if posting:
+        return f'smartrecruiters:{posting[1].lower()}:{posting[2]}'
     # Workday links differ by locale prefix, site and location segment; the job slug
     # (title plus requisition ID) is stable, so feeds and the board share one identity.
     if host.endswith('.myworkdayjobs.com') and 'job' in parts and parts[-1] != 'job':
