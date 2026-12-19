@@ -69,6 +69,22 @@ class WorkdayTests(unittest.TestCase):
             for offset in (0, 20)
         ])
 
+    def test_searches_union_paths_and_preserve_the_first_search_cap(self):
+        facets = {'workerSubType': ['intern']}
+        searches = [{'search_text': 'intern', 'facets': facets}, {'search_text': 'student'}]
+        pages = [{'total': 60, 'jobPostings': self.postings(0, 20)},
+                 {'total': 2, 'jobPostings': self.postings(19, 2)}]
+        with patch.object(watcher.requests, 'post', side_effect=[self.response(p) for p in pages]) as post, \
+             patch.object(watcher.time, 'sleep') as sleep:
+            jobs = watcher.fetch_workday(BOARD, max_pages=1, workday_searches=searches)
+        self.assertEqual(len(jobs), 21)
+        self.assertEqual([c.kwargs['json'] for c in post.call_args_list], [
+            {'appliedFacets': facets, 'limit': 20, 'offset': 0, 'searchText': 'intern'},
+            {'appliedFacets': {}, 'limit': 20, 'offset': 0, 'searchText': 'student'},
+        ])
+        self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
+        sleep.assert_called_once_with(0.3)
+
     def test_overlap_skipped_and_later_total_ignored(self):
         pages = [{'total': 21, 'jobPostings': self.postings(0, 20)},
                  {'total': 0, 'jobPostings': self.postings(19, 2)}]

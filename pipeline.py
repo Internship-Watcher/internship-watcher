@@ -133,13 +133,13 @@ def main():
         raw_board_seen_ids = {job["id"] for board in boards.values() for job in board}
         board_seen_ids = {job["id"] for board in boards.values() for job in board
                           if not watcher.title_excluded(job.get("title"), cfg)}
-        faceted_workday_sources = {
+        scoped_workday_sources = {
             f"workday:{watcher.company_board(company)}"
             for company in cfg.get("companies", [])
-            if company["ats"] == "workday" and company.get("workday_facets")
+            if company["ats"] == "workday" and (company.get("workday_facets") or company.get("workday_searches"))
         }
         db.close_missing_jobs(board_sources_ok, board_seen_ids, now,
-                              faceted_workday_sources=faceted_workday_sources)
+                              faceted_workday_sources=scoped_workday_sources)
         removed = {job_id for job_id, status in getattr(all_jobs, "workday_checks", {}).items()
                    if status == "removed"}
         if removed:

@@ -142,6 +142,28 @@ class WorkdayPageCapTests(unittest.TestCase):
         self.assertEqual(close.call_args.args[0], {f'workday:{BOARD}'})
         self.assertEqual(close.call_args.kwargs['faceted_workday_sources'], {f'workday:{BOARD}'})
 
+    def test_laptop_and_pipeline_use_configured_search_and_grace(self):
+        cfg = {**CFG, 'workday_source': 'laptop',
+               'companies': [{**COMPANY, 'workday_searches': [{'search_text': 'internship'}]}]}
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
+        with patch.object(watcher.requests, 'post', return_value=response) as post:
+            data = workday_fetch.collect(cfg, dry_run=True)
+        self.assertEqual(post.call_args.kwargs['json']['searchText'], 'internship')
+        self.assertFalse(data['boards'][BOARD]['truncated'])
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
+             patch.object(pipeline.state_db, 'load_health', return_value={}), \
+             patch.object(pipeline.state_db, 'save_health'), \
+             patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
+             patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
+             patch.object(pipeline.db, 'close_missing_jobs') as close, \
+             patch.object(workday_results, 'read_results_db', return_value=data), \
+             patch.dict('os.environ', {'DATABASE_URL': 'unused'}):
+            self.assertEqual(pipeline.main(), 0)
+        self.assertEqual(close.call_args.args[0], {f'workday:{BOARD}'})
+        self.assertEqual(close.call_args.kwargs['faceted_workday_sources'], {f'workday:{BOARD}'})
+
     def test_complete_run_after_capped_run_closes_missing_jobs(self):
         postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
                     for i in range(41)]

@@ -11,6 +11,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ### Added
 
 - Workday boards can set `workday_facets` to filter search results by facet ID and value IDs.
+- Workday boards can set `workday_searches` with search text and optional facets per search. The collector combines results by job path and applies the configured page cap to each search.
 - Migration `20261218000100_jobright_check_candidates.sql` grants the laptop read access to open Jobright IDs absent from complete feed snapshots for at least a day.
 - The laptop checks up to eight missing Jobright listings per run and reports their status in the Workday handoff.
 - Add deterministic PR checks: `ruff` (`F`, `E9`), `pyright` (basic mode, non-blocking in CI), `gitleaks` (blocking with narrow allowlists), `.pre-commit-config.yaml`, `requirements-dev.txt`, and a `lint` job in `.github/workflows/test.yml`.
@@ -18,7 +19,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ### Changed
 
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
-- Workday boards using facets require at least 24 hours of confirmed absence before closing a missing job.
+- Workday boards using facets or custom searches require at least 24 hours of confirmed absence before closing a missing job.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
 
 ### Fixed

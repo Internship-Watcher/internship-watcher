@@ -50,6 +50,18 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(max_pages=max_pages), self.assertRaisesRegex(ValueError, "max_pages"):
                 validate_config({"companies": [{**company, "max_pages": max_pages}]})
 
+    def test_workday_search_configuration(self):
+        company = {"name": "Example", "ats": "workday", "tenant": "example",
+                   "site": "Careers", "host": "wd5"}
+        validate_config({"companies": [{**company, "workday_searches": [
+            {"search_text": "internship"}, {"search_text": "intern", "facets": {"type": ["intern"]}},
+        ]}]})
+        for searches in (None, [], ["intern"], [{}], [{"search_text": 1}],
+                         [{"search_text": " "}], [{"search_text": "intern", "extra": True}],
+                         [{"search_text": "intern", "facets": {"type": []}}]):
+            with self.subTest(searches=searches), self.assertRaisesRegex(ValueError, "workday_searches"):
+                validate_config({"companies": [{**company, "workday_searches": searches}]})
+
     def test_bad_feed_options_fail_before_a_scan(self):
         invalid = [
             ({"simplify": []}, "simplify must be an object"),

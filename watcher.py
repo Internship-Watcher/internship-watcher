@@ -267,26 +267,46 @@ def workday_posted_date(value, now=None):
         return None
 
 
-def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *, workday_facets=None):
-    """Fetch up to max_pages relevance-ranked Workday pages, or fail the source."""
-    tenant, site, host = board.split("/")
+def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
+                  workday_facets=None, workday_searches=None):
+    """Fetch up to max_pages per search and return the union of listings."""
     url = board_url("workday", board)
     previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
     SOURCE_HEALTH[url] = dict(previous)
+    jobs = {}
+    truncated = False
+    for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
+        if index:
+            time.sleep(page_delay)
+        result = _fetch_workday_search(board, url, search["search_text"],
+                                       search.get("facets", workday_facets), max_pages, page_delay, previous)
+        if result is None:
+            return []
+        found, search_truncated = result
+        truncated = truncated or search_truncated
+        for job in found:
+            jobs.setdefault(job["id"], job)
+    if truncated:
+        SOURCE_HEALTH[url]["truncated"] = True
+    return list(jobs.values())
+
+
+def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous):
+    tenant, site, host = board.split("/")
     jobs = []
     paths = set()
     total = None
     for page in range(max_pages):
         offset = page * WORKDAY_PAGE_SIZE
-        data = fetch(url, post_json={"appliedFacets": workday_facets or {}, "limit": WORKDAY_PAGE_SIZE,
-                                     "offset": offset, "searchText": "intern"}, retries=1)
+        data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
+                                     "offset": offset, "searchText": search_text}, retries=1)
         if data is None:
             SOURCE_HEALTH[url] = {**previous, **SOURCE_HEALTH[url], "ok": False, "error": SOURCE_HEALTH[url].get("error", "Request failed")}
-            return []
+            return None
         if (not isinstance(data, dict) or not isinstance(data.get("jobPostings"), list)
                 or (page == 0 and (type(data.get("total")) is not int or data["total"] < 0))):
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Unexpected feed schema"}
-            return []
+            return None
         if page == 0:
             total = data["total"]
         items = data["jobPostings"]
@@ -297,7 +317,7 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *, workday
                  and (j.get("postedOn") is None or isinstance(j.get("postedOn"), str))]
         if valid and all(j["externalPath"] in paths for j in valid):
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Repeated pagination page"}
-            return []
+            return None
         for j in valid:
             path = j["externalPath"]
             if path in paths:
@@ -308,14 +328,11 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *, workday
                          "url": canonical_url(f"https://{tenant}.{host}.myworkdayjobs.com/{site}{path}"),
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
-            if len(paths) < total:
-                SOURCE_HEALTH[url]["truncated"] = True
-            return jobs
+            return jobs, len(paths) < total
         if page + 1 == max_pages:
-            SOURCE_HEALTH[url]["truncated"] = True
-            return jobs
+            return jobs, True
         time.sleep(page_delay)
-    return jobs
+    return jobs, False
 
 ATS_FETCHERS = {
     "workday": fetch_workday,
@@ -635,7 +652,8 @@ def discover(cfg):
             board = company_board(c)
             if c["ats"] == "workday":
                 return c, fetcher(board, max_pages=c.get("max_pages", WORKDAY_MAX_PAGES),
-                                  workday_facets=c.get("workday_facets"))
+                                  workday_facets=c.get("workday_facets"),
+                                  workday_searches=c.get("workday_searches"))
             return c, fetcher(board)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             SOURCE_HEALTH[board_url(c["ats"], company_board(c))] = {
