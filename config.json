@@ -629,8 +629,8 @@
     },
     {
       "name": "Shield AI",
-      "ats": "lever",
-      "board": "shieldai"
+      "ats": "ashby",
+      "board": "shield"
     },
     {
       "name": "Spotify",
