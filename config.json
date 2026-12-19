@@ -128,6 +128,60 @@
       "board": "anthropic"
     },
     {
+      "name": "Legend Biotech",
+      "ats": "greenhouse",
+      "board": "legendcareers",
+      "top": false
+    },
+    {
+      "name": "Minitab",
+      "ats": "greenhouse",
+      "board": "minitab",
+      "top": false
+    },
+    {
+      "name": "Fanatics Collectibles",
+      "ats": "greenhouse",
+      "board": "fanaticscollectibles",
+      "top": false
+    },
+    {
+      "name": "MORSE Corp",
+      "ats": "greenhouse",
+      "board": "morsecorpcoop",
+      "top": false
+    },
+    {
+      "name": "Planet Labs",
+      "ats": "greenhouse",
+      "board": "planetlabs",
+      "top": false
+    },
+    {
+      "name": "Galaxy Digital",
+      "ats": "greenhouse",
+      "board": "galaxydigitalservices",
+      "top": false
+    },
+    {
+      "name": "Samsung Semiconductor",
+      "ats": "greenhouse",
+      "board": "samsungsemiconductor",
+      "top": false
+    },
+    {
+      "name": "TerraPower",
+      "ats": "greenhouse",
+      "board": "terrapowerllc",
+      "top": false
+    },
+    {
+      "name": "Tanium",
+      "ats": "greenhouse",
+      "board": "tanium",
+      "top": false
+    },
+    {
       "name": "Databricks",
       "ats": "greenhouse",
       "board": "databricks"
@@ -331,6 +385,18 @@
       "name": "Cerebras",
       "ats": "ashby",
       "board": "cerebras"
+    },
+    {
+      "name": "Collaborative Robotics",
+      "ats": "ashby",
+      "board": "cobot",
+      "top": false
+    },
+    {
+      "name": "REGENT",
+      "ats": "ashby",
+      "board": "regent",
+      "top": false
     },
     {
       "name": "Glean",
