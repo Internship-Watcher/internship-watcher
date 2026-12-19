@@ -1937,6 +1937,24 @@
       "top": false
     },
     {
+      "name": "Emerson Collective",
+      "ats": "lever",
+      "board": "emersoncollective",
+      "top": false
+    },
+    {
+      "name": "Quest Analytics",
+      "ats": "lever",
+      "board": "questanalytics",
+      "top": false
+    },
+    {
+      "name": "Xcimer Energy",
+      "ats": "lever",
+      "board": "xcimer",
+      "top": false
+    },
+    {
       "name": "Rendezvous Robotics",
       "ats": "greenhouse",
       "board": "rendezvousrobotics",
@@ -1961,6 +1979,36 @@
       "top": false
     },
     {
+      "name": "Raft",
+      "ats": "greenhouse",
+      "board": "raft",
+      "top": false
+    },
+    {
+      "name": "Trace3",
+      "ats": "greenhouse",
+      "board": "trace3",
+      "top": false
+    },
+    {
+      "name": "iCapital",
+      "ats": "greenhouse",
+      "board": "icapitalnetwork",
+      "top": false
+    },
+    {
+      "name": "QuEra Computing",
+      "ats": "greenhouse",
+      "board": "queracomputinginc",
+      "top": false
+    },
+    {
+      "name": "HP IQ",
+      "ats": "greenhouse",
+      "board": "hpiq",
+      "top": false
+    },
+    {
       "name": "UiPath",
       "ats": "ashby",
       "board": "uipath",
@@ -1970,6 +2018,42 @@
       "name": "Vital Lyfe",
       "ats": "ashby",
       "board": "vital-lyfe",
+      "top": false
+    },
+    {
+      "name": "Base Power",
+      "ats": "ashby",
+      "board": "base-power",
+      "top": false
+    },
+    {
+      "name": "Reflect Orbital",
+      "ats": "ashby",
+      "board": "reflect-orbital",
+      "top": false
+    },
+    {
+      "name": "Austin Sensing Company",
+      "ats": "ashby",
+      "board": "austinsensing",
+      "top": false
+    },
+    {
+      "name": "Starfish Space",
+      "ats": "ashby",
+      "board": "starfish-space-inc",
+      "top": false
+    },
+    {
+      "name": "Contoro Robotics",
+      "ats": "ashby",
+      "board": "contoro",
+      "top": false
+    },
+    {
+      "name": "Kira",
+      "ats": "ashby",
+      "board": "kira",
       "top": false
     }
   ],
