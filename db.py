@@ -106,17 +106,18 @@ def upsert_jobs(jobs, now, *, conn=None):
     return inserted_ids
 
 
-def close_missing_jobs(board_sources_ok, seen_ids, now):
-    """Confirm company-board absences over 24 hours; keep Workday behavior."""
+def close_missing_jobs(board_sources_ok, seen_ids, now, *, faceted_workday_sources=()):
+    """Confirm board absences over 24 hours except on unfiltered Workday boards."""
     sources = sorted(set(board_sources_ok))
     if not sources:
         return
     now = _timestamp(now)
     stamp = now.timestamp()
     present = set(seen_ids)
-    ordinary = [source for source in sources if not source.startswith("workday:")]
-    workday = [source for source in sources if source.startswith("workday:")]
-    keys = [f"missing-board:{source}" for source in ordinary]
+    grace_sources = [source for source in sources
+                     if not source.startswith("workday:") or source in faceted_workday_sources]
+    workday = sorted(set(sources) - set(grace_sources))
+    keys = [f"missing-board:{source}" for source in grace_sources]
     with connect() as conn:
         states = {}
         if keys:
@@ -128,7 +129,7 @@ def close_missing_jobs(board_sources_ok, seen_ids, now):
             states = dict(conn.execute(
                 """select name, value from public.state_docs
                    where name = any(%s::text[]) order by name for update""", (keys,)))
-        current = [source for source in ordinary
+        current = [source for source in grace_sources
                    if states[f"missing-board:{source}"].get("checked_at", 0) < stamp]
         previous = {source: {} for source in current}
         if current:

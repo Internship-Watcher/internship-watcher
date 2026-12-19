@@ -18,6 +18,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ### Changed
 
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
+- Workday boards using facets require at least 24 hours of confirmed absence before closing a missing job.
 - The pipeline can close missing Jobright listings when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
 
 ### Fixed

@@ -48,7 +48,7 @@ class WorkdayPageCapTests(unittest.TestCase):
                 def upsert(jobs, now, *, conn):
                     open_ids.update(job['id'] for job in jobs)
                     return set()
-                def close(sources, seen, now):
+                def close(sources, seen, now, **kwargs):
                     if f'workday:{BOARD}' in sources:
                         open_ids.intersection_update(seen)
                 with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
@@ -125,6 +125,22 @@ class WorkdayPageCapTests(unittest.TestCase):
             self.assertEqual(pipeline.main(), 0)
         self.assertIn(f'workday:{BOARD}', close.call_args.args[0])
         self.assertIn('last_attempt', save.call_args.args[0]['sources'][watcher.board_url('workday', BOARD)])
+
+    def test_pipeline_marks_complete_faceted_board_for_grace(self):
+        cfg = {**CFG, 'companies': [{**COMPANY, 'workday_facets': {'workerSubType': ['intern']}}]}
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
+             patch.object(pipeline.state_db, 'load_health', return_value={}), \
+             patch.object(pipeline.state_db, 'save_health'), \
+             patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
+             patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
+             patch.object(pipeline.db, 'close_missing_jobs') as close, \
+             patch.object(watcher.requests, 'post', return_value=response):
+            self.assertEqual(pipeline.main(), 0)
+        self.assertEqual(close.call_args.args[0], {f'workday:{BOARD}'})
+        self.assertEqual(close.call_args.kwargs['faceted_workday_sources'], {f'workday:{BOARD}'})
 
     def test_complete_run_after_capped_run_closes_missing_jobs(self):
         postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
