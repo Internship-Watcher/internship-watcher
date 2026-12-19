@@ -10,6 +10,10 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
+- SmartRecruiters company board support with paged internship and co-op searches. Boards that reach the page cap are protected from closure by absence.
+- SmartRecruiters boards for AbbVie, Bosch, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
+- Migration `20261219000000_smartrecruiters_board_source.sql` gives SmartRecruiters postings direct-board priority in the feed snapshot. Apply it before or with this release.
+
 - Company boards for Raft, Base Power, Emerson Collective, Quest Analytics, Trace3, Reflect Orbital, iCapital, QuEra Computing, Austin Sensing Company, Starfish Space, HP IQ, Xcimer Energy, Contoro Robotics and Kira (each has US tech internships missing from SimplifyJobs, vanshb03 and Jobright).
 
 - Company boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower and Tanium (each has US tech internships missing from all three feeds).
