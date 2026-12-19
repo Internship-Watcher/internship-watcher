@@ -145,6 +145,25 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             self.assertEqual(conn.execute("select id from public.feed_jobs where source = 'jobright'").fetchall(),
                              [(old["id"],)])
 
+    def test_jobright_closure_sql_error_preserves_upserts(self):
+        job = {**self.feed_copy, 'id': 'jobright:new', 'source': 'jobright'}
+        scan = watcher.DiscoveredJobs([job], {}, feed_present_ids={'jobright': {job['id']}})
+        scan.jobright_checks = {'jobright:old': 'removed'}
+        scan.workday_checked_at = datetime.now(timezone.utc)
+
+        def fail_in_sql(*args, conn, **kwargs):
+            conn.execute('select 1 / 0')
+
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value='{"companies":[]}'), \
+             patch.object(watcher, 'validate_config'), patch.object(watcher, 'discover', return_value=scan), \
+             patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(db, 'close_confirmed_jobright_jobs', side_effect=fail_in_sql), \
+             redirect_stderr(StringIO()):
+            self.assertEqual(pipeline.main(), 0)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute('select id from public.jobs where id = %s', (job['id'],)).fetchone(),
+                             (job['id'],))
+
     def test_jobright_handoff_closes_only_removed_without_newer_sightings(self):
         removed, live, unknown, present, newer = [f'jobright:{i}' for i in range(5)]
         ids = [removed, live, unknown, present, newer]
