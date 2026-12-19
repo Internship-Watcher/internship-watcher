@@ -112,8 +112,8 @@ def main():
                                            "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
                                        title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}), conn=conn)
             jobright_checks = getattr(all_jobs, "jobright_checks", {})
-            if jobright_checks:
-                db.close_confirmed_jobright_jobs(jobright_checks, feed_seen_ids.get("jobright", set()),
+            if jobright_checks and "jobright" in feed_seen_ids:
+                db.close_confirmed_jobright_jobs(jobright_checks, feed_seen_ids["jobright"],
                                                 now, all_jobs.workday_checked_at, conn=conn)
             new_ids = db.upsert_jobs(all_jobs, now, conn=conn)
         boards = getattr(all_jobs, "boards", {})

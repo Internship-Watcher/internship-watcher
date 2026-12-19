@@ -197,14 +197,22 @@ MISSING_GRACE_SECONDS = 24 * 60 * 60
 
 
 def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
-    """Close confirmed page removals unless the feed has a newer sighting."""
+    """Close confirmed page removals after a day of checkpointed feed absence."""
     removed = [job_id for job_id, status in checks.items() if status == "removed" and job_id not in seen_ids]
     if removed and checked_at is not None:
+        now = _timestamp(now)
         conn.execute(
-            """update public.jobs set closed_at = %s
-               where source = 'jobright' and id = any(%s::text[])
-                 and closed_at is null and last_seen < %s::timestamptz""",
-            (_timestamp(now), removed, checked_at),
+            """update public.jobs as job set closed_at = %s
+               where job.source = 'jobright' and job.id = any(%s::text[])
+                 and job.closed_at is null and job.last_seen < %s::timestamptz
+                 and exists (
+                   select 1 from public.state_docs as state
+                   where state.name = 'missing-feed:jobright'
+                     and case when jsonb_typeof(state.value->'missing'->job.id) = 'number'
+                              then (state.value->'missing'->>job.id)::double precision <= %s
+                              else false end
+                 )""",
+            (now, removed, checked_at, now.timestamp() - MISSING_GRACE_SECONDS),
         )
 
 
