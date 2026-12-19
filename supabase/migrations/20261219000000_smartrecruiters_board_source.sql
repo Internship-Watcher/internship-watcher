@@ -1,5 +1,7 @@
 -- Build and index the replacement before switching public readers.
 -- Keep feed_jobs in place for dependent views and preserve its grants.
+-- Apply between pipeline runs; give up instead of queueing public reads behind a long lock.
+set local lock_timeout = '5s';
 create materialized view public.feed_jobs_snapshot_next as
 with identity_terms as (
   select hashtext(j.identity) as identity_hash, j.identity, array_agg(distinct t.term order by t.term) as terms,
