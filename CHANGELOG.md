@@ -10,7 +10,12 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
+- Workday boards can set `workday_facets` to filter search results by facet ID and value IDs.
 - Add deterministic PR checks: `ruff` (`F`, `E9`), `pyright` (basic mode, non-blocking in CI), `gitleaks` (blocking with narrow allowlists), `.pre-commit-config.yaml`, `requirements-dev.txt`, and a `lint` job in `.github/workflows/test.yml`.
+
+### Changed
+
+- Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
 
 ### Fixed
 

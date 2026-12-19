@@ -51,11 +51,23 @@ class WorkdayTests(unittest.TestCase):
             jobs = watcher.fetch_workday(BOARD)
         self.assertEqual(len(jobs), 40)
         self.assertEqual([c.kwargs['json']['offset'] for c in post.call_args_list], [0, 20])
+        self.assertTrue(all(c.kwargs['json']['appliedFacets'] == {} for c in post.call_args_list))
         self.assertEqual(sleep.call_count, 1)
         self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
         with patch.object(watcher.requests, 'post', return_value=self.response({'total': 0, 'jobPostings': []})):
             self.assertEqual(watcher.fetch_workday(BOARD), [])
         self.assertNotIn('truncated', watcher.SOURCE_HEALTH[board_url('workday', BOARD)])
+
+    def test_facets_preserve_search_text_on_every_page(self):
+        facets = {'workerSubType': ['intern']}
+        pages = [{'total': 60, 'jobPostings': self.postings(offset, 20)} for offset in (0, 20)]
+        with patch.object(watcher.requests, 'post', side_effect=[self.response(p) for p in pages]) as post, \
+             patch.object(watcher.time, 'sleep'):
+            self.assertEqual(len(watcher.fetch_workday(BOARD, workday_facets=facets)), 40)
+        self.assertEqual([call.kwargs['json'] for call in post.call_args_list], [
+            {'appliedFacets': facets, 'limit': 20, 'offset': offset, 'searchText': 'intern'}
+            for offset in (0, 20)
+        ])
 
     def test_overlap_skipped_and_later_total_ignored(self):
         pages = [{'total': 21, 'jobPostings': self.postings(0, 20)},

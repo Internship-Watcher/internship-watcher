@@ -49,8 +49,15 @@ def validate_config(cfg):
             for key in ("tenant", "site", "host"):
                 if not isinstance(company.get(key), str) or not re.fullmatch(r"[A-Za-z0-9_-]+", company[key]):
                     raise ValueError("Workday needs valid tenant, site, and host strings")
-            if "max_pages" in company and (type(company["max_pages"]) is not int or not 1 <= company["max_pages"] <= 10):
-                raise ValueError("Workday max_pages must be an integer from 1 to 10")
+            if "max_pages" in company and (type(company["max_pages"]) is not int or not 1 <= company["max_pages"] <= 20):
+                raise ValueError("Workday max_pages must be an integer from 1 to 20")
+            if "workday_facets" in company:
+                facets = company["workday_facets"]
+                if not isinstance(facets, dict) or not 1 <= len(facets) <= 5 or not all(
+                        isinstance(key, str) and key.strip() and isinstance(values, list)
+                        and values and all(isinstance(value, str) and value.strip() for value in values)
+                        for key, values in facets.items()):
+                    raise ValueError("workday_facets must map 1 to 5 non-empty facet IDs to non-empty lists of value IDs")
             if not re.fullmatch(r"wd[0-9]+", company["host"]):
                 raise ValueError("Workday host must look like wd5")
         elif not isinstance(company.get("board"), str) or not company["board"].strip():

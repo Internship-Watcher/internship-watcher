@@ -47,7 +47,8 @@ def _fetch_board(company, blocked):
     url = board_url('workday', board)
     watcher.SOURCE_HEALTH.pop(url, None)
     try:
-        jobs = watcher.fetch_workday(board, max_pages=company.get('max_pages', LAPTOP_MAX_PAGES), page_delay=1)
+        jobs = watcher.fetch_workday(board, max_pages=company.get('max_pages', LAPTOP_MAX_PAGES),
+                                     page_delay=1, workday_facets=company.get('workday_facets'))
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         return board, {'ok': False, 'error': type(exc).__name__, 'jobs': []}, {}
     record = dict(watcher.SOURCE_HEALTH.get(url, {}))

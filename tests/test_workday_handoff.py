@@ -131,9 +131,9 @@ class LaptopPagingAndBackoffTests(unittest.TestCase):
 
     def test_validate_max_pages(self):
         from project_config import validate_config
-        for value in (1, 5, 10):
+        for value in (1, 5, 10, 20):
             validate_config({'companies': [{**COMPANY, 'max_pages': value}]})
-        for value in (0, 11, -1, True, 2.5, '5', None):
+        for value in (0, 21, -1, True, 2.5, '5', None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_config({'companies': [{**COMPANY, 'max_pages': value}]})
 

@@ -266,7 +266,7 @@ def workday_posted_date(value, now=None):
         return None
 
 
-def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
+def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *, workday_facets=None):
     """Fetch up to max_pages relevance-ranked Workday pages, or fail the source."""
     tenant, site, host = board.split("/")
     url = board_url("workday", board)
@@ -277,7 +277,7 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
     total = None
     for page in range(max_pages):
         offset = page * WORKDAY_PAGE_SIZE
-        data = fetch(url, post_json={"appliedFacets": {}, "limit": WORKDAY_PAGE_SIZE,
+        data = fetch(url, post_json={"appliedFacets": workday_facets or {}, "limit": WORKDAY_PAGE_SIZE,
                                      "offset": offset, "searchText": "intern"}, retries=1)
         if data is None:
             SOURCE_HEALTH[url] = {**previous, **SOURCE_HEALTH[url], "ok": False, "error": SOURCE_HEALTH[url].get("error", "Request failed")}
@@ -630,6 +630,9 @@ def discover(cfg):
         try:
             fetcher = ATS_FETCHERS[c["ats"]]
             board = company_board(c)
+            if c["ats"] == "workday":
+                return c, fetcher(board, max_pages=c.get("max_pages", WORKDAY_MAX_PAGES),
+                                  workday_facets=c.get("workday_facets"))
             return c, fetcher(board)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             SOURCE_HEALTH[board_url(c["ats"], company_board(c))] = {
