@@ -10,8 +10,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
-- Add boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower, and Tanium.
-
+- Company boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower and Tanium (each has US tech internships missing from all three feeds).
 - Workday boards can set `workday_facets` to filter search results by facet ID and value IDs.
 - Workday boards can set `workday_searches`: up to five searches, each with search text and optional facets (not combined with board-level `workday_facets`). The collector combines results by job path and applies the configured page cap to each search.
 - Migration `20261218000100_jobright_check_candidates.sql` grants the laptop read access to open Jobright IDs absent from complete feed snapshots for at least a day.
