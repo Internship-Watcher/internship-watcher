@@ -37,8 +37,17 @@ class StaleResultsError(ValueError):
 
 
 def validate_results(data, boards):
-    if not isinstance(data, dict) or set(data) != {'schema', 'fetched_at', 'boards'} or type(data['schema']) is not int or data['schema'] != 1:
+    required = {'schema', 'fetched_at', 'boards'}
+    if (not isinstance(data, dict) or not required <= set(data)
+            or set(data) - required - {'jobright_checks'}
+            or type(data['schema']) is not int or data['schema'] != 1):
         raise ValueError('Invalid results envelope')
+    jobright_checks = data.get('jobright_checks', {})
+    if (not isinstance(jobright_checks, dict) or len(jobright_checks) > MAX_JOBRIGHT_CHECKS
+            or any(not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id)
+                   or status not in ('removed', 'live', 'unknown')
+                   for job_id, status in jobright_checks.items())):
+        raise ValueError('Invalid Jobright checks')
     if not isinstance(data['fetched_at'], str):
         raise ValueError('Invalid timestamp')
     try:

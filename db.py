@@ -195,6 +195,18 @@ FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
 MISSING_GRACE_SECONDS = 24 * 60 * 60
 
 
+def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
+    """Close confirmed page removals unless the feed has a newer sighting."""
+    removed = [job_id for job_id, status in checks.items() if status == "removed" and job_id not in seen_ids]
+    if removed and checked_at is not None:
+        conn.execute(
+            """update public.jobs set closed_at = %s
+               where source = 'jobright' and id = any(%s::text[])
+                 and closed_at is null and last_seen < %s::timestamptz""",
+            (_timestamp(now), removed, checked_at),
+        )
+
+
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
                             title_excluded_ids=None, *, conn=None):

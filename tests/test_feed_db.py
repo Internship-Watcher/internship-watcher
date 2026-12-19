@@ -18,6 +18,7 @@ import psycopg
 import db
 import pipeline
 import watcher
+import workday_results
 from job_utils import job_identity
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
@@ -143,6 +144,35 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                                              where name = 'missing-feed:jobright'""").fetchone(), checkpoint)
             self.assertEqual(conn.execute("select id from public.feed_jobs where source = 'jobright'").fetchall(),
                              [(old["id"],)])
+
+    def test_jobright_handoff_closes_only_removed_without_newer_sightings(self):
+        removed, live, unknown, present, newer = [f'jobright:{i}' for i in range(5)]
+        ids = [removed, live, unknown, present, newer]
+        db.upsert_jobs([{**self.feed_copy, 'id': job_id, 'source': 'jobright'} for job_id in ids],
+                       self.feed_seen)
+        checked_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        with db.connect() as conn:
+            conn.execute('update public.jobs set last_seen = now() where id = %s', (newer,))
+        config = '{"companies":[],"workday_source":"laptop","jobright":{"enabled":true,"repos":["Test"]},"simplify":{"enabled":false}}'
+        data = {'schema': 1, 'fetched_at': checked_at.isoformat(), 'boards': {},
+                'jobright_checks': {removed: 'removed', live: 'live', unknown: 'unknown',
+                                    present: 'removed', newer: 'removed'}}
+
+        def feed(cfg):
+            watcher.SOURCE_HEALTH['https://raw.githubusercontent.com/jobright-ai/Test/master/README.md'] = {'ok': True}
+            return watcher.FeedJobs(present_ids={present})
+
+        self.addCleanup(setattr, watcher, 'WORKDAY_RESULTS_LOADER', watcher.WORKDAY_RESULTS_LOADER)
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=config), \
+             patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher, 'fetch_jobright', side_effect=feed), \
+             patch.object(workday_results, 'read_results_db',
+                          side_effect=lambda url, boards: workday_results.check_fresh(data, boards)):
+            self.assertEqual(pipeline.main(), 0)
+        with db.connect() as conn:
+            rows = dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'"))
+        self.assertIsNotNone(rows.pop(removed))
+        self.assertEqual(rows, dict.fromkeys([live, unknown, present, newer]))
 
     def test_expired_board_does_not_match_shortlink(self):
         for closed in (False, True):

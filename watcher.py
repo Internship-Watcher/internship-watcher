@@ -604,7 +604,8 @@ def notify_email(cfg, jobs):
 class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
-                 feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None):
+                 feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None,
+                 jobright_checks=None):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
@@ -613,6 +614,7 @@ class DiscoveredJobs(list):
         self.feed_present_ids = feed_present_ids or {}
         self.feed_inactive_ids = feed_inactive_ids or {}
         self.feed_title_excluded_ids = feed_title_excluded_ids or {}
+        self.jobright_checks = jobright_checks or {}
 
 
 def discover(cfg):
@@ -644,8 +646,9 @@ def discover(cfg):
     others = [c for c in companies if c["ats"] != "workday"]
     # pipeline.py sets WORKDAY_RESULTS_LOADER to read laptop results from Supabase.
     use_laptop = WORKDAY_RESULTS_LOADER is not None
+    jobright_enabled = cfg.get("jobright", {}).get("enabled", False)
     laptop = None
-    if use_laptop and workday:
+    if use_laptop and (workday or jobright_enabled):
         laptop_health_url = "workday:laptop-results"
         try:
             laptop = WORKDAY_RESULTS_LOADER([company_board(c) for c in workday])
@@ -749,7 +752,8 @@ def discover(cfg):
     return DiscoveredJobs(filtered, boards, feeds, workday_checks,
                           laptop.get("fetched_at") if laptop else None,
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
-                          feed_title_excluded_ids=feed_title_excluded_ids)
+                          feed_title_excluded_ids=feed_title_excluded_ids,
+                          jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None)
 
 
 def seed_feed_changes(jobs, seen, ledger, cfg, last_scan, successful_feeds):

@@ -222,11 +222,11 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
     elif all(result['ok'] for result in boards.values()) and state['blocks'] and not dry_run:
         atomic_write(backoff_path, {'blocks': 0, 'retry_at': 0})
     data = {'schema': 1, 'fetched_at': fetched_at, 'boards': boards}
-    validate_results(data, [company_board(c) for c in companies])
     if database_url and config.get('jobright', {}).get('enabled'):
         checks = check_jobright(database_url, jobright_state if jobright_state is not None else {'retry_at': 0})
         if checks:
             data['jobright_checks'] = checks
+    validate_results(data, [company_board(c) for c in companies])
     return data
 
 

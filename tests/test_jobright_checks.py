@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
 import psycopg
@@ -72,3 +73,22 @@ class JobrightProbeTests(unittest.TestCase):
         self.assertNotIn('jobright_checks', data)
         self.assertTrue(any('unknown' in call.args[0] for call in log.call_args_list))
         get.assert_not_called()
+
+
+class JobrightPayloadTests(unittest.TestCase):
+    def test_legacy_and_jobright_envelopes_are_valid(self):
+        payload = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(), 'boards': {}}
+        workday_results.validate_results(payload, [])
+        workday_results.validate_results({**payload, 'jobright_checks': {
+            ID: 'removed', 'jobright:cd': 'live', 'jobright:ef': 'unknown',
+        }}, [])
+
+    def test_malformed_jobright_payloads_are_rejected(self):
+        payload = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(), 'boards': {}}
+        for checks in ([], None, {'jobright:': 'removed'}, {'jobright:ABC': 'removed'},
+                       {'jobright:cd/': 'removed'}, {'other:cd': 'removed'}, {1: 'removed'},
+                       {ID: True}, {ID: 'missing'}, {f'jobright:{i:x}': 'live' for i in range(9)}):
+            with self.subTest(checks=checks), self.assertRaisesRegex(ValueError, 'Jobright'):
+                workday_results.validate_results({**payload, 'jobright_checks': checks}, [])
+        with self.assertRaises(ValueError):
+            workday_results.validate_results({**payload, 'jobright_check': {}}, [])
