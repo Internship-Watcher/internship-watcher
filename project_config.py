@@ -42,8 +42,8 @@ def _validate_workday_facets(facets, option):
 
 
 def _validate_workday_searches(searches):
-    if not isinstance(searches, list) or not searches:
-        raise ValueError("workday_searches must be a non-empty list of searches")
+    if not isinstance(searches, list) or not 1 <= len(searches) <= 5:
+        raise ValueError("workday_searches must be a list of 1 to 5 searches")
     for search in searches:
         if (not isinstance(search, dict) or set(search) - {"search_text", "facets"}
                 or not isinstance(search.get("search_text"), str)

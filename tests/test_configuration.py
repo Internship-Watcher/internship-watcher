@@ -33,6 +33,14 @@ class TopRoutingTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_workday_search_count_limit(self):
+        company = {"name": "Example", "ats": "workday", "tenant": "example",
+                   "site": "Careers", "host": "wd5"}
+        search = {"search_text": "intern"}
+        validate_config({"companies": [{**company, "workday_searches": [search] * 5}]})
+        with self.assertRaisesRegex(ValueError, "workday_searches"):
+            validate_config({"companies": [{**company, "workday_searches": [search] * 6}]})
+
     def test_workday_facets_and_page_limit(self):
         company = {"name": "Example", "ats": "workday", "tenant": "example",
                    "site": "Careers", "host": "wd5"}
