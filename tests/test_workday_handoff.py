@@ -199,7 +199,9 @@ class LaptopDatabaseSourceTests(unittest.TestCase):
         path = "/job/US-CA/Software-Intern_JR1"
         job = {"id": f"workday:{self.board}:{path}", "title": "Software Intern", "location": "Santa Clara, CA",
                "url": f"https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite{path}", "posted_date": None}
-        watcher.WORKDAY_RESULTS_LOADER = lambda boards: {"boards": {self.board: {"ok": True, "error": None, "jobs": [job]}}}
+        data = sample()
+        data["boards"][self.board]["jobs"] = [job]
+        watcher.WORKDAY_RESULTS_LOADER = lambda boards: data
         with patch.object(watcher, "fetch_workday") as direct:
             found = watcher.discover(self.cfg)
         direct.assert_not_called()

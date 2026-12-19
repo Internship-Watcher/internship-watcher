@@ -183,7 +183,7 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
         conn.execute(
             """update public.jobs set closed_at = %s
                where id = any(%s::text[]) and id like 'workday:%%'
-                 and closed_at is null and last_seen < %s::timestamptz""",
+                 and closed_at is null and last_seen < %s""",
             (_timestamp(now), ids, checked_at),
         )
 
@@ -204,7 +204,7 @@ def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
         conn.execute(
             """update public.jobs as job set closed_at = %s
                where job.source = 'jobright' and job.id = any(%s::text[])
-                 and job.closed_at is null and job.last_seen < %s::timestamptz
+                 and job.closed_at is null and job.last_seen < %s
                  and exists (
                    select 1 from public.state_docs as state
                    where state.name = 'missing-feed:jobright'

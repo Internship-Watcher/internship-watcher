@@ -76,6 +76,16 @@ class JobrightProbeTests(unittest.TestCase):
 
 
 class JobrightPayloadTests(unittest.TestCase):
+    def test_fetched_at_requires_a_utc_iso_datetime(self):
+        payload = {'schema': 1, 'boards': {}}
+        for value in ('2026-12-18T00:30:00Z', '2026-12-18T00:30:00+00:00'):
+            self.assertEqual(workday_results.validate_results({**payload, 'fetched_at': value}, []),
+                             datetime(2026, 12, 18, 0, 30, tzinfo=timezone.utc))
+        for value in ('2026-12-18X00:30:00+00:00', '2026-12-18T00:30:00',
+                      '2026-12-18T00:30:00+01:00', '2026-02-30T00:30:00Z'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'Invalid timestamp'):
+                workday_results.validate_results({**payload, 'fetched_at': value}, [])
+
     def test_legacy_and_jobright_envelopes_are_valid(self):
         payload = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(), 'boards': {}}
         workday_results.validate_results(payload, [])

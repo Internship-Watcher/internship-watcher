@@ -158,7 +158,8 @@ class WorkdayPageCapTests(unittest.TestCase):
                     return Mock(status_code=200, headers={}, json=lambda: {
                         'total': 41 if run[0] == 0 else 0, 'jobPostings': items})
                 def load_results(url, boards):
-                    return {'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [],
+                    return {'fetched_at': datetime.now(timezone.utc).isoformat(),
+                            'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [],
                                                 'truncated': run[0] == 0}}}
                 def save_health(value):
                     state.clear()

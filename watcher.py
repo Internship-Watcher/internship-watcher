@@ -38,6 +38,7 @@ from project_config import (DEFAULT_DEDUP_DAYS, DEFAULT_DISCORD_LIMIT, DEFAULT_M
 from site_export import build_jobs_export
 from source_health import (SOURCE_ALERT_AFTER, build_health,
                            health_summary, health_exit_code)
+from workday_results import parse_fetched_at
 
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
@@ -648,10 +649,13 @@ def discover(cfg):
     use_laptop = WORKDAY_RESULTS_LOADER is not None
     jobright_enabled = cfg.get("jobright", {}).get("enabled", False)
     laptop = None
+    laptop_checked_at = None
     if use_laptop and (workday or jobright_enabled):
         laptop_health_url = "workday:laptop-results"
         try:
-            laptop = WORKDAY_RESULTS_LOADER([company_board(c) for c in workday])
+            loaded = WORKDAY_RESULTS_LOADER([company_board(c) for c in workday])
+            laptop_checked_at = parse_fetched_at(loaded["fetched_at"])
+            laptop = loaded
             SOURCE_HEALTH[laptop_health_url] = {"ok": True, "last_success": time.time()}
         except Exception as exc:  # a missing table, stale row or DB error only skips Workday
             print(f"[warn] Laptop Workday results unavailable: {type(exc).__name__}")
@@ -749,8 +753,7 @@ def discover(cfg):
                 filtered.append(job)
         except (KeyError, TypeError, ValueError, AttributeError):
             continue  # Retain raw source IDs for closure, but quarantine this listing.
-    return DiscoveredJobs(filtered, boards, feeds, workday_checks,
-                          laptop.get("fetched_at") if laptop else None,
+    return DiscoveredJobs(filtered, boards, feeds, workday_checks, laptop_checked_at,
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
                           feed_title_excluded_ids=feed_title_excluded_ids,
                           jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None)

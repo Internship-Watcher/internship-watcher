@@ -57,6 +57,8 @@ class DetailClosureTests(unittest.TestCase):
     def run_pipeline(self, data):
         open_ids = {JOB_ID}
         def close_confirmed(ids, seen, now, checked_at):
+            self.assertIsInstance(checked_at, datetime)
+            self.assertEqual(checked_at.tzinfo, timezone.utc)
             open_ids.difference_update(set(ids) - set(seen))
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(CFG)), \
              patch.object(pipeline.state_db, 'load_health', return_value={}), \

@@ -11,6 +11,7 @@ MAX_FIELD_CHARS = 500
 MAX_DETAIL_CHECKS = 50
 MAX_JOBRIGHT_CHECKS = 8
 JOBRIGHT_ID = re.compile(r'jobright:[0-9a-f]+')
+FETCHED_AT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)')
 
 
 def detail_path(board, job_id):
@@ -36,6 +37,16 @@ class StaleResultsError(ValueError):
         super().__init__('Stale results')
 
 
+def parse_fetched_at(value):
+    """Accept the UTC ISO timestamp emitted by the laptop."""
+    if not isinstance(value, str) or not FETCHED_AT.fullmatch(value):
+        raise ValueError('Invalid timestamp')
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError('Invalid timestamp') from None
+
+
 def validate_results(data, boards):
     required = {'schema', 'fetched_at', 'boards'}
     if (not isinstance(data, dict) or not required <= set(data)
@@ -48,14 +59,7 @@ def validate_results(data, boards):
                    or status not in ('removed', 'live', 'unknown')
                    for job_id, status in jobright_checks.items())):
         raise ValueError('Invalid Jobright checks')
-    if not isinstance(data['fetched_at'], str):
-        raise ValueError('Invalid timestamp')
-    try:
-        timestamp = datetime.fromisoformat(data['fetched_at'].replace('Z', '+00:00'))
-        if timestamp.utcoffset() is None or timestamp.utcoffset().total_seconds() != 0:
-            raise ValueError('Timestamp must be UTC')
-    except (ValueError, OverflowError):
-        raise ValueError('Invalid timestamp') from None
+    timestamp = parse_fetched_at(data['fetched_at'])
     if not isinstance(data['boards'], dict):
         raise ValueError('Invalid boards')
     # Boards no longer in config (for example removed while the laptop still had the old

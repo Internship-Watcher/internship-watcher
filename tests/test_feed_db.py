@@ -181,6 +181,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                                  dict.fromkeys(ids))
             complete = True
             self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(close.call_args.args[3], checked_at)
         with db.connect() as conn:
             rows = dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'"))
             checkpoint, = conn.execute("""select value from public.state_docs
