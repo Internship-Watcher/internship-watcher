@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+import psycopg
+
 import watcher
 from job_feeds import board_url, company_board
 from project_config import validate_config
@@ -165,7 +167,11 @@ def check_missing(boards, database_url, check_path, dry_run, blocked):
     except FileNotFoundError:
         cursor = ''
     seen = {job['id'] for result in boards.values() for job in result['jobs']}
-    candidates = read_check_candidates_db(database_url, capped, seen, cursor)
+    try:
+        candidates = read_check_candidates_db(database_url, capped, seen, cursor)
+    except psycopg.Error as exc:
+        print(f'Workday detail checks unknown: {type(exc).__name__}')
+        return 0
     retry_at = 0
     for board, job_id in candidates[:MAX_DETAIL_CHECKS]:
         if board not in capped or job_id in seen:

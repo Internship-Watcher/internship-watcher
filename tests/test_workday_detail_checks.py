@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import psycopg
+
 import pipeline
 import watcher
 import workday_fetch
@@ -154,6 +156,17 @@ class DetailBudgetTests(unittest.TestCase):
     @staticmethod
     def boards():
         return {BOARD: {'ok': True, 'truncated': True, 'jobs': []}}
+
+    def test_candidate_read_error_preserves_board_results(self):
+        result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
+        with patch.object(workday_fetch, '_fetch_board', return_value=(BOARD, result, {})), \
+             patch.object(workday_fetch, 'read_check_candidates_db', side_effect=psycopg.OperationalError), \
+             patch.object(workday_fetch, 'probe_job') as probe:
+            data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
+                                         backoff_path=self.path.with_name('backoff.json'))
+        self.assertEqual(data['boards'][BOARD], result)
+        self.assertNotIn('checks', data['boards'][BOARD])
+        probe.assert_not_called()
 
     def test_serial_budget_and_persistent_cursor(self):
         import threading
