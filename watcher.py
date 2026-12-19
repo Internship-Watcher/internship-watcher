@@ -25,7 +25,7 @@ from email.mime.text import MIMEText
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -242,6 +242,64 @@ def fetch_ashby(org: str):
     ]
 
 
+SMARTRECRUITERS_PAGE_SIZE = 100
+SMARTRECRUITERS_MAX_PAGES = 3
+
+
+def _smartrecruiters_page(url, search, offset):
+    response = requests.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False,
+                            params={"q": search, "limit": SMARTRECRUITERS_PAGE_SIZE, "offset": offset})
+    if response.status_code != 200:
+        raise ValueError(f"HTTP {response.status_code}")
+    data = response.json()
+    items = feed_items(data, "content")
+    total = data.get("totalFound") if isinstance(data, dict) else None
+    if (items is None or type(total) is not int or total < 0
+            or any(not isinstance(job["id"], str) or not job["id"]
+                   or not isinstance(job.get("name"), str) for job in items)):
+        raise ValueError("Unexpected feed schema")
+    return items, total
+
+
+def fetch_smartrecruiters(company_id: str):
+    """Read bounded internship searches and record health for the whole board."""
+    url = board_url("smartrecruiters", company_id)
+    public_url = f"https://jobs.smartrecruiters.com/{quote(company_id, safe='')}"
+    jobs = {}
+    truncated = False
+    try:
+        for search in ("intern", "co-op"):
+            seen = set()
+            for page in range(SMARTRECRUITERS_MAX_PAGES):
+                offset = page * SMARTRECRUITERS_PAGE_SIZE
+                items, total = _smartrecruiters_page(url, search, offset)
+                for job in items:
+                    posting_id = job["id"]
+                    seen.add(posting_id)
+                    location = job.get("location")
+                    location = location if isinstance(location, dict) else {}
+                    place = location.get("fullLocation") or ", ".join(
+                        str(location[key]) for key in ("city", "region", "country") if location.get(key))
+                    jobs.setdefault(posting_id, {
+                        "id": f"smartrecruiters:{company_id}:{posting_id}",
+                        "title": job["name"],
+                        "location": "Remote" if location.get("remote") is True else place,
+                        "url": f"{public_url}/{quote(posting_id, safe='')}",
+                    })
+                if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
+                    break
+            truncated = truncated or len(seen) < total
+    except (requests.RequestException, ValueError) as exc:
+        error = type(exc).__name__ if isinstance(exc, requests.RequestException) else str(exc)
+        SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "error": error}
+        print(f"  [warn] {url} -> {error}")
+        return []
+    SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time()}
+    if truncated:
+        SOURCE_HEALTH[url]["truncated"] = True
+    return list(jobs.values())
+
+
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
@@ -339,6 +397,7 @@ ATS_FETCHERS = {
     "greenhouse": fetch_greenhouse,
     "lever": fetch_lever,
     "ashby": fetch_ashby,
+    "smartrecruiters": fetch_smartrecruiters,
 }
 
 

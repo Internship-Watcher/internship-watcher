@@ -28,6 +28,11 @@ def check(company):
             return name, ats, board, len(jobs) if health.get("ok") else -1, health.get("error")
         except (ValueError, KeyError, TypeError) as exc:
             return name, ats, board, -1, type(exc).__name__
+    if ats == "smartrecruiters":
+        from watcher import SOURCE_HEALTH, fetch_smartrecruiters
+        jobs = fetch_smartrecruiters(board)
+        health = SOURCE_HEALTH[board_url(ats, board)]
+        return name, ats, board, len(jobs) if health["ok"] else -1, health.get("error")
     try:
         response = requests.get(board_url(ats, board), headers=HEADERS, timeout=15)
         if response.status_code != 200:

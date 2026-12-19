@@ -1,0 +1,82 @@
+import unittest
+from unittest.mock import Mock, patch
+
+import watcher
+
+
+URL = "https://api.smartrecruiters.com/v1/companies/Example/postings"
+
+
+def posting(job_id, **location):
+    return {"id": str(job_id), "name": "Software Intern", "location": location,
+            "company": {"name": "Example"}}
+
+
+def page(*jobs, total=None, status=200):
+    return Mock(status_code=status, json=lambda: {
+        "content": list(jobs), "totalFound": len(jobs) if total is None else total,
+    })
+
+
+class SmartRecruitersTests(unittest.TestCase):
+    def setUp(self):
+        health = patch.dict(watcher.SOURCE_HEALTH, clear=True)
+        health.start()
+        self.addCleanup(health.stop)
+
+    def test_searches_merge_ids_and_use_public_urls_and_locations(self):
+        intern = posting(1, fullLocation="Seattle, WA, US", city="ignored")
+        with patch.object(watcher.requests, "get", side_effect=[
+            page(intern, posting(2, fullLocation="Denver, CO", remote=True)),
+            page(intern, posting(3, city="Boston", region="MA", country="US")),
+        ]) as get:
+            jobs = watcher.fetch_smartrecruiters("Example")
+        self.assertEqual(jobs[0], {
+            "id": "smartrecruiters:Example:1", "title": "Software Intern",
+            "location": "Seattle, WA, US", "url": "https://jobs.smartrecruiters.com/Example/1",
+        })
+        self.assertEqual([job["location"] for job in jobs], ["Seattle, WA, US", "Remote", "Boston, MA, US"])
+        self.assertEqual([call.args[0] for call in get.call_args_list], [URL, URL])
+        self.assertEqual([call.kwargs["params"] for call in get.call_args_list], [
+            {"q": "intern", "limit": 100, "offset": 0},
+            {"q": "co-op", "limit": 100, "offset": 0},
+        ])
+        self.assertTrue(watcher.SOURCE_HEALTH[URL]["ok"])
+        self.assertFalse(watcher.SOURCE_HEALTH[URL].get("truncated", False))
+
+    def test_pagination_stops_at_total_even_on_a_full_page(self):
+        with patch.object(watcher.requests, "get", side_effect=[
+            page(*(posting(i) for i in range(100)), total=200),
+            page(*(posting(i) for i in range(100, 200)), total=200), page(),
+        ]) as get:
+            self.assertEqual(len(watcher.fetch_smartrecruiters("Example")), 200)
+        self.assertEqual([call.kwargs["params"]["offset"] for call in get.call_args_list], [0, 100, 0])
+        self.assertFalse(watcher.SOURCE_HEALTH[URL].get("truncated", False))
+
+    def test_cap_marks_board_truncated_and_a_complete_scan_clears_it(self):
+        with patch.object(watcher.requests, "get", side_effect=[
+            *(page(*(posting(i) for i in range(start, start + 100)), total=301)
+              for start in (0, 100, 200)),
+            page(posting(300)),
+        ]) as get:
+            self.assertEqual(len(watcher.fetch_smartrecruiters("Example")), 301)
+        self.assertEqual([call.kwargs["params"]["offset"] for call in get.call_args_list], [0, 100, 200, 0])
+        self.assertTrue(watcher.SOURCE_HEALTH[URL]["truncated"])
+        with patch.object(watcher.requests, "get", return_value=page()):
+            self.assertEqual(watcher.fetch_smartrecruiters("Example"), [])
+        self.assertFalse(watcher.SOURCE_HEALTH[URL].get("truncated", False))
+
+    def test_failed_search_cannot_report_a_healthy_partial_board(self):
+        with patch.object(watcher.requests, "get", side_effect=[page(posting(1)), page(status=503)]):
+            self.assertEqual(watcher.fetch_smartrecruiters("Example"), [])
+        self.assertFalse(watcher.SOURCE_HEALTH[URL]["ok"])
+        self.assertEqual(watcher.SOURCE_HEALTH[URL]["error"], "HTTP 503")
+
+    def test_bad_schema_cannot_report_a_healthy_empty_board(self):
+        for payload in ([], {"content": [], "totalFound": False},
+                        {"content": [{"id": "1", "name": []}], "totalFound": 1}):
+            with self.subTest(payload=payload), patch.object(
+                watcher.requests, "get", return_value=Mock(status_code=200, json=lambda: payload),
+            ):
+                self.assertEqual(watcher.fetch_smartrecruiters("Example"), [])
+                self.assertFalse(watcher.SOURCE_HEALTH[URL]["ok"])

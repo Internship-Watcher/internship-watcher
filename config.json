@@ -2055,6 +2055,54 @@
       "ats": "ashby",
       "board": "kira",
       "top": false
+    },
+    {
+      "name": "AbbVie",
+      "ats": "smartrecruiters",
+      "board": "AbbVie",
+      "top": false
+    },
+    {
+      "name": "Bosch",
+      "ats": "smartrecruiters",
+      "board": "BoschGroup",
+      "top": false
+    },
+    {
+      "name": "CRB",
+      "ats": "smartrecruiters",
+      "board": "CRB",
+      "top": false
+    },
+    {
+      "name": "LinkedIn",
+      "ats": "smartrecruiters",
+      "board": "LinkedIn3",
+      "top": false
+    },
+    {
+      "name": "Lawrence Livermore National Laboratory",
+      "ats": "smartrecruiters",
+      "board": "LLNL",
+      "top": false
+    },
+    {
+      "name": "NBCUniversal",
+      "ats": "smartrecruiters",
+      "board": "NBCUniversal3",
+      "top": false
+    },
+    {
+      "name": "SAP",
+      "ats": "smartrecruiters",
+      "board": "SAPITBusinessSysteme",
+      "top": false
+    },
+    {
+      "name": "Wellmark",
+      "ats": "smartrecruiters",
+      "board": "WellmarkInc",
+      "top": false
     }
   ],
   "vanshb03": {
