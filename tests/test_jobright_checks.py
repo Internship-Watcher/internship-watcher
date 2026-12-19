@@ -1,7 +1,7 @@
 import json
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import psycopg
 
@@ -61,18 +61,35 @@ class JobrightProbeTests(unittest.TestCase):
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[8:])
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[:8])
 
-    def test_missing_view_leaves_workday_handoff_usable(self):
-        conn = Mock()
-        conn.__enter__ = Mock(return_value=conn)
-        conn.__exit__ = Mock(return_value=False)
-        conn.execute.side_effect = psycopg.errors.UndefinedTable
-        with patch.object(workday_results, '_connect', return_value=conn), \
-             patch.object(watcher.requests, 'get') as get, patch('builtins.print') as log:
-            data = workday_fetch.collect({'companies': [], 'jobright': {'enabled': True}}, database_url='unused')
-        self.assertEqual(data['boards'], {})
-        self.assertNotIn('jobright_checks', data)
-        self.assertTrue(any('unknown' in call.args[0] for call in log.call_args_list))
-        get.assert_not_called()
+    def test_candidate_db_errors_still_allow_workday_publish(self):
+        cfg = {'companies': [{'name': 'Example', 'ats': 'workday', 'tenant': 'example',
+                              'site': 'Careers', 'host': 'wd5'}],
+               'jobright': {'enabled': True}}
+        config_path = Mock()
+        config_path.read_text.return_value = json.dumps(cfg)
+        board = 'example/Careers/wd5'
+        result = {'ok': True, 'error': None, 'jobs': [], 'truncated': False}
+        for error in (psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege,
+                      psycopg.errors.QueryCanceled, psycopg.errors.InvalidTextRepresentation,
+                      psycopg.OperationalError):
+            conn = MagicMock()
+            conn.__enter__.return_value = conn
+            conn.execute.side_effect = error
+            with self.subTest(error=error):
+                with patch.dict('os.environ', {'WORKDAY_DATABASE_URL': 'unused'}), \
+                     patch.object(watcher, 'CONFIG_PATH', config_path), \
+                     patch.object(workday_fetch, 'load_backoff', side_effect=lambda path: {'blocks': 0, 'retry_at': 0}), \
+                     patch.object(workday_fetch, '_fetch_board', return_value=(board, result, {})), \
+                     patch.object(workday_results, '_connect', return_value=conn), \
+                     patch.object(workday_fetch, 'write_results_db') as write, \
+                     patch.object(watcher.requests, 'get') as get, patch('builtins.print') as log:
+                    self.assertEqual(workday_fetch.main(['--db', '--workers', '1']), 0)
+                write.assert_called_once()
+                data = write.call_args.args[1]
+                self.assertEqual(data['boards'], {board: result})
+                self.assertNotIn('jobright_checks', data)
+                self.assertTrue(any('unknown' in call.args[0] for call in log.call_args_list))
+                get.assert_not_called()
 
 
 class JobrightPayloadTests(unittest.TestCase):

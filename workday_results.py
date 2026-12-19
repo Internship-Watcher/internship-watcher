@@ -168,7 +168,7 @@ def read_check_candidates_db(url, boards, seen_ids, cursor=''):
 
 
 def read_jobright_check_candidates_db(url, checked):
-    from psycopg.errors import UndefinedTable
+    from psycopg import Error
 
     try:
         with _connect(url) as conn:
@@ -177,6 +177,7 @@ def read_jobright_check_candidates_db(url, checked):
                    where not (id = any(%s::text[])) limit %s""",
                 (checked, MAX_JOBRIGHT_CHECKS),
             ).fetchall()
-    except UndefinedTable:
+    except Error as exc:
+        print(f'Jobright detail checks unknown: {type(exc).__name__}')
         return None
     return [job_id for (job_id,) in rows]

@@ -139,7 +139,6 @@ def check_jobright(database_url, state):
         checked.clear()  # the next pass can revisit live or inconclusive jobs
         candidates = read_jobright_check_candidates_db(database_url, checked)
     if candidates is None:
-        print('Jobright detail checks unknown: candidate view unavailable')
         return {}
     checks = {}
     for job_id in candidates:
