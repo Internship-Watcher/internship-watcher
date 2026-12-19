@@ -33,6 +33,8 @@ jobs:
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
           FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # Full scans also diff merge commits (gitleaks' default full scan skips them).
+          FULL_OPTS: --full-history --all --diff-merges=first-parent --diff-filter=tuxdb
         run: |
           archive="$RUNNER_TEMP/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           curl -sSfL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
@@ -40,7 +42,7 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
           if [ "$FULL" = "true" ]; then
             echo "Full-history scan"
-            "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .
+            "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --log-opts="$FULL_OPTS" .
             exit
           fi
           # New commits only: base..HEAD. If the base isn't in the shallow history, fetch everything
@@ -51,7 +53,7 @@ jobs:
           if ! known && [ -f "$shallow" ]; then git fetch --no-tags --unshallow origin; fi
           if ! known; then
             echo "Base unknown: full-history scan"
-            "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose .
+            "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --log-opts="$FULL_OPTS" .
             exit
           fi
           range="${BASE_SHA}..HEAD"
