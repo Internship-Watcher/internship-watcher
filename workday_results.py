@@ -9,6 +9,8 @@ RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
 MAX_FIELD_CHARS = 500
 MAX_DETAIL_CHECKS = 50
+MAX_JOBRIGHT_CHECKS = 8
+JOBRIGHT_ID = re.compile(r'jobright:[0-9a-f]+')
 
 
 def detail_path(board, job_id):
@@ -150,3 +152,18 @@ def read_check_candidates_db(url, boards, seen_ids, cursor=''):
             raise ValueError('Unexpected check board')
         detail_path(board, job_id)
     return rows
+
+
+def read_jobright_check_candidates_db(url, checked):
+    from psycopg.errors import UndefinedTable
+
+    try:
+        with _connect(url) as conn:
+            rows = conn.execute(
+                """select id from public.jobright_check_candidates
+                   where not (id = any(%s::text[])) limit %s""",
+                (checked, MAX_JOBRIGHT_CHECKS),
+            ).fetchall()
+    except UndefinedTable:
+        return None
+    return [job_id for (job_id,) in rows]
