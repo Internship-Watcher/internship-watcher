@@ -1,5 +1,7 @@
 """Public board endpoints and feed-shape validation shared by scans and checks."""
 
+from urllib.parse import quote
+
 BOARD_APIS = {
     "workday": {
         "url": "https://{tenant}.{host}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs",
@@ -17,6 +19,10 @@ BOARD_APIS = {
         "url": "https://api.ashbyhq.com/posting-api/job-board/{board}",
         "key": "jobs",
     },
+    "smartrecruiters": {
+        "url": "https://api.smartrecruiters.com/v1/companies/{board}/postings",
+        "key": "content",
+    },
 }
 
 
@@ -31,6 +37,8 @@ def board_url(ats, board):
     if ats == "workday":
         tenant, site, host = board.split("/")
         return BOARD_APIS[ats]["url"].format(tenant=tenant, site=site, host=host)
+    if ats == "smartrecruiters":
+        board = quote(board, safe="")
     return BOARD_APIS[ats]["url"].format(board=board)
 
 
