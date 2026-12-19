@@ -237,3 +237,16 @@ class DetailBudgetTests(unittest.TestCase):
             with patch.object(watcher.requests, 'get', return_value=response(429, {}, **{'Retry-After': retry})), \
                  patch.object(workday_fetch.time, 'time', return_value=10000):
                 self.assertEqual(workday_fetch.probe_job(BOARD, JOB_ID), ('unknown', expected))
+
+
+class LaptopImportTests(unittest.TestCase):
+    def test_collector_imports_without_psycopg(self):
+        # --dry-run and --out must work on a machine without the database driver.
+        import subprocess
+        import sys
+        code = ("import sys; sys.modules['psycopg'] = None; "
+                "import workday_fetch; print('imported')")
+        result = subprocess.run([sys.executable, '-c', code], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('imported', result.stdout)
