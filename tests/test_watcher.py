@@ -456,3 +456,26 @@ class FetchRetryAfterTest(unittest.TestCase):
         self.assertEqual(watcher.fetch('https://boards-api.example/y'), [1])
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [1])
 
+
+
+class LocationTrimTests(unittest.TestCase):
+    def test_foreign_locations_and_codes(self):
+        cfg = json.loads(Path('config.json').read_text())
+        for location in ('SGP - Woodlands', 'Hsinchu City', 'CH - Adliswil', 'Penang,MYS',
+                         'FI Tampere', 'Heredia, Heredia, Costa Rica', 'Belgrade',
+                         'NLD - North Brabant - Eindhoven', 'DEU', 'ITA', 'CAN'):
+            with self.subTest(location=location):
+                self.assertTrue(watcher.location_excluded(location, cfg['exclude_locations']))
+
+    def test_us_and_unknown_locations_stay(self):
+        cfg = json.loads(Path('config.json').read_text())
+        for location in ('London, UK, Houston, TX', 'Canada, Santa Clara, CA, United States',
+                         'Dublin, OH', 'Vancouver, Washington, United States of America',
+                         'New Mexico', 'Lebanon, NH', 'Peru, IN', 'Jordan, MN', 'Georgia',
+                         'Puerto Rico', 'New Jersey', '2 Locations', 'Hybrid', 'In-Office', '', 'unknown', 'can'):
+            with self.subTest(location=location):
+                self.assertFalse(watcher.location_excluded(location, cfg['exclude_locations']))
+
+    def test_skillbridge_is_excluded(self):
+        cfg = json.loads(Path('config.json').read_text())
+        self.assertFalse(watcher.matches('SkillBridge Software Intern', cfg['include_keywords'], cfg['exclude_keywords']))

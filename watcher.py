@@ -167,7 +167,7 @@ def company_matches(company: str, keywords) -> bool:
 # "City, ST" with a US state code (no overlap with Canadian provinces), or an
 # explicit USA mention. The (?=\W|$) stops ", IN" from matching ", India".
 _US_HINT = re.compile(
-    r"\b(?:usa|u\.s\.|united states)\b|,\s*(?:"
+    r"\b(?:usa|u\.s\.|united states|new mexico)\b|,\s*(?:"
     r"AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|"
     r"MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|"
     r"WA|WV|WI|WY|DC)(?=\W|$)", re.IGNORECASE)
@@ -179,7 +179,8 @@ def location_excluded(location: str, patterns) -> bool:
     a US state code or USA survives ("Dublin, OH" vs "Dublin"). Unknown/
     empty locations are kept — better a stray ping than a missed posting."""
     loc = (location or "").lower()
-    if not any(re.search(rf"\b{re.escape(p)}\b", loc) for p in patterns):
+    if not any(re.search(rf"\b{re.escape(p)}\b", location or "") if len(p) == 3 and p.isupper()
+               else re.search(rf"\b{re.escape(p.lower())}\b", loc) for p in patterns):
         return False
     return not _US_HINT.search(location or "")
 
