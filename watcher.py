@@ -164,24 +164,42 @@ def company_matches(company: str, keywords) -> bool:
     return any(re.search(rf"\b{re.escape(k.lower())}\b", c) for k in keywords)
 
 
-# "City, ST" with a US state code (no overlap with Canadian provinces), or an
-# explicit USA mention. The (?=\W|$) stops ", IN" from matching ", India".
+# "City, ST" with a US state code (no overlap with Canadian provinces), "City, State",
+# or an explicit USA mention. The (?=\W|$) stops ", IN" from matching ", India".
 _US_HINT = re.compile(
-    r"\b(?:usa|u\.s\.|united states)\b|,\s*(?:"
+    r"\b(?:usa|u\.s\.|united states|new mexico)\b|,\s*(?:"
     r"AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|"
     r"MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|"
-    r"WA|WV|WI|WY|DC)(?=\W|$)", re.IGNORECASE)
+    r"WA|WV|WI|WY|DC|"
+    r"Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|"
+    r"Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|"
+    r"Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|"
+    r"New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|"
+    r"South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|"
+    r"Wisconsin|Wyoming)(?=\W|$)", re.IGNORECASE)
+# Uppercase country codes some Workday boards use ("SGP - Woodlands", "Penang,MYS").
+# Left out because US listings use them as words: AND, ARE, AUS (Austin), COL, EST, IND, MAR, PER.
+_FOREIGN_CODE = re.compile(
+    r"\b(?:CAN|MEX|BRA|ARG|CHL|CRI|GBR|IRL|FRA|DEU|NLD|BEL|LUX|CHE|AUT|ITA|ESP|PRT|DNK|SWE|NOR|FIN|"
+    r"POL|CZE|SVK|HUN|ROU|BGR|SRB|HRV|SVN|GRC|TUR|UKR|ISR|SAU|QAT|EGY|TUN|ZAF|SGP|MYS|TWN|CHN|HKG|"
+    r"JPN|KOR|THA|VNM|PHL|IDN|NZL)\b")
+
+
+@lru_cache(maxsize=None)
+def _location_regex(patterns):
+    return re.compile(r"\b(?:" + "|".join(re.escape(p.lower()) for p in patterns) + r")\b") if patterns else None
 
 
 def location_excluded(location: str, patterns) -> bool:
     """True if the location names an excluded country/city. Word-boundary
     match so "india" doesn't hit "Indianapolis, IN", and anything carrying
-    a US state code or USA survives ("Dublin, OH" vs "Dublin"). Unknown/
+    a US state or USA survives ("Dublin, OH" vs "Dublin"). Unknown/
     empty locations are kept — better a stray ping than a missed posting."""
-    loc = (location or "").lower()
-    if not any(re.search(rf"\b{re.escape(p)}\b", loc) for p in patterns):
+    location = location or ""
+    excluded = _location_regex(tuple(patterns))
+    if excluded is None or not (excluded.search(location.lower()) or _FOREIGN_CODE.search(location)):
         return False
-    return not _US_HINT.search(location or "")
+    return not _US_HINT.search(location)
 
 
 # ------------------------------------------------------------- ATS fetchers
