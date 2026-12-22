@@ -10,8 +10,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
-- Exclude foreign-only locations more broadly and filter SkillBridge postings.
-
+- Block many more locations outside the US, including three-letter country codes such as `SGP`, and military-only SkillBridge postings. Roles that also list a US location stay.
 - Jobright's Product Management internship list. The site shows matching roles under PM.
 - SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
 - SmartRecruiters boards for AbbVie, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
