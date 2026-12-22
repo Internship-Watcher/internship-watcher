@@ -56,6 +56,18 @@ class ReadDataSummaryTests(unittest.TestCase):
             self.assertEqual(db.read_data_summary(NOW),
                              {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None})
 
+    def test_source_counts_include_zeroes_and_use_the_site_window(self):
+        conn = fake_conn((812,), (None,), (None,), ({"ashby": 400, "workday": 412},))
+        with patch.object(db, "connect", return_value=conn):
+            counts = db.read_data_summary(NOW).get("open_jobs_by_source")
+        self.assertEqual(counts, dict.fromkeys(
+            ("greenhouse", "lever", "smartrecruiters", "simplify", "vanshb03", "jobright"), 0)
+            | {"ashby": 400, "workday": 412})
+        query, params = conn.execute.call_args_list[3].args
+        self.assertIn("from public.feed_jobs", query)
+        self.assertIn("group by source", query)
+        self.assertEqual(params[1], 45)
+
 
 class OpenJobsHistoryTests(unittest.TestCase):
     def test_keeps_hourly_maxima_for_one_day(self):
@@ -129,6 +141,21 @@ class PipelineDataSummaryTests(unittest.TestCase):
         code, saved, _ = self.run_pipeline({}, unknown)
         self.assertEqual(code, 0)
         self.assertEqual(saved["data"], {**unknown, "open_jobs_24h_max": None})
+
+    def test_source_maxima_are_independent_and_unknown_reads_keep_history(self):
+        summary = {"open_jobs": 500, "newest_first_seen": NOW - 60, "postings_snapshot_at": NOW,
+                   "open_jobs_by_source": {"workday": 210, "ashby": 290}}
+        previous = {"open_jobs_by_source_hourly": {
+            "workday": [[NOW - 3600, 814]], "ashby": [[NOW - 24 * 3600, 900]],
+        }}
+        code, saved, _ = self.run_pipeline(previous, summary)
+        self.assertEqual(code, 0)
+        self.assertEqual(saved["data"].get("open_jobs_by_source_24h_max"), {"workday": 814, "ashby": 290})
+        code, saved, _ = self.run_pipeline(saved, {**summary, "open_jobs_by_source": None})
+        self.assertEqual(code, 0)
+        self.assertIsNone(saved["data"].get("open_jobs_by_source_24h_max"))
+        self.assertEqual(saved.get("open_jobs_by_source_hourly", {}).get("workday"),
+                         [[NOW - 3600, 814], [NOW, 210]])
 
 
 class MonitorPayloadTests(unittest.TestCase):
