@@ -20,7 +20,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ### Changed
 
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
-- Workday boards using facets or custom searches require at least 24 hours of confirmed absence before closing a missing job.
+- Every Workday board now requires at least 24 hours of confirmed absence before closing a missing job, like other company boards. A Workday search that returns no jobs no longer counts as a complete scan, so an empty result closes a job only after a laptop detail check confirms removal.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
 
 ### Fixed

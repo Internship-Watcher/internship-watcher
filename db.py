@@ -106,30 +106,25 @@ def upsert_jobs(jobs, now, *, conn=None):
     return inserted_ids
 
 
-def close_missing_jobs(board_sources_ok, seen_ids, now, *, faceted_workday_sources=()):
-    """Confirm board absences over 24 hours except on unfiltered Workday boards."""
+def close_missing_jobs(board_sources_ok, seen_ids, now):
+    """Close jobs absent from complete board scans for at least 24 hours."""
     sources = sorted(set(board_sources_ok))
     if not sources:
         return
     now = _timestamp(now)
     stamp = now.timestamp()
     present = set(seen_ids)
-    grace_sources = [source for source in sources
-                     if not source.startswith("workday:") or source in faceted_workday_sources]
-    workday = sorted(set(sources) - set(grace_sources))
-    keys = [f"missing-board:{source}" for source in grace_sources]
+    keys = [f"missing-board:{source}" for source in sources]
     with connect() as conn:
-        states = {}
-        if keys:
-            # Both insertion and locking follow the same order in every scan.
-            conn.execute("""insert into public.state_docs (name, kind, value)
-                            select name, 'value', '{}'::jsonb
-                            from unnest(%s::text[]) as names(name) order by name
-                            on conflict do nothing""", (keys,))
-            states = dict(conn.execute(
-                """select name, value from public.state_docs
-                   where name = any(%s::text[]) order by name for update""", (keys,)))
-        current = [source for source in grace_sources
+        # Both insertion and locking follow the same order in every scan.
+        conn.execute("""insert into public.state_docs (name, kind, value)
+                        select name, 'value', '{}'::jsonb
+                        from unnest(%s::text[]) as names(name) order by name
+                        on conflict do nothing""", (keys,))
+        states = dict(conn.execute(
+            """select name, value from public.state_docs
+               where name = any(%s::text[]) order by name for update""", (keys,)))
+        current = [source for source in sources
                    if states[f"missing-board:{source}"].get("checked_at", 0) < stamp]
         previous = {source: {} for source in current}
         if current:
@@ -155,14 +150,10 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, faceted_workday_sourc
                 else:
                     pending[job_id] = since
             updates.append({"name": key, "value": {"checked_at": stamp, "missing": pending}})
-        if close or workday:
-            conn.execute("""update public.jobs as job set closed_at = %s
-                            where job.closed_at is null and (
-                              (job.id = any(%s::text[]) and job.last_seen <= %s)
-                              or (not (job.id = any(%s::text[])) and exists (
-                                select 1 from unnest(%s::text[]) as boards(source)
-                                where left(job.id, length(boards.source) + 1) = boards.source || ':'
-                              )))""", (now, list(close), now, list(present), workday))
+        if close:
+            conn.execute("""update public.jobs set closed_at = %s
+                            where id = any(%s::text[]) and closed_at is null
+                              and last_seen <= %s""", (now, list(close), now))
         if updates:
             conn.execute("""update public.state_docs as state
                             set value = changes.value, updated_at = now()

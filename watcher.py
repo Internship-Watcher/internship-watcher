@@ -328,7 +328,8 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
                          "url": canonical_url(f"https://{tenant}.{host}.myworkdayjobs.com/{site}{path}"),
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
-            return jobs, len(paths) < total
+            # An empty search is not proof of removal (a facet may have been retired).
+            return jobs, total == 0 or len(paths) < total
         if page + 1 == max_pages:
             return jobs, True
         time.sleep(page_delay)
