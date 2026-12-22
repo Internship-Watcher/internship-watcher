@@ -2063,12 +2063,6 @@
       "top": false
     },
     {
-      "name": "Bosch",
-      "ats": "smartrecruiters",
-      "board": "BoschGroup",
-      "top": false
-    },
-    {
       "name": "CRB",
       "ats": "smartrecruiters",
       "board": "CRB",
