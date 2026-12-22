@@ -6,7 +6,6 @@ export const ALERT_NAMES = Object.freeze({
   "internship-watcher:postings.yml": "Website postings refresh",
   "internship-watcher:website.yml": "Website checks",
   "internship-watcher:test.yml": "Tests",
-  "internship-watcher:source-doctor.yml": "Source doctor",
   "internship-watcher-discord:watch.yml": "Discord bot (legacy)",
   sources: "Job sources",
   data: "Job data",

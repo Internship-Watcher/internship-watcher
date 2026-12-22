@@ -24,6 +24,11 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
 - Every Workday board now requires at least 24 hours of confirmed absence before closing a missing job, like other company boards. A Workday search that returns no jobs no longer counts as a complete scan, so an empty result closes a job only after a laptop detail check confirms removal.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
+- Block many more locations outside the US, including three-letter country codes such as `SGP`, and military-only SkillBridge postings. Roles that also list a US location stay.
+
+### Removed
+
+- The unused Source Doctor workflow (`source-doctor.yml`). Nothing in this repository triggered it, and it was switched off; the legacy Discord bot repository keeps its own copy. Before this reaches `main`, remove its entry from the alert Worker’s live `TARGETS`, or the Worker will report a workflow it can’t check.
 
 ### Fixed
 
