@@ -37,15 +37,16 @@ problems, not silent green status.
 
 ### Source health
 
-After attempting to save health in Supabase, `pipeline.py` sends source keys,
+After saving health in Supabase, `pipeline.py` sends source keys,
 status flags, counts and timestamps to authenticated `POST /health`.
 No jobs, error bodies, database credentials or private artifacts are sent.
 The latest snapshot lives in the Durable Object; the raw snapshot is not public.
 Older snapshots cannot overwrite newer ones.
 
 After a source has returned postings, the Worker alerts when its raw results
-stay empty for **72 hours** for a company board or **5 hours** for SimplifyJobs,
-vanshb03 or an individual Jobright repo. Raw results are measured before job
+stay empty for **72 hours** for a company board or **5 hours** for SimplifyJobs
+or vanshb03. A Jobright page without rows already counts as a failed source, which
+alerts after 5 hours. Raw results are measured before job
 filters. A successful empty scan starts the clock, and a successful nonempty
 scan clears it. HTTP 304s, failed or skipped scans, and stale laptop results
 leave the clock unchanged and supply no evidence for a new alert or recovery.
@@ -174,7 +175,7 @@ later success; historical run tombstones remain for 7 days.
 Outbox events persist **before** Discord delivery. Missing webhook, HTTP errors
 and timeouts never mark an event sent. Retry occurs on the next distinct cron
 tick (10-minute backoff), even if the underlying problem recovered. Initial alerts
-precede their queued all-clears. At most 30 messages are attempted per tick;
+precede their queued all-clears. At most 20 messages are attempted per tick;
 excess stays queued. Event IDs remain internal; messages suppress link previews. Discord has no idempotency
 key: acceptance followed by a lost response, or a crash before recording delivery,
 can still duplicate a message. This is **not exactly-once delivery**.
@@ -247,7 +248,7 @@ existing incident: unobservability is not evidence that the problem is fixed.
    not prove actual recipients receive alerts.
 
 Local pipeline runs with **both** handoff settings absent skip export. Partial
-configuration, insecure URL or exhausted delivery is logged as a warning. Export
+configuration, insecure URL or exhausted delivery fails the pipeline. Export
 makes three attempts with a 20-second timeout and 1/2-second backoff; it never
 logs secret-bearing response/exception text. Failed DB sync does not emit a
 healthy snapshot: workflow failure and aging health cover it.

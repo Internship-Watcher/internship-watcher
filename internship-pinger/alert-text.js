@@ -46,10 +46,7 @@ export function quietSourceName(source, list) {
   try {
     const url = new URL(source), parts = url.pathname.split("/").filter(Boolean);
     if (list) {
-      const [owner, repo] = parts;
-      if (url.hostname === "raw.githubusercontent.com" && owner === "jobright-ai" && repo) {
-        return `Jobright's ${titleWords(repo)} list`;
-      }
+      const [owner] = parts;
       if (owner === "SimplifyJobs") return "SimplifyJobs";
       if (owner === "vanshb03") return "vanshb03";
       return `The list at ${url.hostname}`;
@@ -65,8 +62,9 @@ export function quietSourceName(source, list) {
 
 export function quietBoardBatch(entries) {
   const examples = entries.slice(0, 3).map((entry) => entry.quietBoard).join(", ");
+  const state = entries[0].kind === "All clear" ? "are returning postings again" : "have returned no postings";
   return { kind: entries[0].kind, name: ALERT_NAMES.sources,
-    reason: `${entries.length} company boards have returned no postings (including ${examples})` };
+    reason: `${entries.length} company boards ${state} (including ${examples})` };
 }
 
 const CONCLUSIONS = {

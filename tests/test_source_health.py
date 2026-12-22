@@ -61,16 +61,30 @@ class SourceHealthTests(unittest.TestCase):
              patch.object(watcher.requests, "get", side_effect=[
                  Mock(status_code=200, headers={}, json=lambda: [{"id": "a"}]),
                  Mock(status_code=200, headers={}, json=lambda: [{"id": "b", "active": False}]),
-                 Mock(status_code=200, headers={}, text="| Company | Title | Location | Date |"),
              ]):
             watcher.fetch_lever("shieldai")
             self.assertEqual(watcher.fetch_simplify({}), [])
-            watcher.fetch_jobright({"jobright": {"repos": ["example"]}})
             self.assertEqual(watcher.SOURCE_HEALTH[board].get("raw_postings"), 1)
             self.assertEqual(watcher.SOURCE_HEALTH[feed].get("raw_postings"), 1)
-            repo = "https://raw.githubusercontent.com/jobright-ai/example/master/README.md"
-            self.assertTrue(watcher.SOURCE_HEALTH[repo]["ok"])
-            self.assertEqual(watcher.SOURCE_HEALTH[repo].get("raw_postings"), 0)
+
+    def test_jobright_page_without_rows_is_a_failure(self):
+        repo = "https://raw.githubusercontent.com/jobright-ai/example/master/README.md"
+        for text in ("| Company | Title | Location | Date |", "<html>Error</html>", ""):
+            with self.subTest(text=text), patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+                 patch.object(watcher.requests, "get", return_value=Mock(status_code=200, headers={}, text=text)):
+                watcher.fetch_jobright({"jobright": {"repos": ["example"]}})
+                self.assertFalse(watcher.SOURCE_HEALTH[repo]["ok"])
+
+    def test_empty_pages_count_as_empty_even_when_the_total_is_positive(self):
+        with patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher.requests, "post", return_value=Mock(
+                 status_code=200, headers={}, json=lambda: {"total": 80, "jobPostings": []})), \
+             patch.object(watcher.requests, "get", return_value=Mock(
+                 status_code=200, headers={}, json=lambda: {"totalFound": 80, "content": []})):
+            watcher.fetch_workday("example/External/wd1")
+            watcher.fetch_smartrecruiters("Example")
+            counts = {url: (r["ok"], r.get("raw_postings")) for url, r in watcher.SOURCE_HEALTH.items()}
+        self.assertEqual(list(counts.values()), [(True, 0), (True, 0)], counts)
 
     def test_workday_counts_raw_search_results_and_preserves_laptop_observation_time(self):
         board = "example/External/wd1"
