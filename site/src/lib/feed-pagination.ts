@@ -12,3 +12,14 @@ export function pageWindow<T extends { id: string; first_seen: string }>(results
   }
   return { items: results.slice(start, start + size), hasMore: results.length > start + size };
 }
+
+// Freeze the order of roles at the first page. With a date cursor, closing a
+// role's oldest opening can move the role ahead of a cursor it never crossed.
+export function pageRoleIds(results: { roleId: string }[], size: number) {
+  return results.slice(size).map(row => row.roleId);
+}
+
+export function resolveRolePage<T extends { roleId: string }>(results: T[], ids: string[]) {
+  const byId = new Map(results.map(row => [row.roleId, row]));
+  return [...new Set(ids)].flatMap(id => byId.get(id) ?? []);
+}

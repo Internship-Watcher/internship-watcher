@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowIcon, PinIcon } from "@/components/shell/icons";
-import type { FeedRow } from "@/lib/feed";
+import type { FeedOpening, FeedRow } from "@/lib/feed";
 import { formatFirstSeen } from "@/lib/first-seen";
-import { boardReference } from "@/lib/job-link";
+import { ageLabel } from "@/lib/classify";
+import { boardReference, postingUrl } from "@/lib/job-link";
 import { PostingHighlights } from "./posting-highlights";
 import { CompanyMark } from "./company-mark";
 
@@ -56,10 +57,10 @@ export type DetailNavigation = {
 type Props = {
   row: FeedRow; url: URL | null; category: string | null; seasons: string[];
   onPay: (pay: string | null) => void;
-  moreHref: string; actions: ReactNode; error: string; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
+  moreHref: string; now: number; actions: (opening: FeedOpening) => ReactNode; openingError: (opening: FeedOpening) => string; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
 };
 
-export function JobDetails({ row, url, category, seasons, moreHref, actions, error, navigation, trigger, onPay }: Props) {
+export function JobDetails({ row, url, category, seasons, moreHref, now, actions, openingError, navigation, trigger, onPay }: Props) {
   const { previous, next, position, count, close: onClose } = navigation;
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
@@ -82,6 +83,8 @@ export function JobDetails({ row, url, category, seasons, moreHref, actions, err
     }
   }
 
+  const grouped = row.openings.length > 1;
+  const error = openingError(row);
   const found = formatFirstSeen(row.firstSeen);
   const ref = boardReference(row.id, row.url);
   return <dialog className="job-details" ref={dialog} aria-labelledby={title}
@@ -122,15 +125,28 @@ export function JobDetails({ row, url, category, seasons, moreHref, actions, err
         {ref ? <Description row={row} onPay={onPay} /> : <p className="detail-message">{url
           ? "The full description and requirements are available on the original posting."
           : "No description or application link is available for this role."}</p>}
+        {grouped && <ul aria-label="Openings">
+          {row.openings.map(opening => {
+            const link = postingUrl(opening.url);
+            const error = openingError(opening);
+            return <li key={opening.id}>
+              <span>{opening.location || "Location unavailable"}</span>{" "}
+              <time dateTime={opening.firstSeen}>{ageLabel(opening.firstSeen, now)}</time>{" "}
+              {link && <a href={link.href} target="_blank" rel="noopener noreferrer">View posting</a>}{" "}
+              {actions(opening)}
+              {error && <p role="alert">{error}</p>}
+            </li>;
+          })}
+        </ul>}
         {row.moreCount > 0 && <Link href={moreHref} onClick={onClose} className="detail-more">More roles at {row.company} →</Link>}
       </div>
-      <footer className="detail-footer">
+      {!grouped && <footer className="detail-footer">
         {error && <p className="row-error" role="alert">{error}</p>}
         {url ? <a className="btn btn-primary btn-lg" href={url.href} target="_blank" rel="noopener noreferrer">
           View posting <ArrowIcon size={17} />
         </a> : <p className="muted">Application link unavailable</p>}
-        <div className="detail-actions">{actions}</div>
-      </footer>
+        <div className="detail-actions">{actions(row)}</div>
+      </footer>}
     </div>
   </dialog>;
 }

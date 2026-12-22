@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { Candidate } from "./recommendation-types.ts";
 import { DEFAULT_FILTERS, feedHref, parseFilters, type FeedFilters } from "./feed.ts";
 import { selectFeed } from "./feed-selection.ts";
+import { pageWatchHits } from "./watch-poll.ts";
 
 const now = Date.UTC(2026, 11, 11, 12);
 const lastVisit = now - 2 * 24 * 60 * 60 * 1000;
@@ -110,7 +111,7 @@ test("company counts use the selected degree level before user filters", () => {
 test("digest uses lastVisit, or the last 24 hours when there is no visit time", () => {
   const jobs = [
     job({ id: "old", company: "Acme", first_seen: "2026-12-08T11:59:59Z" }),
-    job({ id: "fresh", company: "Acme", first_seen: "2026-12-09T12:00:01Z" }),
+    job({ id: "fresh", company: "Acme", title: "Data Analyst Intern", first_seen: "2026-12-09T12:00:01Z" }),
     job({ id: "fresh-northstar", company: "Northstar", first_seen: "2026-12-11T10:00:00Z" }),
     job({ id: "not-followed", company: "Other", first_seen: "2026-12-11T11:00:00Z" }),
   ];
@@ -237,4 +238,39 @@ test("default window includes active older jobs but posted filters and digest us
   assert.equal(all.counts.newSince, 0);
   assert.equal(all.digest.total, 0);
   assert.equal(selectFeed([old], filters({ posted: "7d" }), ctx()).jobs.length, 0);
+});
+
+test("groups matching openings before dating and counting roles", () => {
+  const old = job({ id: "old", location: "Boston, MA", first_seen: "2026-12-08T11:00:00Z" });
+  const repeat = job({ id: "repeat", company: "ACME", title: "Software-Engineering  Intern!" });
+  const fall = job({ id: "fall", title: "Software Engineering Intern (Fall 2027)" });
+  const result = selectFeed([repeat, fall, old], filters(), ctx());
+  assert.deepEqual(result.jobs.map(group => group.openings.map(opening => opening.id)), [["fall"], ["repeat", "old"]]);
+  assert.equal(result.jobs[1].first_seen, old.first_seen);
+  assert.deepEqual(result.counts, { bs: 2, grad: 0, newSince: 1 });
+  assert.equal(result.companyCounts.get("acme"), 2);
+  assert.equal(result.digest.total, 1);
+});
+
+test("location and closure filter individual openings, and repeats do not match a recent posted window", () => {
+  const old = job({ id: "old", location: "Boston, MA", first_seen: "2026-12-08T11:00:00Z" });
+  const repeat = job({ id: "repeat" });
+  assert.equal(selectFeed([repeat, old], filters({ posted: "24h" }), ctx()).jobs.length, 0);
+  const seattle = selectFeed([repeat, old], filters({ loc: "Seattle" }), ctx());
+  assert.deepEqual(seattle.jobs[0].openings.map(opening => opening.id), ["repeat"]);
+  const open = selectFeed([repeat, old], filters(), ctx({ closed: ["old"] }));
+  assert.equal(open.jobs[0].first_seen, repeat.first_seen);
+  assert.equal(open.jobs[0].roleId, seattle.jobs[0].roleId);
+});
+
+test("search watch sees one hit per role and ignores a repeat of a role older than its boundary", () => {
+  const old = job({ id: "old", first_seen: "2026-12-08T11:00:00Z" });
+  const repeat = job({ id: "repeat" });
+  const fresh = job({ id: "fresh", title: "Data Intern" });
+  const another = job({ id: "another", title: "Data Intern!" });
+  const { jobs } = selectFeed([repeat, fresh, another, old], filters(), ctx());
+  const hits = jobs.map(group => ({
+    id: group.roleId, title: group.title, company: group.company, firstSeen: group.first_seen,
+  }));
+  assert.deepEqual(pageWatchHits(hits, lastVisit, null).hits.map(hit => hit.title.replace(/!$/, "")), ["Data Intern"]);
 });

@@ -10,7 +10,9 @@ import { ArrowIcon, BookmarkIcon, PinIcon } from "@/components/shell/icons";
 import { JobDetails, type DetailNavigation } from "./job-details";
 import { postingUrl } from "@/lib/job-link";
 import { CompanyMark } from "./company-mark";
-import type { FeedRow } from "@/lib/feed";
+import type { FeedOpening, FeedRow } from "@/lib/feed";
+
+type OpeningState = { trackerId: string; status: string | null; version: string | null; busy: boolean; error: string };
 
 type Props = {
   onDismiss?: (key: string) => void; dismissBusy?: boolean;
@@ -21,16 +23,29 @@ type Props = {
 
 export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop, userId, loginHref, moreHref, onToggleStar, onOpen, navigation }: Props) {
   const router = useRouter();
-  const tracking = typeof row.tracking === "string" ? null : row.tracking;
-  const [trackerId, setTrackerId] = useState(tracking?.jobId ?? row.id);
-  const [status, setStatus] = useState<string | null>(tracking?.status ?? null);
-  // The row version this tab last saw; unsaving is refused if the tracker row changed since.
-  const [version, setVersion] = useState<string | null>(tracking?.updatedAt ?? null);
+  const [states, setStates] = useState<Record<string, OpeningState>>({});
   const [pay, setPay] = useState<string | null>(row.signals?.pay ?? null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const tracked = Boolean(status);
-  const applied = Boolean(status) && status !== "saved";
+  const grouped = row.openings.length > 1;
+
+  function stateFor(opening: FeedOpening): OpeningState {
+    const tracking = typeof opening.tracking === "string" ? null : opening.tracking;
+    return states[opening.id] ?? {
+      trackerId: tracking?.jobId ?? opening.id, status: tracking?.status ?? null,
+      version: tracking?.updatedAt ?? null, busy: false, error: "",
+    };
+  }
+
+  function update(opening: FeedOpening, state: OpeningState) {
+    setStates(current => ({ ...current, [opening.id]: state }));
+  }
+
+  const tracked = row.openings.some(opening => stateFor(opening).status || opening.tracking === "multiple");
+  const saved = row.openings.some(opening => stateFor(opening).status === "saved");
+  const applied = row.openings.some(opening => {
+    const status = stateFor(opening).status;
+    return status && status !== "saved";
+  });
+  const error = stateFor(row).error;
   // Feeds sometimes store placeholders such as "N/A"; only real season terms are worth a tag.
   const seasons = row.terms.filter((value) => /^(Summer|Fall|Spring|Winter) 20\d\d$/.test(value));
   const term = preferredTerm && seasons.includes(preferredTerm) ? preferredTerm : seasons[0];
@@ -38,46 +53,46 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
   const url = postingUrl(row.url);
   const trigger = useRef<HTMLButtonElement>(null);
 
-  async function changeStatus(next: "saved" | "applied" | null) {
+  async function changeStatus(opening: FeedOpening, next: "saved" | "applied" | null) {
     if (!userId) { router.push(loginHref); return; }
-    if (busy || applied || typeof row.tracking === "string") return;
-    setBusy(true);
-    setError("");
-    setStatus(next);
+    const state = stateFor(opening);
+    const { status, trackerId, version } = state;
+    if (state.busy || (status && status !== "saved") || typeof opening.tracking === "string") return;
+    update(opening, { ...state, status: next, busy: true, error: "" });
     try {
       if (status === "saved" && !next && !version) throw new Error("Unknown tracker version");
       const { data, error } = await writeTracking(createClient(), userId, trackerId, status === "saved", next, version ?? undefined);
       if (error) throw error;
-      if (data) {
-        setTrackerId(data.job_id);
-        if ("status" in data && typeof data.status === "string") setStatus(data.status);
-      }
-      setVersion(data?.updated_at ?? null);
+      update(opening, {
+        trackerId: data?.job_id ?? trackerId,
+        status: data && "status" in data && typeof data.status === "string" ? data.status : next,
+        version: data?.updated_at ?? null, busy: false, error: "",
+      });
     } catch {
-      setStatus(status);
-      setError(status === "saved" && !next
+      update(opening, { ...state, error: status === "saved" && !next
         ? "Couldn’t unsave: this role has notes or changed in the tracker. Remove it from the tracker instead."
-        : "Couldn’t update this role. Refresh to check its latest status.");
-    } finally {
-      setBusy(false);
+        : "Couldn’t update this role. Refresh to check its latest status." });
     }
   }
 
-  function actions(expanded: boolean) {
-    if (row.tracking === "unavailable") {
+  function actions(opening: FeedOpening, expanded: boolean) {
+    const { status, busy } = stateFor(opening);
+    const tracked = Boolean(status);
+    const applied = tracked && status !== "saved";
+    if (opening.tracking === "unavailable") {
       return <button className="btn" type="button" onClick={() => router.refresh()}>Retry tracker</button>;
     }
-    if (row.tracking === "multiple") {
+    if (opening.tracking === "multiple") {
       return <Link className="btn" href="/tracker" title="Multiple tracker entries for this role">Review in tracker</Link>;
     }
     const label = tracked ? "Saved" : "Save";
     return <>
       <button type="button" className="act save" aria-pressed={tracked} disabled={busy || applied}
-        onClick={() => changeStatus(tracked ? null : "saved")} aria-label={label} title={tracked ? "Saved" : "Save role"}>
+        onClick={() => changeStatus(opening, tracked ? null : "saved")} aria-label={label} title={tracked ? "Saved" : "Save role"}>
         <BookmarkIcon />{expanded && label}
       </button>
       <button type="button" className="act applied" aria-pressed={applied} disabled={busy || applied}
-        onClick={() => changeStatus("applied")}>{applied ? "Applied ✓" : "Mark applied"}</button>
+        onClick={() => changeStatus(opening, "applied")}>{applied ? "Applied ✓" : "Mark applied"}</button>
     </>;
   }
 
@@ -99,10 +114,12 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
         <span className="sr-only">Why this role matches</span>
         {row.reasons.map((reason, i) => <span key={i}>{reason}</span>)}
         {row.dismissalKey && onDismiss && !tracked && <button className="link-btn" type="button"
-          disabled={busy || dismissBusy} onClick={() => onDismiss(row.dismissalKey!)}>Not interested</button>}
+          disabled={stateFor(row).busy || dismissBusy} onClick={() => onDismiss(row.dismissalKey!)}>Not interested</button>}
       </div>}
       <div className="job-meta">
         {row.location && <span className="location"><PinIcon />{row.location}</span>}
+        {grouped && <span>{row.openings.every(opening => opening.location === row.location)
+          ? `${row.openings.length} openings` : `+${row.openings.length - 1} more openings`}</span>}
         {row.signals?.sponsorship && <span className="job-snippet">{row.signals.viaFeed ? "Sponsorship reported by feed" : row.signals.sponsorship === "welcome" ? "Sponsorship possible" : "Sponsorship mentioned"}</span>}
         {pay && <span className="role-pay">{pay}</span>}
         {term && !row.reasons?.includes(term) && <span className="tag">{term}</span>}
@@ -113,10 +130,14 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
 
     </div>
     <div className="job-actions">
-      {actions(false)}
+      {grouped ? <>
+        {saved && <span>Saved</span>}
+        {applied && <span>Applied</span>}
+        {tracked && !saved && !applied && <span>In tracker</span>}
+      </> : actions(row, false)}
     </div>
     {navigation && <JobDetails row={row} onPay={setPay} url={url} category={category} seasons={seasons} moreHref={moreHref}
-      actions={actions(true)} error={error} trigger={trigger} navigation={navigation} />}
+      actions={opening => actions(opening, true)} openingError={opening => stateFor(opening).error} now={now} trigger={trigger} navigation={navigation} />}
     {!navigation && error && <p className="row-error" role="alert">{error}</p>}
   </article>;
 }
