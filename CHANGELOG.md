@@ -27,8 +27,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
-- The laptop warns and skips Jobright detail checks when `.jobright_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
-- Workday absence grace uses distinct laptop scan times. Capped listings and live detail checks clear pending absences for the jobs they confirm.
+- The laptop warns and skips the affected detail checks when `.jobright_checks.json` or `.workday_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
+- Workday absence grace uses distinct laptop scan times. Capped listings, live detail checks, and sightings committed before a checkpoint failure reset pending absences. Empty laptop results count as capped even when older collectors marked them complete.
 - Jobright detail-closure errors allow the pipeline to continue only after the savepoint leaves the outer transaction active.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
 - Workday detail-candidate read errors no longer interrupt laptop collection.

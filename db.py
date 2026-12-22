@@ -147,6 +147,7 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
                 previous[source][job_id] = last_seen
         updates = []
         close = set()
+        close_laptop = {}
         for source in current:
             key = f"missing-board:{source}"
             stamp = stamps[source]
@@ -157,9 +158,21 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
             if source in complete:
                 pending = {}
                 for job_id in previous[source].keys() - present - confirmed_present:
+                    last_seen = previous[source][job_id]
+                    if laptop:
+                        # Keep the runner sighting with this timer so capped scans of other
+                        # IDs cannot hide an upsert that committed before a checkpoint failed.
+                        absence = prior.get(job_id)
+                        sighting = last_seen.timestamp()
+                        if not isinstance(absence, dict) or absence.get("last_seen") != sighting:
+                            absence = {"since": stamp, "last_seen": sighting}
+                        if stamp - absence["since"] >= MISSING_GRACE_SECONDS:
+                            close_laptop[job_id] = last_seen
+                        else:
+                            pending[job_id] = absence
+                        continue
                     since = prior.get(job_id, stamp)
-                    # Laptop sightings are tracked by the snapshot, while last_seen uses runner time.
-                    if not laptop and previous[source][job_id].timestamp() > since:
+                    if last_seen.timestamp() > since:
                         since = stamp
                     if stamp - since >= MISSING_GRACE_SECONDS:
                         close.add(job_id)
@@ -175,6 +188,12 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
             conn.execute("""update public.jobs set closed_at = %s
                             where id = any(%s::text[]) and closed_at is null
                               and last_seen <= %s""", (now, list(close), now))
+        if close_laptop:
+            conn.execute("""update public.jobs as job set closed_at = %s
+                            from unnest(%s::text[], %s::timestamptz[]) as sightings(id, last_seen)
+                            where job.id = sightings.id and job.closed_at is null
+                              and job.last_seen = sightings.last_seen""",
+                         (now, list(close_laptop), list(close_laptop.values())))
         if updates:
             conn.execute("""update public.state_docs as state
                             set value = changes.value, updated_at = now()

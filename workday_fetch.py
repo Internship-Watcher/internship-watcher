@@ -48,6 +48,11 @@ def load_backoff(path):
     return data
 
 
+def warn_bad_check_state(path, source):
+    print(f'[warn] Could not read valid {Path(path).name} state. Skipping {source} detail checks.',
+          file=sys.stderr)
+
+
 def load_jobright_state(path):
     try:
         state = load_backoff(path)
@@ -58,8 +63,24 @@ def load_jobright_state(path):
             raise ValueError('Invalid Jobright check history')
         return state
     except (OSError, ValueError, RecursionError):
-        print(f'[warn] Could not read valid {path.name} state. Skipping Jobright detail checks.',
-              file=sys.stderr)
+        warn_bad_check_state(path, 'Jobright')
+        return None
+
+
+def load_workday_cursor(path):
+    try:
+        state = json.loads(Path(path).read_text(encoding='utf-8'))
+        cursor = state.get('cursor') if isinstance(state, dict) else None
+        if not isinstance(cursor, str) or '\0' in cursor:
+            raise ValueError('Invalid detail-check cursor')
+        if cursor:
+            _, board, _ = cursor.split(':', 2)
+            detail_path(board, cursor)
+        return cursor
+    except FileNotFoundError:
+        return ''
+    except (OSError, ValueError, RecursionError):
+        warn_bad_check_state(path, 'Workday')
         return None
 
 
@@ -174,12 +195,9 @@ def check_missing(boards, database_url, check_path, dry_run, blocked):
     capped = [board for board, result in boards.items() if result['ok'] and result['truncated']]
     if not capped or blocked.is_set():
         return 0
-    try:
-        cursor = json.loads(Path(check_path).read_text(encoding='utf-8'))['cursor']
-        if not isinstance(cursor, str):
-            raise ValueError('Invalid detail-check cursor')
-    except FileNotFoundError:
-        cursor = ''
+    cursor = load_workday_cursor(check_path)
+    if cursor is None:
+        return 0
     seen = {job['id'] for result in boards.values() for job in result['jobs']}
     from psycopg import Error  # only the database path needs it
 
