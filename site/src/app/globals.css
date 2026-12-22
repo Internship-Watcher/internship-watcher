@@ -225,6 +225,11 @@ button:disabled { cursor: default; opacity: .6; }
 .job-snippet { margin: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-snippet a { position: relative; z-index: 1; color: var(--accent-text); }
 .job-snippet a:hover { text-decoration: underline; }
+.role-openings { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 1px 6px 1px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; white-space: nowrap; }
+.role-openings:hover { background: var(--raised); }
+.role-openings svg { rotate: -90deg; color: var(--muted); }
+.role-state { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--accent-text); border-radius: 6px; background: var(--accent-tint); color: var(--accent-text); font-size: 12px; white-space: nowrap; }
+.role-state svg { fill: currentColor; }
 .job-actions { flex-wrap: wrap; align-self: center; position: relative; z-index: 1; display: flex; gap: 6px; align-items: flex-start; }
 .act { height: 36px; padding: 0 10px; border-radius: 6px; font-size: 12.5px; border: 1px solid var(--border); background: transparent; color: var(--text); white-space: nowrap; }
 .act:hover:not(:disabled) { background: var(--raised); }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { freshMatches, type WatchHit } from './watch-state.ts';
+import { freshMatches, parseWatch, recordHits, startWatch, type WatchHit } from './watch-state.ts';
 
 const hit = (id: string, firstSeen: string): WatchHit => ({ id, firstSeen, company: 'Acme', title: `Role ${id}` });
 const t0 = Date.parse('2026-01-01T00:00:00.000Z');
@@ -35,4 +35,11 @@ test('does not mutate hits or seen inputs', () => {
   assert.deepEqual(out, [hit('1', t1)]);
   assert.deepEqual(hits, snap);
   assert.deepEqual(seen, ['0']);
+});
+
+test("a role whose oldest opening changes cannot alert again after 500 other roles", () => {
+  const watch = startWatch("/", t0, [hit("repeated", t1)], false, true);
+  const laterHits = Array.from({ length: 501 }, (_, i) => hit(`other-${i}`, t1));
+  const stored = parseWatch(JSON.stringify(recordHits(watch, laterHits).watch), query => query)!;
+  assert.deepEqual(recordHits(stored, [hit("repeated", "2026-01-02T00:00:00Z")]).fresh, []);
 });
