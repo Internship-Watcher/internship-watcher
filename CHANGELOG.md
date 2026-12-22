@@ -31,6 +31,10 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Every Workday board now requires at least 24 hours of confirmed absence before closing a missing job, like other company boards. A Workday search that returns no jobs no longer counts as a complete scan, so an empty result closes a job only after a laptop detail check confirms removal.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
 
+### Removed
+
+- The unused Source Doctor workflow (`source-doctor.yml`). Nothing in this repository triggered it, and it was switched off; the legacy Discord bot repository keeps its own copy. Before this reaches `main`, remove its entry from the alert Worker’s live `TARGETS`, or the Worker will report a workflow it can’t check.
+
 ### Fixed
 
 - The laptop warns and skips the affected detail checks when `.jobright_checks.json` or `.workday_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
