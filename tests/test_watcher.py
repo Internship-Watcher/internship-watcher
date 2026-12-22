@@ -412,6 +412,29 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue((self.root/'delivery_state.json').exists())
 
 
+class WorkdayHostCheckTests(unittest.TestCase):
+    """A Workday 429 is a skip only when the host really is Workday."""
+
+    def setUp(self):
+        watcher.SOURCE_HEALTH.clear()
+
+    @patch('watcher.time.sleep')
+    @patch('watcher.requests.post')
+    def test_workday_lookalike_url_is_not_treated_as_workday(self, post, sleep):
+        post.return_value = Mock(status_code=429, headers={'Retry-After': '0'})
+        url = 'https://evil.example/.myworkdayjobs.com/wday/cxs/x/y/jobs'
+        self.assertIsNone(watcher.fetch(url, post_json={}))
+        self.assertNotIn('skipped', watcher.SOURCE_HEALTH[url])
+
+    @patch('watcher.time.sleep')
+    @patch('watcher.requests.post')
+    def test_real_workday_host_429_is_a_skip(self, post, sleep):
+        post.return_value = Mock(status_code=429, headers={'Retry-After': '0'})
+        url = 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/careers/jobs'
+        self.assertIsNone(watcher.fetch(url, post_json={}))
+        self.assertTrue(watcher.SOURCE_HEALTH[url]['skipped'])
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -432,3 +455,4 @@ class FetchRetryAfterTest(unittest.TestCase):
         get.side_effect = [Mock(status_code=500, headers={}), Mock(status_code=200, headers={}, json=lambda: [1])]
         self.assertEqual(watcher.fetch('https://boards-api.example/y'), [1])
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [1])
+

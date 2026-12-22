@@ -31,6 +31,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- Removed Deel’s Ashby board (`deel`), which has returned HTTP 404 since Dec 21, 2026; no replacement board was found.
+- Workday rate-limit handling and the Worker’s laptop-outage grouping match the URL host (`*.myworkdayjobs.com`) instead of a substring, so a lookalike URL is not treated as Workday.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
 - Jobright detail-closure database errors and Workday detail-candidate read errors no longer interrupt the rest of their respective runs.
 - Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.

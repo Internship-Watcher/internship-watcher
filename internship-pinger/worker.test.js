@@ -240,6 +240,17 @@ test("one down source and stale/missing laptop feed alert independently of green
   assert.ok(h.messages.some((m) => m.includes("laptop")));
 });
 
+test("laptop outage only hides real Workday hosts, not lookalike sources", async () => {
+  const h = harness({ PIPELINE_HEALTH_TOKEN: "test-health-token", SOURCE_HEALTH_ENABLED: "true" });
+  const since = (BASE - 5 * 60 * MIN) / 1000;
+  await health(h, { "https://evil.example/?myworkdayjobs.com": { ok: false, failing_since: since },
+    "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/careers/jobs": { ok: false, failing_since: since },
+    "workday:laptop-results": { ok: false, laptop_unavailable_since: (BASE - 30 * MIN) / 1000 } });
+  await h.tick(); await h.tick(10);
+  assert.ok(h.messages.some((m) => m.includes("https://evil.example/?myworkdayjobs.com has been down")));
+  assert.ok(!h.messages.some((m) => m.includes("acme.wd5.myworkdayjobs.com")));
+});
+
 test("missing or stale pipeline health is explicit; unavailable health never clears source outage", async () => {
   const h = harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
   await h.tick(); await h.tick(10);
