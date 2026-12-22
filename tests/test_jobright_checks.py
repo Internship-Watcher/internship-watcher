@@ -1,6 +1,11 @@
 import json
+import tempfile
 import unittest
+from contextlib import redirect_stderr
 from datetime import datetime, timezone
+from functools import partial
+from io import StringIO
+from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 import psycopg
@@ -119,3 +124,69 @@ class JobrightPayloadTests(unittest.TestCase):
                 workday_results.validate_results({**payload, 'jobright_checks': checks}, [])
         with self.assertRaises(ValueError):
             workday_results.validate_results({**payload, 'jobright_check': {}}, [])
+
+
+class JobrightStateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.state = root / '.jobright_checks.json'
+        self.backoff = root / '.workday_backoff.json'
+        cfg = {'companies': [{'name': 'Example', 'ats': 'workday', 'tenant': 'example',
+                              'site': 'Careers', 'host': 'wd5'}], 'jobright': {'enabled': True}}
+        config_path = root / 'config.json'
+        config_path.write_text(json.dumps(cfg))
+        self.board = 'example/Careers/wd5'
+        self.result = {'ok': True, 'error': None, 'jobs': [], 'truncated': False}
+        self.enterContext(patch.dict('os.environ', {'WORKDAY_DATABASE_URL': 'unused'}))
+        self.enterContext(patch.object(watcher, 'CONFIG_PATH', config_path))
+        self.enterContext(patch.object(workday_fetch, 'JOBRIGHT_CHECK_PATH', self.state))
+        self.enterContext(patch.object(workday_fetch, 'collect',
+                                       partial(workday_fetch.collect, backoff_path=self.backoff)))
+        self.fetch = self.enterContext(patch.object(workday_fetch, '_fetch_board',
+                                                   return_value=(self.board, self.result, {})))
+        self.enterContext(patch.object(workday_fetch, 'check_missing', return_value=0))
+        self.check = self.enterContext(patch.object(workday_fetch, 'check_jobright', return_value={}))
+        self.write = self.enterContext(patch.object(workday_fetch, 'write_results_db'))
+
+    def assert_workday_publishes_without_jobright(self):
+        self.fetch.reset_mock()
+        self.write.reset_mock()
+        with redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(workday_fetch.main(['--db', '--workers', '1']), 0)
+        self.fetch.assert_called_once()
+        self.write.assert_called_once()
+        self.check.assert_not_called()
+        data = self.write.call_args.args[1]
+        self.assertEqual(data['boards'], {self.board: self.result})
+        self.assertNotIn('jobright_checks', data)
+        warning, = stderr.getvalue().splitlines()
+        self.assertIn('.jobright_checks.json', warning)
+
+    def test_bad_jobright_state_warns_and_preserves_the_file(self):
+        for raw in (b'{', b'\xff', b'[]', b'{"blocks": 0, "retry_at": "soon"}',
+                    b'{"blocks": 0, "retry_at": 0, "checked": "jobright:ab12"}',
+                    b'{"blocks": 0, "retry_at": 0, "checked": [42]}'):
+            with self.subTest(raw=raw):
+                self.state.write_bytes(raw)
+                self.assert_workday_publishes_without_jobright()
+                self.assertEqual(self.state.read_bytes(), raw)
+
+    def test_unreadable_jobright_state_warns_and_keeps_the_path(self):
+        self.state.mkdir()  # Reading a directory fails even for users with elevated permissions.
+        self.assert_workday_publishes_without_jobright()
+        self.assertTrue(self.state.is_dir())
+
+    def test_missing_jobright_state_still_allows_checks(self):
+        self.assertEqual(workday_fetch.main(['--db', '--workers', '1']), 0)
+        self.check.assert_called_once()
+        self.write.assert_called_once()
+
+    def test_malformed_workday_backoff_still_fails_closed(self):
+        self.backoff.write_text('{')
+        with self.assertRaises(ValueError):
+            workday_fetch.main(['--db', '--workers', '1'])
+        self.fetch.assert_not_called()
+        self.check.assert_not_called()
+        self.write.assert_not_called()
