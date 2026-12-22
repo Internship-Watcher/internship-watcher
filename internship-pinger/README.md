@@ -39,11 +39,33 @@ problems, not silent green status.
 
 ### Source health
 
-After saving health in Supabase, `pipeline.py` sends **only source keys,
-ok/skipped flags, outage timestamps and four job-data numbers** to authenticated
-`POST /health`. No jobs, error bodies, database credentials or private artifacts are sent.
+After attempting to save health in Supabase, `pipeline.py` sends source keys,
+status flags, counts and timestamps to authenticated `POST /health`.
+No jobs, error bodies, database credentials or private artifacts are sent.
 The latest snapshot lives in the Durable Object; the raw snapshot is not public.
 Older snapshots cannot overwrite newer ones.
+
+After a source has returned postings, the Worker alerts when its raw results
+stay empty for **72 hours** for a company board or **5 hours** for SimplifyJobs,
+vanshb03 or an individual Jobright repo. Raw results are measured before job
+filters. A successful empty scan starts the clock, and a successful nonempty
+scan clears it. HTTP 304s, failed or skipped scans, and stale laptop results
+leave the clock unchanged and supply no evidence for a new alert or recovery.
+Workday uses the laptop's observation timestamp, so rereading a snapshot cannot
+extend the measured period. Updating the laptop collector makes its existing
+`total` field available for successful empty results. Older laptop snapshots
+with an empty job list and no total leave the raw count unknown.
+
+The pipeline sends these optional fields on source records with usable evidence:
+
+| Field | Meaning |
+|---|---|
+| `empty_since` | Unix seconds when the empty streak began. `0` means the scan returned postings. |
+| `raw_scan_at` | Unix seconds when the raw result was observed. |
+| `empty_grace_hours` | `5` for lists. Company boards use the default of 72 hours. |
+
+More than ten company-board notifications of the same kind in a tick share one
+Discord message. Each board keeps its own incident and recovery state.
 
 ### Job data
 
@@ -57,6 +79,8 @@ read cheaply after its writes:
 | `open_jobs_24h_max` | highest `open_jobs` in the last 24 h, from hourly buckets kept in `health.json` (no query) | `open_jobs` is below half of it |
 | `newest_first_seen` | `max(jobs.first_seen)` (from `jobs_first_seen_idx`) | nothing new in 24 h |
 | `postings_snapshot_at` | the one `posting_snapshot` row's `generated_ms` | older than 36 h (the site turns pay/sponsorship filters off at 48 h) |
+| `open_jobs_by_source` | visible feed counts in the same site window, keyed by Greenhouse, Ashby, Lever, SmartRecruiters, Workday, SimplifyJobs, vanshb03 and Jobright source IDs | a group's count is below half its 24 h maximum, with a baseline of at least 50 |
+| `open_jobs_by_source_24h_max` | highest hourly count over 24 h for each group, kept in `health.json` | used for the source-group comparison above |
 
 Thresholds are `DATA_LIMITS` in `worker.js` (the 24 h window is also
 `OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`). A failed read is sent as `null`
@@ -70,6 +94,11 @@ open through zero or an unknown baseline and clears only after two checks with a
 positive count at least half of a valid maximum. An unknown comparison resets that
 recovery streak; other data checks continue. The rolling maximum can fall as older
 counts leave the 24 h window. An active drop retains its pre-drop maximum across restarts; recovery requires a positive count at least half of that reference, even after the rolling maximum falls.
+
+The quiet-source and source-group fields are optional during rollout. The Worker
+silently leaves a check unknown when its evidence is missing or invalid. A
+laptop-wide outage pauses both new Workday checks. Deploy the pipeline first to
+start collecting evidence, then deploy the Worker. Either order is compatible.
 
 ## Public status
 
@@ -220,7 +249,7 @@ existing incident: unobservability is not evidence that the problem is fixed.
    not prove actual recipients receive alerts.
 
 Local pipeline runs with **both** handoff settings absent skip export. Partial
-configuration, insecure URL or exhausted delivery fails the pipeline. Export
+configuration, insecure URL or exhausted delivery is logged as a warning. Export
 makes three attempts with a 20-second timeout and 1/2-second backoff; it never
 logs secret-bearing response/exception text. Failed DB sync does not emit a
 healthy snapshot: workflow failure and aging health cover it.
