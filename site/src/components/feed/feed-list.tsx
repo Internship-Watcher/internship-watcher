@@ -4,12 +4,11 @@ import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
 import { DEFAULT_FILTERS, feedHref, type FeedFilters, type FeedRow } from "@/lib/feed";
-import { PAGE_SIZE } from "@/lib/utils";
 import { JobRow } from "./job-row";
 
 type Props = {
   onDismiss?: (key: string) => void; dismissBusy?: boolean;
-  initialRows: FeedRow[]; filters: FeedFilters; initialRemainingRoleIds: string[]; total: number | null; userId: string | null; topCompanies: string[];
+  initialRows: FeedRow[]; filters: FeedFilters; initialHasMore: boolean; total: number | null; userId: string | null; topCompanies: string[];
   now: number; tz: string; lastVisit: number | null; newCount: number | null; loginHref: string;
 };
 
@@ -17,15 +16,14 @@ type Section = { label: TimeGroup; rows: FeedRow[]; split: number | null };
 
 function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
 
-export function FeedList({ onDismiss, dismissBusy, initialRows, initialRemainingRoleIds, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
+export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState(initialRows);
   const [top, setTop] = useState(() => new Set(topCompanies.map((name) => name.toLowerCase())));
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
-  const [remainingRoleIds, setRemainingRoleIds] = useState(initialRemainingRoleIds);
-  const hasMore = remainingRoleIds.length > 0;
+  const [hasMore, setHasMore] = useState(initialHasMore);
 
   // The divider sits after the last row that is newer than the last visit, once older rows are loaded below it.
   const lastNew = lastVisit ? rows.findLastIndex((row) => new Date(row.firstSeen).getTime() > lastVisit) : -1;
@@ -48,22 +46,15 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialRemaining
     try {
       const url = new URL(feedHref(filters), window.location.origin);
       url.pathname = "/api/feed";
-      const added: FeedRow[] = [];
-      let consumed = 0;
-      while (consumed < remainingRoleIds.length && added.length < PAGE_SIZE) {
-        const ids = remainingRoleIds.slice(consumed, consumed + PAGE_SIZE - added.length);
-        const response = await fetch(url, {
-          method: "POST", cache: "no-store",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(ids),
-        });
-        if (!response.ok) throw new Error("Feed unavailable");
-        const result: { rows: FeedRow[] } = await response.json();
-        added.push(...result.rows);
-        consumed += ids.length;
-      }
-      setRemainingRoleIds(remainingRoleIds.slice(consumed));
-      setRows(current => [...current, ...added]);
+      const response = await fetch(url, {
+        method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shown: rows.map(row => row.roleId), before: now }),
+      });
+      if (!response.ok) throw new Error("Feed unavailable");
+      const result: { rows: FeedRow[]; hasMore: boolean } = await response.json();
+      setHasMore(result.hasMore);
+      setRows(current => [...current, ...result.rows]);
     } catch {
       setLoadError("Couldn’t load more roles. Please try again.");
     } finally {
