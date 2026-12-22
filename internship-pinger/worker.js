@@ -293,10 +293,9 @@ function quietSource(source, record, now, checked) {
   if (observed === null || since === null || since > observed ||
       (record.empty_grace_hours !== undefined && !list)) return;
   const key = `quiet-source/${source}`;
-  if (since === 0 || observed - since < (list ? 5 : 72) * HOUR) {
-    checked.add(key);
-    return;
-  }
+  // Only postings clear an incident. A new, short empty streak is neither quiet nor recovered.
+  if (since === 0) checked.add(key);
+  if (since === 0 || observed - since < (list ? 5 : 72) * HOUR) return;
   const name = quietSourceName(source, list);
   return observation(key, key, ALERT_NAMES.sources, `${name} has returned no postings since ${discordTime(since)}`,
     { checkedIntermittently: true, ...(list ? {} : { quietBoard: name }) });
