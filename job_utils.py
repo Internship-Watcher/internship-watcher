@@ -96,7 +96,10 @@ def job_identity(job):
     # (title plus requisition ID) is stable, so feeds and the board share one identity.
     if host.endswith('.myworkdayjobs.com') and 'job' in parts and parts[-1] != 'job':
         return 'workday:' + host.split('.')[0] + ':' + parts[-1].lower()
-    return 'url:' + url if url else 'id:' + job['id']
+    if not url:
+        return 'id:' + job['id']
+    # Sources list one page with and without "www." or an end slash.
+    return 'url:' + urlunsplit((p.scheme, p.netloc.removeprefix('www.'), p.path.rstrip('/'), p.query, p.fragment))
 
 
 UNKNOWN_TERMS = {'', 'n/a', 'na', 'none', 'unknown', 'tbd'}

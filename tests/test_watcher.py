@@ -38,6 +38,15 @@ class CleanJobTests(unittest.TestCase):
         self.assertEqual(cleaned['terms'], ['Summer 2027'])
         self.assertEqual(clean_job({'id': 'b', 'title': ' '})['title'], 'Untitled')
 
+    def test_links_that_differ_only_by_www_or_an_end_slash_share_one_identity(self):
+        def identity(url):
+            return job_identity({'id': 'x', 'url': url})
+        self.assertEqual(identity('https://www.amazon.jobs/en/jobs/1/swe'), identity('https://amazon.jobs/en/jobs/1/swe'))
+        self.assertEqual(identity('https://daycos.bamboohr.com/careers/32/'), identity('https://daycos.bamboohr.com/careers/32'))
+        self.assertNotEqual(identity('https://a.com/jobs?id=1'), identity('https://a.com/jobs?id=2'))
+        self.assertNotEqual(identity('https://a.com/#/jobs/1'), identity('https://a.com/#/jobs/2'))
+        self.assertEqual(canonical_url('https://www.a.com/jobs/1/'), 'https://www.a.com/jobs/1/')
+
     def test_valid_job_identity_is_unchanged(self):
         from job_utils import clean_job
         j = job()
