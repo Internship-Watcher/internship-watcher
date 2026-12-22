@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { ArrowIcon, PinIcon } from "@/components/shell/icons";
 import type { FeedOpening, FeedRow } from "@/lib/feed";
 import { formatFirstSeen } from "@/lib/first-seen";
 import { ageLabel } from "@/lib/classify";
 import { boardReference, postingUrl } from "@/lib/job-link";
+import { openingPlaces } from "@/lib/opening-places";
 import { PostingHighlights } from "./posting-highlights";
 import { CompanyMark } from "./company-mark";
 
@@ -57,10 +59,63 @@ export type DetailNavigation = {
 type Props = {
   row: FeedRow; url: URL | null; category: string | null; seasons: string[];
   onPay: (pay: string | null) => void;
-  moreHref: string; now: number; actions: (opening: FeedOpening, name?: string) => ReactNode; openingError: (opening: FeedOpening) => string; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
+  moreHref: string; now: number; actions: (opening: FeedOpening, name?: string) => ReactNode; openingError: (opening: FeedOpening) => string; isTracked: (opening: FeedOpening) => boolean; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
 };
 
-export function JobDetails({ row, url, category, seasons, moreHref, now, actions, openingError, navigation, trigger, onPay }: Props) {
+const place = (location: string) => /^(remote|location unavailable)/i.test(location) ? `(${location.toLowerCase()})` : `in ${location}`;
+
+type OpeningsProps = Pick<Props, "row" | "now" | "actions" | "openingError" | "isTracked"> & {
+  titleId: string; places: { location: string; openings: FeedOpening[] }[];
+};
+
+// Repeats in one place are usually the same posting, so only the newest shows until asked,
+// plus any the reader had already saved or applied to.
+function Openings({ row, now, titleId, places, actions, openingError, isTracked }: OpeningsProps) {
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [tracked] = useState(() => new Set(row.openings.filter(isTracked).map(opening => opening.id)));
+
+  // The button goes away, so move focus to the first opening it revealed.
+  function expand(button: HTMLButtonElement, location: string) {
+    const list = button.closest("ul")!;
+    const index = [...list.children].indexOf(button.closest("li")!);
+    flushSync(() => setExpanded(current => [...current, location]));
+    list.children[index]?.querySelector<HTMLElement>("a, button")?.focus();
+  }
+
+  return <section className="openings" aria-labelledby={titleId}>
+    <h3 id={titleId}>{row.openings.length} openings</h3>
+    <ul>
+      {places.flatMap(({ location, openings }) => {
+        const shown = expanded.includes(location) ? openings
+          : openings.filter((opening, index) => index === 0 || tracked.has(opening.id));
+        const items = shown.map(opening => {
+          const link = postingUrl(opening.url);
+          const error = openingError(opening);
+          const name = openings.length === 1 ? location : `${location}, opening ${openings.indexOf(opening) + 1} of ${openings.length}`;
+          return <li key={opening.id}>
+            <div className="opening-head">
+              <span>{location}</span>
+              <time dateTime={opening.firstSeen}>{ageLabel(opening.firstSeen, now)} ago</time>
+            </div>
+            <div className="detail-actions">
+              {link && <a className="btn" href={link.href} target="_blank" rel="noopener noreferrer"
+                aria-label={`View posting, ${name} (opens in a new tab)`}>View posting <ArrowIcon /></a>}
+              {actions(opening, name)}
+            </div>
+            {error && <p className="row-error" role="alert">{error}</p>}
+          </li>;
+        });
+        const more = openings.length - shown.length;
+        return more ? [...items, <li key={`more-${location}`} className="opening-more">
+          <button type="button" className="link-btn" onClick={event => expand(event.currentTarget, location)}>
+            Show {more} more {place(location)}</button>
+        </li>] : items;
+      })}
+    </ul>
+  </section>;
+}
+
+export function JobDetails({ row, url, category, seasons, moreHref, now, actions, openingError, isTracked, navigation, trigger, onPay }: Props) {
   const { previous, next, position, count, close: onClose } = navigation;
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
@@ -88,8 +143,7 @@ export function JobDetails({ row, url, category, seasons, moreHref, now, actions
   const found = formatFirstSeen(row.firstSeen);
   const ref = boardReference(row.id, row.url);
   const newest = grouped ? formatFirstSeen(row.openings[0].firstSeen) : null;
-  const sameLocation = row.openings.every(opening => opening.location === row.location);
-  const locations = row.openings.map(opening => opening.location || "Location unavailable");
+  const places = openingPlaces(row.openings);
   return <dialog className="job-details" ref={dialog} aria-labelledby={title}
     onKeyDown={(event) => {
       if (event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || event.repeat) return;
@@ -117,7 +171,7 @@ export function JobDetails({ row, url, category, seasons, moreHref, now, actions
       <div className="detail-scroll" tabIndex={0} role="region" aria-label="Role information">
         <div className="detail-company"><CompanyMark company={row.company} />{row.company}</div>
         <h2 id={title}>{row.title}</h2>
-        {row.location && sameLocation && <div className="location"><PinIcon size={16} />{row.location}</div>}
+        {row.location && places.length === 1 && <div className="location"><PinIcon size={16} />{row.location}</div>}
         <dl className="detail-facts">
           {category && <div><dt>Category</dt><dd>{category}</dd></div>}
           {!!seasons.length && <div><dt>Term</dt><dd>{seasons.join(" · ")}</dd></div>}
@@ -125,30 +179,8 @@ export function JobDetails({ row, url, category, seasons, moreHref, now, actions
           {newest && <div><dt>Newest opening</dt><dd><time dateTime={newest.iso}>{newest.label}</time></dd></div>}
           <div><dt>Source</dt><dd>{sources.get(row.source) ?? row.source}</dd></div>
         </dl>
-        {grouped && <section className="openings" aria-labelledby={`${title}-openings`}>
-          <h3 id={`${title}-openings`}>{row.openings.length} openings</h3>
-          <ul>
-            {row.openings.map((opening, index) => {
-              const link = postingUrl(opening.url);
-              const error = openingError(opening);
-              const location = locations[index];
-              const name = locations.indexOf(location) === locations.lastIndexOf(location)
-                ? location : `${location}, opening ${index + 1} of ${locations.length}`;
-              return <li key={opening.id}>
-                <div className="opening-head">
-                  <span>{location}</span>
-                  <time dateTime={opening.firstSeen}>{ageLabel(opening.firstSeen, now)} ago</time>
-                </div>
-                <div className="detail-actions">
-                  {link && <a className="btn" href={link.href} target="_blank" rel="noopener noreferrer"
-                    aria-label={`View posting, ${name} (opens in a new tab)`}>View posting <ArrowIcon /></a>}
-                  {actions(opening, name)}
-                </div>
-                {error && <p className="row-error" role="alert">{error}</p>}
-              </li>;
-            })}
-          </ul>
-        </section>}
+        {grouped && <Openings row={row} now={now} titleId={`${title}-openings`} places={places} actions={actions}
+          openingError={openingError} isTracked={isTracked} />}
         {row.signals?.viaFeed && <p className="detail-message">The listing feed reports sponsorship is available. Check the employer’s requirements before applying.</p>}
         {ref ? <Description row={row} onPay={onPay} /> : <p className="detail-message">{url
           ? "The full description and requirements are available on the original posting."

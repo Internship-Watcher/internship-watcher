@@ -252,6 +252,13 @@ test("groups matching openings before dating and counting roles", () => {
   assert.equal(result.digest.total, 1);
 });
 
+test("spelling variants of one title are one role, and real differences are not", () => {
+  const titles = ["Software Engineer Intern", "Software Engineering Intern", "Jr. Software Engineer Intern", "Junior Software Engineering Intern",
+    "Sr. Data Intern", "Senior Data Intern", "Software Engineer Intern, Payments"];
+  const { jobs } = selectFeed(titles.map((title, i) => job({ id: `job-${i}`, title })), filters(), ctx());
+  assert.deepEqual(jobs.map(group => group.openings.length).sort(), [1, 2, 2, 2]);
+});
+
 test("location and closure filter individual openings, and repeats do not match a recent posted window", () => {
   const old = job({ id: "old", location: "Boston, MA", first_seen: "2026-12-08T11:00:00Z" });
   const repeat = job({ id: "repeat" });
