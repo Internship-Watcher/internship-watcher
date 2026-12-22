@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
+import { prepareFeed } from "./feed-selection.ts";
+import { cleanListing } from "./listing-text.ts";
 import type { Candidate } from "./recommendation-types";
 
 export type PublicFeedSnapshot = { jobs: Candidate[]; companies: string[] };
@@ -83,7 +85,7 @@ async function loadJobs(db: ReturnType<typeof configuredClient>, cutoff: string)
     const { data, error } = await query;
     if (error) throw new Error(`Could not load public feed jobs: ${error.message}`);
     // A merge between pages can move a previously loaded job to an older first_seen.
-    for (const job of data) if (!jobs.has(job.id)) jobs.set(job.id, job);
+    for (const job of data) if (!jobs.has(job.id)) jobs.set(job.id, cleanListing(job));
     if (data.length < PAGE_SIZE) return [...jobs.values()];
     after = data.at(-1);
   }
@@ -115,6 +117,7 @@ async function loadSnapshot(): Promise<PublicFeedSnapshot> {
   const db = configuredClient();
   const cutoff = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
   const [jobs, companies] = await Promise.all([loadJobs(db, cutoff), loadCompanies(db)]);
+  prepareFeed(jobs);
   return { jobs, companies };
 }
 

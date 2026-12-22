@@ -21,6 +21,9 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Changed
 
+- The feed groups repeated titles from the same company into one role, with a link and tracker actions for each opening. Openings in the same place collapse to the newest, and titles that differ only by Engineer/Engineering, Jr./Junior or Sr./Senior count as the same role. Counts, For You, and search watches use grouped roles.
+- The season filter also reads seasons written in job titles, so "Summer 2027" finds roles whose source has no season tag. Top companies, company links and counts treat names such as "Trimble" and "Trimble Inc." as one company, and titles no longer include "Job Details" page text.
+
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
 - Every Workday board now requires at least 24 hours of confirmed absence before closing a missing job, like other company boards. A Workday search that returns no jobs no longer counts as a complete scan, so an empty result closes a job only after a laptop detail check confirms removal.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
