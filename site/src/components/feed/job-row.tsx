@@ -9,6 +9,7 @@ import { ageLabel, inferCategory } from "@/lib/classify";
 import { ArrowIcon, BookmarkIcon, ChevronIcon, PinIcon } from "@/components/shell/icons";
 import { JobDetails, type DetailNavigation } from "./job-details";
 import { postingUrl } from "@/lib/job-link";
+import { openingPlaces } from "@/lib/opening-places";
 import { CompanyMark } from "./company-mark";
 import type { FeedOpening, FeedRow } from "@/lib/feed";
 
@@ -47,7 +48,7 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
   }).length;
   const multipleCount = row.openings.filter(opening => opening.tracking === "multiple").length;
   const total = row.openings.length;
-  const openingsLabel = row.openings.every(opening => opening.location === row.location)
+  const openingsLabel = openingPlaces(row.openings).length === 1
     ? `${total} openings` : `+${total - 1} more ${total === 2 ? "opening" : "openings"}`;
   const error = row.openings.map(opening => stateFor(opening).error).find(Boolean);
   // Feeds sometimes store placeholders such as "N/A"; only real season terms are worth a tag.
@@ -131,7 +132,7 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
         {pay && <span className="role-pay">{pay}</span>}
         {term && !row.reasons?.includes(term) && <span className="tag">{term}</span>}
         {category && !row.reasons?.includes(category) && <span className="tag">{category}</span>}
-        {row.moreCount > 0 && <span className="job-snippet"><Link href={moreHref} title="All roles at this company for this degree, last 45 days">+{row.moreCount} more<span className="sr-only"> at {row.company}</span></Link></span>}
+        {row.moreCount > 0 && <span className="job-snippet"><Link href={moreHref} title="All roles at this company for this degree, last 45 days">+{row.moreCount} more at {row.company}</Link></span>}
         <span className="age" title={new Date(row.firstSeen).toUTCString()}>{ageLabel(row.firstSeen, now)}</span>
       </div>
 
@@ -143,7 +144,8 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
       {multipleCount > 0 && <span className="role-state">{multipleCount} of {total} in tracker</span>}
     </div>}
     {navigation && <JobDetails row={row} onPay={setPay} url={url} category={category} seasons={seasons} moreHref={moreHref}
-      actions={(opening, name) => actions(opening, true, name)} openingError={opening => stateFor(opening).error} now={now} trigger={trigger} navigation={navigation} />}
+      actions={(opening, name) => actions(opening, true, name)} openingError={opening => stateFor(opening).error}
+      isTracked={opening => Boolean(stateFor(opening).status) || opening.tracking === "multiple"} now={now} trigger={trigger} navigation={navigation} />}
     {!navigation && error && <p className="row-error" role="alert">{error}</p>}
   </article>;
 }
