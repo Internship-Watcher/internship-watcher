@@ -11,6 +11,28 @@ from source_health import build_health
 
 
 class MonitorHealthTests(unittest.TestCase):
+    def test_exports_quiet_evidence_and_source_counts_without_internal_history(self):
+        health = {"last_completed_scan": 1000, "sources": {
+            "board": {"ok": True, "empty_since": 10, "raw_scan_at": 999},
+            "list": {"ok": True, "empty_since": 0, "raw_scan_at": 998, "empty_grace_hours": 5},
+            "unchecked": {"ok": True, "empty_since": 20},
+        }, "data": {"open_jobs_by_source": {"workday": 1, "private": "job title"},
+                    "open_jobs_by_source_24h_max": {"workday": 55, "lever": "unknown"}},
+            "open_jobs_by_source_hourly": {"workday": [[0, 55]]}}
+        with patch.dict(os.environ, {"PIPELINE_HEALTH_URL": "https://monitor.test/health",
+                                     "PIPELINE_HEALTH_TOKEN": "test-token"}, clear=True), \
+             patch("pipeline.requests.post", return_value=Mock(status_code=204)) as post:
+            self.assertTrue(pipeline.publish_monitor_health(health))
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["sources"], {
+            "board": {"ok": True, "empty_since": 10, "raw_scan_at": 999},
+            "list": {"ok": True, "empty_since": 0, "raw_scan_at": 998, "empty_grace_hours": 5},
+            "unchecked": {"ok": True},
+        })
+        self.assertEqual(payload["data"]["open_jobs_by_source"], {"workday": 1})
+        self.assertEqual(payload["data"]["open_jobs_by_source_24h_max"], {"workday": 55})
+        self.assertNotIn("open_jobs_by_source_hourly", payload)
+
     def test_health_export_sends_only_monitor_fields_and_retries(self):
         health = {"last_completed_scan": 1000, "sources": {
             "board": {"ok": False, "failing_since": 10, "error": "private response body", "issue": 123}}}
@@ -61,6 +83,30 @@ class MonitorHealthTests(unittest.TestCase):
              patch.object(pipeline, "health_exit_code", return_value=0):
             self.assertEqual(pipeline.main(), 1)
         publish.assert_called_once_with(save.call_args.args[0])
+
+    def test_failed_health_read_or_save_fails_the_run_before_stale_timers_are_published(self):
+        cfg = {"companies": [], "simplify": {"enabled": False}, "jobright": {"enabled": False}}
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
+             patch.object(pipeline.watcher, "validate_config"), \
+             patch.object(pipeline.watcher, "discover", return_value=[]), \
+             patch.dict(pipeline.watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(pipeline.state_db, "load_health", return_value={}) as load, \
+             patch.object(pipeline.state_db, "save_health") as save, \
+             patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, "connect"), \
+             patch.object(pipeline.db, "refresh_feed_snapshot"), \
+             patch.object(pipeline.db, "upsert_jobs", return_value=[]), \
+             patch.object(pipeline.db, "close_missing_jobs"), \
+             patch.object(pipeline, "publish_monitor_health", return_value=True) as publish, \
+             contextlib.redirect_stderr(io.StringIO()):
+            save.side_effect = OSError("timeout")
+            self.assertEqual(pipeline.main(), 1)
+            publish.assert_not_called()
+            save.reset_mock(side_effect=True)
+            load.side_effect = OSError("timeout")
+            with self.assertRaises(OSError):
+                pipeline.main()
+            save.assert_not_called()
 
     def test_skipped_outage_start_survives_retries_but_hourly_throttle_is_not_outage(self):
         def build(sources, previous, now):

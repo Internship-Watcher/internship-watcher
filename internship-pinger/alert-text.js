@@ -6,7 +6,6 @@ export const ALERT_NAMES = Object.freeze({
   "internship-watcher:postings.yml": "Website postings refresh",
   "internship-watcher:website.yml": "Website checks",
   "internship-watcher:test.yml": "Tests",
-  "internship-watcher:source-doctor.yml": "Source doctor",
   "internship-watcher-discord:watch.yml": "Discord bot (legacy)",
   sources: "Job sources",
   data: "Job data",
@@ -33,6 +32,39 @@ export function formatDuration(ms) {
 /** Discord renders <t:…:f> in each reader's own time zone. */
 export function discordTime(ms) {
   return `<t:${Math.floor(ms / 1000)}:f>`;
+}
+
+export const JOB_SOURCE_NAMES = Object.freeze({
+  greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", smartrecruiters: "SmartRecruiters",
+  workday: "Workday", simplify: "SimplifyJobs", vanshb03: "vanshb03", jobright: "Jobright",
+});
+
+const BOARD_NAMES = new Map([["shieldai", "Shield AI"], ["nvidia", "NVIDIA"]]);
+const titleWords = (value) => value.replace(/[-_]+/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+export function quietSourceName(source, list) {
+  try {
+    const url = new URL(source), parts = url.pathname.split("/").filter(Boolean);
+    if (list) {
+      const [owner] = parts;
+      if (owner === "SimplifyJobs") return "SimplifyJobs";
+      if (owner === "vanshb03") return "vanshb03";
+      return `The list at ${url.hostname}`;
+    }
+    const slug = url.hostname.endsWith(".myworkdayjobs.com") ? url.hostname.split(".")[0]
+      : url.hostname === "boards-api.greenhouse.io" || url.hostname === "api.smartrecruiters.com"
+        ? parts.at(-2) : parts.at(-1);
+    return slug ? `${BOARD_NAMES.get(slug.toLowerCase()) ?? titleWords(slug)}'s board` : "The board";
+  } catch {
+    return list ? "The list" : "The board";
+  }
+}
+
+export function quietBoardBatch(entries) {
+  const examples = entries.slice(0, 3).map((entry) => entry.quietBoard).join(", ");
+  const state = entries[0].kind === "All clear" ? "are returning postings again" : "have returned no postings";
+  return { kind: entries[0].kind, name: ALERT_NAMES.sources,
+    reason: `${entries.length} company boards ${state} (including ${examples})` };
 }
 
 const CONCLUSIONS = {

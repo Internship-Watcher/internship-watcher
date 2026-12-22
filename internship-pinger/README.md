@@ -14,7 +14,6 @@ or notification guarantee**.
 | `avyukthNarra/internship-watcher-discord:watch.yml` | Every tick | 30 minutes | 30 minutes |
 | `Internship-Watcher/internship-watcher:website.yml` | Never | Event driven; no absence deadline | None |
 | `Internship-Watcher/internship-watcher:test.yml` | Never | Event driven; no absence deadline | None |
-| `Internship-Watcher/internship-watcher:source-doctor.yml` | Never | Event driven; no absence deadline | None |
 
 All targets default to branch `main`, a **20-minute queue/wait deadline** and a
 **30-minute running deadline**. Checks are independent: a newer success cannot
@@ -25,8 +24,7 @@ is enabled and a recent completion is healthy. Postings dispatches 12 hours afte
 Only the original queued attempts of the three Dec 7 GitHub ghost runs listed in
 `GHOST_QUEUES` are ignored; remove those exceptions when GitHub clears them.
 Failure runs are keyed by run ID **and attempt**. Completed `skipped`
-and `neutral` runs are not failures: source-doctor's opt-in condition can
-legitimately skip it. Monitoring does not prove that variable is enabled.
+and `neutral` runs are not failures.
 Website CI checks are **not hosting-provider deployment monitoring**.
 
 The Worker reads workflow state, recent runs of all statuses, the most recent
@@ -39,11 +37,34 @@ problems, not silent green status.
 
 ### Source health
 
-After saving health in Supabase, `pipeline.py` sends **only source keys,
-ok/skipped flags, outage timestamps and four job-data numbers** to authenticated
-`POST /health`. No jobs, error bodies, database credentials or private artifacts are sent.
+After saving health in Supabase, `pipeline.py` sends source keys,
+status flags, counts and timestamps to authenticated `POST /health`.
+No jobs, error bodies, database credentials or private artifacts are sent.
 The latest snapshot lives in the Durable Object; the raw snapshot is not public.
 Older snapshots cannot overwrite newer ones.
+
+After a source has returned postings, the Worker alerts when its raw results
+stay empty for **72 hours** for a company board or **5 hours** for SimplifyJobs
+or vanshb03. A Jobright page without rows already counts as a failed source, which
+alerts after 5 hours. Raw results are measured before job
+filters. A successful empty scan starts the clock, and a successful nonempty
+scan clears it. HTTP 304s, failed or skipped scans, and stale laptop results
+leave the clock unchanged and supply no evidence for a new alert or recovery.
+Workday uses the laptop's observation timestamp, so rereading a snapshot cannot
+extend the measured period. Updating the laptop collector makes its existing
+`total` field available for successful empty results. Older laptop snapshots
+with an empty job list and no total leave the raw count unknown.
+
+The pipeline sends these optional fields on source records with usable evidence:
+
+| Field | Meaning |
+|---|---|
+| `empty_since` | Unix seconds when the empty streak began. `0` means the scan returned postings. |
+| `raw_scan_at` | Unix seconds when the raw result was observed. |
+| `empty_grace_hours` | `5` for lists. Company boards use the default of 72 hours. |
+
+More than ten company-board notifications of the same kind in a tick share one
+Discord message. Each board keeps its own incident and recovery state.
 
 ### Job data
 
@@ -57,6 +78,8 @@ read cheaply after its writes:
 | `open_jobs_24h_max` | highest `open_jobs` in the last 24 h, from hourly buckets kept in `health.json` (no query) | `open_jobs` is below half of it |
 | `newest_first_seen` | `max(jobs.first_seen)` (from `jobs_first_seen_idx`) | nothing new in 24 h |
 | `postings_snapshot_at` | the one `posting_snapshot` row's `generated_ms` | older than 36 h (the site turns pay/sponsorship filters off at 48 h) |
+| `open_jobs_by_source` | visible feed counts in the same site window, keyed by Greenhouse, Ashby, Lever, SmartRecruiters, Workday, SimplifyJobs, vanshb03 and Jobright source IDs | a group's count is below half its 24 h maximum, with a baseline of at least 50 |
+| `open_jobs_by_source_24h_max` | highest hourly count over 24 h for each group, kept in `health.json` | used for the source-group comparison above |
 
 Thresholds are `DATA_LIMITS` in `worker.js` (the 24 h window is also
 `OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`). A failed read is sent as `null`
@@ -70,6 +93,11 @@ open through zero or an unknown baseline and clears only after two checks with a
 positive count at least half of a valid maximum. An unknown comparison resets that
 recovery streak; other data checks continue. The rolling maximum can fall as older
 counts leave the 24 h window. An active drop retains its pre-drop maximum across restarts; recovery requires a positive count at least half of that reference, even after the rolling maximum falls.
+
+The quiet-source and source-group fields are optional during rollout. The Worker
+silently leaves a check unknown when its evidence is missing or invalid. A
+laptop-wide outage pauses both new Workday checks. Deploy the pipeline first to
+start collecting evidence, then deploy the Worker. Either order is compatible.
 
 ## Public status
 
@@ -147,7 +175,7 @@ later success; historical run tombstones remain for 7 days.
 Outbox events persist **before** Discord delivery. Missing webhook, HTTP errors
 and timeouts never mark an event sent. Retry occurs on the next distinct cron
 tick (10-minute backoff), even if the underlying problem recovered. Initial alerts
-precede their queued all-clears. At most 30 messages are attempted per tick;
+precede their queued all-clears. At most 20 messages are attempted per tick;
 excess stays queued. Event IDs remain internal; messages suppress link previews. Discord has no idempotency
 key: acceptance followed by a lost response, or a crash before recording delivery,
 can still duplicate a message. This is **not exactly-once delivery**.

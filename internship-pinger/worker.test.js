@@ -168,7 +168,7 @@ test("disabled workflow and missing schedule are not masked by dispatch success"
 });
 
 test("event-driven workflows are monitor-only and never invent missing schedules", async () => {
-  const h = harness({ TARGETS: "a/b:website.yml,a/b:source-doctor.yml,a/b:test.yml", TARGET_CONFIG: "{}" });
+  const h = harness({ TARGETS: "a/b:website.yml,a/b:test.yml", TARGET_CONFIG: "{}" });
   h.runs = [];
   assert.deepEqual((await h.tick()).problems, []);
   assert.ok(!h.requests.some((u) => u.includes("dispatches")));
@@ -807,8 +807,8 @@ test("formatted alerts stay capped, keep links, and never ping anyone", async ()
 const HOURS = 60 * MIN;
 const GOOD_DATA = { open_jobs: 800, open_jobs_24h_max: 900,
   newest_first_seen: (BASE - HOURS) / 1000, postings_snapshot_at: (BASE - 12 * HOURS) / 1000 };
-async function healthData(h, data, at = h.now) {
-  const body = { last_completed_scan: at / 1000, sources: { board: { ok: true } }, ...(data === undefined ? {} : { data }) };
+async function healthData(h, data, at = h.now, sources = { board: { ok: true } }) {
+  const body = { last_completed_scan: at / 1000, sources, ...(data === undefined ? {} : { data }) };
   return worker.fetch(new Request("https://monitor.test/health", { method: "POST",
     headers: { Authorization: "Bearer test-health-token", "Content-Type": "application/json" },
     body: JSON.stringify(body) }), h.env);
@@ -816,6 +816,140 @@ async function healthData(h, data, at = h.now) {
 function dataHarness() {
   return harness({ SOURCE_HEALTH_ENABLED: "true", PIPELINE_HEALTH_TOKEN: "test-health-token" });
 }
+
+const SHIELD = "https://api.lever.co/v0/postings/shieldai?mode=json";
+const LAPTOP_BOARD = "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/External/jobs";
+const quiet = (hours, observed = BASE) => ({
+  ok: true, empty_since: (BASE - hours * HOURS) / 1000, raw_scan_at: observed / 1000,
+});
+
+test("quiet board confirms after 72 h of evidence and resolves only after observed postings", async () => {
+  const h = dataHarness();
+  await healthData(h, GOOD_DATA, BASE, { [SHIELD]: quiet(72, BASE - MIN) });
+  assert.deepEqual((await h.tick()).problems, []);
+  await healthData(h, GOOD_DATA, BASE + 10 * MIN, { [SHIELD]: quiet(72) });
+  h.fresh(10);
+  assert.deepEqual((await h.tick(10)).problems, [
+    `**Job sources**: Shield AI's board has returned no postings since <t:${quiet(72).empty_since}:f>`,
+  ]);
+  assert.deepEqual(h.messages, []);
+  h.fresh(20); await h.tick(20);
+  assert.equal(h.messages.length, 1);
+  await healthData(h, GOOD_DATA, BASE + 30 * MIN, { [SHIELD]: { ok: true } });
+  h.fresh(30); await h.tick(30); h.fresh(40); await h.tick(40);
+  assert.equal(h.messages.length, 1);
+  await healthData(h, GOOD_DATA, BASE + 50 * MIN, {
+    [SHIELD]: { ...quiet(72, BASE + 50 * MIN), empty_since: 0 },
+  });
+  h.fresh(50); await h.tick(50); h.fresh(60); await h.tick(60);
+  assert.match(h.messages.at(-1), /Resolved:.*Shield AI/);
+});
+
+test("each list uses 5 h, and optional malformed evidence stays silent", async () => {
+  const h = dataHarness();
+  const repo = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/listings.json";
+  const other = "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/listings.json";
+  assert.equal((await healthData(h, GOOD_DATA, BASE, {
+    [repo]: { ...quiet(5), empty_grace_hours: 5 },
+    [other]: { ...quiet(4), empty_grace_hours: 5 },
+    [SHIELD]: { ...quiet(72), raw_scan_at: "unknown" },
+    [LAPTOP_BOARD]: { ...quiet(72), skipped: true },
+  })).status, 204);
+  const result = await h.tick();
+  assert.deepEqual(result.problems, [
+    `**Job sources**: SimplifyJobs has returned no postings since <t:${quiet(5).empty_since}:f>`,
+  ]);
+  assert.equal(result.monitorOk, true);
+});
+
+test("quiet boards keep individual incidents and deliver a single alert for more than ten", async () => {
+  const h = dataHarness();
+  const sources = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [
+    `https://api.lever.co/v0/postings/board-${i}`, quiet(73),
+  ]));
+  await healthData(h, GOOD_DATA, BASE, sources);
+  assert.equal((await h.tick()).problems.length, 11);
+  h.discordStatus = 500;
+  h.fresh(10); await h.tick(10);
+  assert.equal(h.messages.length, 1);
+  assert.match(h.messages[0], /11 company boards have returned no postings/);
+  assert.equal(Object.keys(h.data.get("state").incidents).length, 11);
+  h.restart(); h.discordStatus = 204;
+  h.fresh(20); await h.tick(20);
+  assert.deepEqual(h.messages, [h.messages[0], h.messages[0]]);
+  const recovered = Object.fromEntries(Object.keys(sources).map(source => [
+    source, { ...quiet(73, BASE + 30 * MIN), empty_since: 0 },
+  ]));
+  await healthData(h, GOOD_DATA, BASE + 30 * MIN, recovered);
+  h.fresh(30); await h.tick(30); h.fresh(40); await h.tick(40);
+  assert.equal(h.messages.length, 3);
+  assert.match(h.messages.at(-1), /Resolved:.*11 company boards are returning postings again/);
+});
+
+test("a quiet source recovers across ticks that could not check it", async () => {
+  const h = dataHarness();
+  await healthData(h, GOOD_DATA, BASE, { [SHIELD]: quiet(73) });
+  await h.tick(); h.fresh(10); await h.tick(10);
+  assert.equal(h.messages.length, 1);
+  for (const [minute, scanned] of [[20, true], [30, false], [40, false], [50, true]]) {
+    await healthData(h, GOOD_DATA, BASE + minute * MIN, { [SHIELD]: scanned
+      ? { ...quiet(73, BASE + minute * MIN), empty_since: 0 } : { ok: true } });
+    h.fresh(minute); await h.tick(minute);
+    if (minute < 50) assert.equal(h.messages.length, 1);
+  }
+  assert.equal(h.messages.length, 2);
+  assert.match(h.messages.at(-1), /Resolved:.*Shield AI/);
+});
+
+test("a full alert backlog and every default target stay inside 50 subrequests", async () => {
+  const h = dataHarness();
+  h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";
+  await healthData(h, GOOD_DATA, BASE);
+  await h.tick();
+  const state = h.data.get("state");
+  for (let i = 0; i < 60; i++) {
+    state.incidents[`backlog/${i}`] = { scope: "none", message: "m", firstSeen: BASE, confirmed: true,
+      healthySince: null, lastSent: BASE, sequence: 1,
+      outbox: [{ id: `backlog/${i}`, kind: "Alert", message: "m", createdAt: BASE }] };
+  }
+  h.data.set("state", state); h.restart();
+  h.requests = []; h.fresh(10);
+  await h.tick(10);
+  assert.ok(h.requests.length <= 49, `subrequests: ${h.requests.length}`);
+});
+
+test("source drops confirm independently with a minimum baseline of 50 and recover at half", async () => {
+  const { h, first } = await dataLifecycle({
+    open_jobs_by_source: { workday: 210, lever: 0, ashby: 0, jobright: 25, private: 0 },
+    open_jobs_by_source_24h_max: { workday: 814, lever: 49, ashby: 50, jobright: 50, private: 60 },
+  }, {
+    ...GOOD_DATA, open_jobs_by_source: { workday: 407, ashby: 25 },
+    open_jobs_by_source_24h_max: { workday: 407, ashby: 25 },
+  });
+  assert.deepEqual(first.problems, [
+    "**Job data**: Ashby open jobs fell by more than half in 24 h (50 → 0)",
+    "**Job data**: Workday open jobs fell by more than half in 24 h (814 → 210)",
+  ]);
+  assert.equal(h.messages.length, 4);
+  assert.match(h.messages.at(-1), /Resolved:.*Workday/);
+});
+
+test("laptop outage suppresses both Workday checks and leaves other sources visible", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA,
+    open_jobs_by_source: { workday: 0, ashby: 12 },
+    open_jobs_by_source_24h_max: { workday: 814, ashby: 80 },
+  }, BASE, {
+    [LAPTOP_BOARD]: quiet(73),
+    [SHIELD]: quiet(73),
+    "workday:laptop-results": { ok: false, laptop_unavailable_since: BASE / 1000 },
+  });
+  const result = await h.tick();
+  assert.equal(result.problems.length, 3);
+  assert.ok(result.problems.some(problem => problem.includes("laptop Workday results")));
+  assert.ok(result.problems.some(problem => problem.includes("Shield AI")));
+  assert.ok(result.problems.some(problem => problem.includes("Ashby open jobs")));
+});
 // Problem on the confirming tick (10), then good data from 20 and Resolved on 30.
 async function dataLifecycle(bad, good = GOOD_DATA) {
   const h = dataHarness();
