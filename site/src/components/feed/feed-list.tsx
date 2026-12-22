@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
 import { DEFAULT_FILTERS, feedHref, type FeedFilters, type FeedRow } from "@/lib/feed";
+import { companyKey } from "@/lib/listing-text";
 import { JobRow } from "./job-row";
 
 type Props = {
@@ -19,7 +20,7 @@ function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
 export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState(initialRows);
-  const [top, setTop] = useState(() => new Set(topCompanies.map((name) => name.toLowerCase())));
+  const [top, setTop] = useState(() => new Set(topCompanies.map(companyKey)));
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -64,7 +65,7 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, 
 
   async function toggleStar(company: string) {
     if (!userId) return;
-    const key = company.toLowerCase();
+    const key = companyKey(company);
     const wasTop = top.has(key);
     const flip = (on: boolean) => setTop((current) => { const next = new Set(current); if (on) next.add(key); else next.delete(key); return next; });
     flip(!wasTop); setError("");
@@ -74,7 +75,7 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, 
       // Defaults are stored in mixed case ("tesla", "Tesla"), and the list view compares exactly, so hide every spelling.
       const defaults = await supabase.from("default_top_companies").select("name").ilike("name", likeEscape(company));
       if (defaults.error) { console.error(defaults.error); flip(wasTop); setError("Couldn’t update your companies. Try again."); return; }
-      const names = [...new Set([company, ...(defaults.data ?? []).map((row) => row.name)])];
+      const names = [...new Set([company, ...topCompanies.filter((name) => companyKey(name) === key), ...(defaults.data ?? []).map((row) => row.name)])];
       const result = await supabase.from("user_top_company_overrides").upsert(names.map((name) => ({ user_id: userId, company: name, action: "remove" as const })), { onConflict: "user_id,company" });
       failed = Boolean(result.error);
     } else {
@@ -96,7 +97,7 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, 
       next: selectedIndex + 1 < rows.length ? () => setSelectedId(rows[selectedIndex + 1].roleId) : undefined,
       close: () => setSelectedId(null),
     } : null,
-    row, now, preferredTerm: filters.term, isTop: top.has(row.company.toLowerCase()), userId, loginHref,
+    row, now, preferredTerm: filters.term, isTop: top.has(companyKey(row.company)), userId, loginHref,
     moreHref: feedHref(DEFAULT_FILTERS, { level: filters.level, company: row.company }), onToggleStar: userId ? toggleStar : null,
   });
   const divider = <div className="since-divider" role="separator">↑ {(newCount ?? lastNew + 1).toLocaleString("en-US")} new since your last visit{lastVisit ? ` · ${sinceLabel(lastVisit, now)}` : ""}</div>;

@@ -3,6 +3,7 @@
 import { CATEGORY_RULES, inferLevel } from "./classify.ts";
 import { POSTED, searchTerms, parseSearch, type FeedContext, type FeedFilters } from "./feed.ts";
 import { roleId, type RoleGroup } from "./feed-groups.ts";
+import { companyKey } from "./listing-text.ts";
 import { matchesSignals } from "./role-highlights.ts";
 import type { Candidate } from "./recommendation-types.ts";
 
@@ -24,7 +25,7 @@ function prepareJob(job: Candidate) {
   return {
     job, categories, key: roleId(job), level: inferLevel(job.title),
     firstSeen: Date.parse(job.first_seen), lastSeen: Date.parse(job.last_seen),
-    company: job.company.toLowerCase(), title: job.title.toLowerCase(), location: job.location.toLowerCase(),
+    company: companyKey(job.company), companyText: job.company.toLowerCase(), title: job.title.toLowerCase(), location: job.location.toLowerCase(),
   };
 }
 
@@ -51,7 +52,7 @@ export function selectFeed(
   const windowFrom = now - POSTED["45d"];
   const lastVisit = ctx.lastVisit || null;
   const digestSince = lastVisit ?? now - DAY;
-  const top = new Set(ctx.topCompanies.map((name) => name.toLowerCase()));
+  const top = new Set(ctx.topCompanies.map(companyKey));
 
   // Precompute everything that doesn't depend on the job.
   const search = parseSearch(filters.q);
@@ -70,7 +71,7 @@ export function selectFeed(
   });
   const term = filters.term || search.term;
   const loc = filters.loc.toLowerCase();
-  const company = filters.company.toLowerCase();
+  const company = companyKey(filters.company);
   const categories = CATEGORY_RULES.reduce((mask, rule, i) =>
     filters.cats.includes(rule.category) ? mask | (1 << i) : mask, 0);
   const signalsActive = Boolean(filters.pay || filters.sponsor);
@@ -90,28 +91,28 @@ export function selectFeed(
   const prepared = prepareFeed(jobs);
   for (let i = prepared.length - 1; i >= 0; i--) {
     const entry = prepared[i];
-    const { job, key, level, firstSeen, company: companyKey, location } = entry;
+    const { job, key, level, firstSeen, company: jobCompany, location } = entry;
     if (!(entry.lastSeen >= windowFrom) || closed.has(job.id)) continue;
     const sameLevel = level === filters.level;
 
     if (sameLevel && !companyRoles.has(key)) {
       companyRoles.add(key);
-      companyCounts.set(companyKey, (companyCounts.get(companyKey) ?? 0) + 1);
-      if (firstSeen > digestSince && top.has(companyKey)) {
+      companyCounts.set(jobCompany, (companyCounts.get(jobCompany) ?? 0) + 1);
+      if (firstSeen > digestSince && top.has(jobCompany)) {
         digestTotal++;
-        const existing = digestByName.get(companyKey);
+        const existing = digestByName.get(jobCompany);
         if (existing) existing.count++;
-        else digestByName.set(companyKey, { name: job.company, count: 1 });
+        else digestByName.set(jobCompany, { name: job.company, count: 1 });
       }
     }
 
-    if (company && companyKey !== company) continue;
-    if (filters.top && !top.has(companyKey)) continue;
+    if (company && jobCompany !== company) continue;
+    if (filters.top && !top.has(jobCompany)) continue;
     if (term && !job.terms?.includes(term)) continue;
     if (loc && !location.includes(loc)) continue;
     if (filters.remote && !location.includes("remote")) continue;
     if (categories && !(categories & entry.categories)) continue;
-    if (matchers.length && !matchers.every(matches => matches(entry.title, companyKey, location))) continue;
+    if (matchers.length && !matchers.every(matches => matches(entry.title, entry.companyText, location))) continue;
     if (signalsActive && !matchesSignals(ctx.listings?.[job.id], filters)) continue;
 
     if (!sameLevel) {

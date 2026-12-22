@@ -9,6 +9,7 @@ import { nextRoles, pageWindow, type Cursor, type ShownRoles } from "./feed-pagi
 import { fetchTracking } from "./feed-tracking";
 import { readFeedIndex } from "./posting-index";
 import { publicFeed, publicFeedLoadedAt } from "./public-feed";
+import { companyKey } from "./listing-text";
 import { roleRow } from "./feed-row";
 import { PAGE_SIZE } from "./utils";
 
@@ -33,7 +34,7 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
     : pageWindow(jobs, PAGE_SIZE, after);
   const tracking = await fetchTracking(db, userId, page.items.flatMap(group => group.openings));
   const rows = page.items.map(group => roleRow(group, group.openings[0], context, tracking,
-    Math.max(0, (companyCounts.get(group.company.toLowerCase()) ?? 1) - 1)));
+    Math.max(0, (companyCounts.get(companyKey(group.company)) ?? 1) - 1)));
   return { rows, hasMore: page.hasMore, counts, alternatives, digest: hasActiveFilters(filters) ? null : digest,
     topCompanies, coverage: coverage(index), updatedAt: publicFeedLoadedAt() };
 }

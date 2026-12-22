@@ -252,6 +252,15 @@ test("groups matching openings before dating and counting roles", () => {
   assert.equal(result.digest.total, 1);
 });
 
+test("a company's other names share its roles, counts, filter and top-company status", () => {
+  const jobs = [job({ id: "a", company: "Palantir Technologies" }), job({ id: "b", company: "Palantir" }),
+    job({ id: "c", company: "Palantir", title: "Data Intern" })];
+  const context = ctx({ topCompanies: ["Palantir"] });
+  assert.deepEqual(selectFeed(jobs, filters({ top: true }), context).jobs.map(group => group.openings.length).sort(), [1, 2]);
+  assert.equal(selectFeed(jobs, filters({ company: "Palantir Technologies" }), context).counts.bs, 2);
+  assert.deepEqual([...selectFeed(jobs, filters(), context).companyCounts.values()], [2]);
+});
+
 test("spelling variants of one title are one role, and real differences are not", () => {
   const titles = ["Software Engineer Intern", "Software Engineering Intern", "Jr. Software Engineer Intern", "Junior Software Engineering Intern",
     "Sr. Data Intern", "Senior Data Intern", "Software Engineer Intern, Payments"];

@@ -2,6 +2,7 @@
 // and explicit feed filters; this module applies the saved preferences and orders what is left.
 import { CATEGORIES, inferCategory, type Category } from "./classify.ts";
 import { roleId, type RoleGroup } from "./feed-groups.ts";
+import { companyKey } from "./listing-text.ts";
 import type { Candidate, PickedRole, Profile } from "./recommendation-types.ts";
 
 const LIMIT = 10;
@@ -74,7 +75,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
   const excluded = phrases(prefs.exclude_roles);
   const categories = preferredCategories(prefs.categories);
   const terms = clean(prefs.terms).map((term) => term.toLowerCase());
-  const topCompanies = new Set(profile.topCompanies.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  const topCompanies = new Set(profile.topCompanies.map(companyKey).filter(Boolean));
 
   const savedCategories = savedCategorySet(profile);
 
@@ -87,7 +88,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
     const title = job.title ?? "";
     if (firstMatch(excluded, title)) continue;
 
-    const isTop = topCompanies.has((job.company ?? "").trim().toLowerCase());
+    const isTop = topCompanies.has(companyKey(job.company ?? ""));
     if (prefs.only_top_companies && !isTop) continue;
 
     // Term policy: a listed term must match; an unlisted one passes only when unknown terms are kept.
