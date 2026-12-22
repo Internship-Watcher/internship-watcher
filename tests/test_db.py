@@ -40,6 +40,12 @@ class RecordingBoardConnection:
             return [(source, job_id, last_seen) for source in params[0]
                     for job_id, (last_seen, closed) in self.jobs.items()
                     if job_id.startswith(source + ":") and closed is None]
+        elif "as sightings" in statement:
+            now, ids, sightings = params
+            for job_id, sighting in zip(ids, sightings):
+                last_seen, closed = self.jobs[job_id]
+                if closed is None and last_seen == sighting:
+                    self.jobs[job_id] = (last_seen, now)
         elif "update public.jobs" in statement:
             now, close, cutoff = params
             for job_id, (last_seen, closed) in list(self.jobs.items()):
@@ -149,7 +155,9 @@ class LaptopBoardClosureTests(unittest.TestCase):
         now = self.start + timedelta(hours=hour if runner_hour is None else runner_hour)
         company = {"name": "NVIDIA", "ats": "workday", "tenant": "nvidia",
                    "site": "NVIDIAExternalCareerSite", "host": "wd5"}
-        jobs = [{"id": self.job_id, "title": "Intern"}] if listed else []
+        jobs = [] if capped else [{"id": self.source + ":/job/A/2", "title": "Intern"}]
+        if listed:
+            jobs.append({"id": self.job_id, "title": "Intern"})
         found = watcher.DiscoveredJobs([], {self.source: jobs},
                                        workday_checks={self.job_id: probe} if probe else {},
                                        workday_checked_at=None if direct else observed)
@@ -210,6 +218,14 @@ class LaptopBoardClosureTests(unittest.TestCase):
         self.scan(48)
         self.assertEqual(self.conn.jobs[self.job_id][1], self.start + timedelta(hours=48))
 
+    def test_laptop_checkpoint_without_last_seen_cannot_close_the_job(self):
+        self.conn.states[self.key] = {"checked_at": self.start.timestamp(), "laptop": True,
+                                     "missing": {self.job_id: self.start.timestamp()}}
+        self.scan(24)
+        self.assertIsNone(self.conn.jobs[self.job_id][1])
+        self.scan(48)
+        self.assertEqual(self.conn.jobs[self.job_id][1], self.start + timedelta(hours=48))
+
     def test_unknown_probe_neither_starts_nor_advances_absence(self):
         self.scan(-1, capped=True, probe="unknown")
         self.assertNotIn(self.key, self.conn.states)
@@ -252,6 +268,48 @@ class JobsDatabaseTests(unittest.TestCase):
             "location": "Remote", "url": "https://boards.greenhouse.io/acme/jobs/123",
             "terms": ["Summer 2027"], "category": "Software", **changes,
         }
+
+    def test_committed_workday_listing_resets_grace_after_checkpoint_failure(self):
+        start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        for other_capped_scan in (False, True):
+            with self.subTest(other_capped_scan=other_capped_scan):
+                source = f"workday:example/Careers/wd{int(other_capped_scan)}"
+                job = self.job(id=source + ":/job/A/1", source="workday")
+                other = self.job(id=source + ":/job/A/2", source="workday")
+                db.upsert_jobs([job, other], start - timedelta(hours=1))
+                db.close_missing_jobs({source}, {other["id"]}, start, workday_checked_at=start)
+
+                sighting = start + timedelta(hours=23)
+                db.upsert_jobs([job], sighting)
+                with patch.object(db, "Jsonb", side_effect=RuntimeError("checkpoint failed")), \
+                     self.assertRaisesRegex(RuntimeError, "checkpoint failed"):
+                    db.close_missing_jobs(set(), {job["id"]}, sighting, workday_checked_at=sighting,
+                                          workday_present_ids={job["id"]})
+                if other_capped_scan:
+                    other_scan = start + timedelta(hours=23, minutes=30)
+                    db.close_missing_jobs(set(), {other["id"]}, other_scan, workday_checked_at=other_scan,
+                                          workday_present_ids={other["id"]})
+
+                for hour, closed_at in ((24, None), (47, None), (48, start + timedelta(hours=48))):
+                    observed = start + timedelta(hours=hour)
+                    db.close_missing_jobs({source}, {other["id"]}, observed, workday_checked_at=observed)
+                    with psycopg.connect(TEST_URL) as conn:
+                        row = conn.execute("select last_seen, closed_at from public.jobs where id = %s",
+                                           (job["id"],)).fetchone()
+                    self.assertEqual(row, (sighting, closed_at))
+
+    def test_workday_absence_closes_on_time_with_runner_sightings_before_first_read(self):
+        start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        source = "workday:example/Careers/wd5"
+        job = self.job(id=source + ":/job/A/1", source="workday")
+        other = self.job(id=source + ":/job/A/2", source="workday")
+        db.upsert_jobs([job, other], start + timedelta(minutes=15))
+        db.close_missing_jobs({source}, {other["id"]}, start + timedelta(hours=2), workday_checked_at=start)
+        now = start + timedelta(hours=25)
+        db.close_missing_jobs({source}, {other["id"]}, now, workday_checked_at=start + timedelta(hours=24))
+        with psycopg.connect(TEST_URL) as conn:
+            closed_at, = conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()
+        self.assertEqual(closed_at, now)
 
     def test_returns_only_new_ids_and_keeps_first_seen_stable(self):
         first = datetime(2026, 11, 25, tzinfo=timezone.utc)

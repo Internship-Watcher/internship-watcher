@@ -32,8 +32,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
-- The laptop warns and skips Jobright detail checks when `.jobright_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
-- Workday absence grace uses distinct laptop scan times. Capped listings and live detail checks clear pending absences for the jobs they confirm.
+- The laptop warns and skips the affected detail checks when `.jobright_checks.json` or `.workday_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
+- Workday absence grace uses distinct laptop scan times. Capped listings, live detail checks, and sightings committed before a checkpoint failure reset pending absences. Empty laptop results count as capped even when older collectors marked them complete.
 - Jobright detail-closure errors allow the pipeline to continue only after the savepoint leaves the outer transaction active.
 - Removed Deel’s Ashby board (`deel`), which has returned HTTP 404 since Dec 21, 2026; no replacement board was found.
 - Workday rate-limit handling and the Worker’s laptop-outage grouping match the URL host (`*.myworkdayjobs.com`) instead of a substring, so a lookalike URL is not treated as Workday.
