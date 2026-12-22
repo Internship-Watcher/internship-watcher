@@ -226,11 +226,12 @@ class FeedSnapshotTests(unittest.TestCase):
             scan = watcher.discover.return_value
             scan.feed_present_ids = {"jobright": set()}
             scan.jobright_checks = {"jobright:abc": "removed"}
+            connection = calls.transaction.return_value.__enter__.return_value
+            connection.info.transaction_status = psycopg.pq.TransactionStatus.INTRANS
             with patch.object(pipeline.db, "close_confirmed_jobright_jobs",
-                              side_effect=psycopg.OperationalError("failed")):
+                              side_effect=psycopg.errors.UndefinedTable("failed")):
                 self.assertEqual(pipeline.main(), 0)
             calls.upsert.assert_called_once()
-            connection = calls.transaction.return_value.__enter__.return_value
             connection.transaction.assert_called_once()
             self.assertEqual(len(stderr.getvalue().splitlines()), 1)
 
@@ -245,6 +246,18 @@ class FeedSnapshotTests(unittest.TestCase):
             connection.info.transaction_status = psycopg.pq.TransactionStatus.INERROR
             with patch.object(pipeline.db, "close_confirmed_jobright_jobs",
                               side_effect=psycopg.OperationalError("savepoint failed")):
+                self.assertEqual(pipeline.main(), 1)
+            calls.upsert.assert_not_called()
+
+    def test_jobright_connection_with_unknown_status_fails_the_run(self):
+        with self.pipeline_calls() as calls, redirect_stderr(StringIO()):
+            scan = watcher.discover.return_value
+            scan.feed_present_ids = {"jobright": set()}
+            scan.jobright_checks = {"jobright:abc": "removed"}
+            connection = calls.transaction.return_value.__enter__.return_value
+            connection.info.transaction_status = psycopg.pq.TransactionStatus.UNKNOWN
+            with patch.object(pipeline.db, "close_confirmed_jobright_jobs",
+                              side_effect=psycopg.OperationalError("connection lost")):
                 self.assertEqual(pipeline.main(), 1)
             calls.upsert.assert_not_called()
 

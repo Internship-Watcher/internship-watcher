@@ -27,8 +27,10 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- Workday absence grace uses distinct laptop scan times. Capped listings and live detail checks clear pending absences for the jobs they confirm.
+- Jobright detail-closure errors allow the pipeline to continue only after the savepoint leaves the outer transaction active.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
-- Jobright detail-closure database errors and Workday detail-candidate read errors no longer interrupt the rest of their respective runs.
+- Workday detail-candidate read errors no longer interrupt laptop collection.
 - Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.
 - Exclude pharmacy intern and pharmacy grad intern listings while retaining technical roles in pharmacy.
 

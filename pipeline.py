@@ -119,9 +119,8 @@ def main():
                         db.close_confirmed_jobright_jobs(jobright_checks, feed_seen_ids["jobright"],
                                                         now, all_jobs.workday_checked_at, conn=conn)
                 except psycopg.Error as exc:
-                    # A failed SAVEPOINT/ROLLBACK TO leaves the outer transaction aborted,
-                    # and its COMMIT would silently drop earlier closures: fail the run.
-                    if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
+                    # Continue only if the outer transaction survived the savepoint error.
+                    if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
                         raise
                     print(f"Jobright detail closure failed: {type(exc).__name__}", file=sys.stderr)
             new_ids = db.upsert_jobs(all_jobs, now, conn=conn)
@@ -142,11 +141,17 @@ def main():
         raw_board_seen_ids = {job["id"] for board in boards.values() for job in board}
         board_seen_ids = {job["id"] for board in boards.values() for job in board
                           if not watcher.title_excluded(job.get("title"), cfg)}
-        db.close_missing_jobs(board_sources_ok, board_seen_ids, now)
-        removed = {job_id for job_id, status in getattr(all_jobs, "workday_checks", {}).items()
-                   if status == "removed"}
+        workday_checked_at = getattr(all_jobs, "workday_checked_at", None)
+        workday_checks = getattr(all_jobs, "workday_checks", {})
+        workday_present_ids = {job["id"] for source, board in boards.items()
+                               if source.startswith("workday:") and source not in board_sources_ok
+                               for job in board}
+        workday_present_ids.update(job_id for job_id, status in workday_checks.items() if status == "live")
+        db.close_missing_jobs(board_sources_ok, board_seen_ids, now,
+                              workday_checked_at=workday_checked_at, workday_present_ids=workday_present_ids)
+        removed = {job_id for job_id, status in workday_checks.items() if status == "removed"}
         if removed:
-            db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, all_jobs.workday_checked_at)
+            db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, workday_checked_at)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         sync_failed = True

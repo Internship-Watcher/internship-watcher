@@ -106,13 +106,23 @@ def upsert_jobs(jobs, now, *, conn=None):
     return inserted_ids
 
 
-def close_missing_jobs(board_sources_ok, seen_ids, now):
+def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=None,
+                       workday_present_ids=()):
     """Close jobs absent from complete board scans for at least 24 hours."""
-    sources = sorted(set(board_sources_ok))
+    complete = set(board_sources_ok)
+    # Capped listings and live probes are evidence of presence only.
+    workday_present = {}
+    for job_id in workday_present_ids:
+        source = job_id.split(":", 2)[:2]
+        workday_present.setdefault(":".join(source), set()).add(job_id)
+    sources = sorted(complete | workday_present.keys())
     if not sources:
         return
     now = _timestamp(now)
-    stamp = now.timestamp()
+    laptop_sources = {source for source in sources if source.startswith("workday:")
+                      and workday_checked_at is not None}
+    stamps = {source: (_timestamp(workday_checked_at) if source in laptop_sources else now).timestamp()
+              for source in sources}
     present = set(seen_ids)
     keys = [f"missing-board:{source}" for source in sources]
     with connect() as conn:
@@ -125,31 +135,42 @@ def close_missing_jobs(board_sources_ok, seen_ids, now):
             """select name, value from public.state_docs
                where name = any(%s::text[]) order by name for update""", (keys,)))
         current = [source for source in sources
-                   if states[f"missing-board:{source}"].get("checked_at", 0) < stamp]
-        previous = {source: {} for source in current}
-        if current:
+                   if states[f"missing-board:{source}"].get("checked_at", 0) < stamps[source]]
+        previous = {source: {} for source in current if source in complete}
+        if previous:
             for source, job_id, last_seen in conn.execute(
                 """select boards.source, job.id, job.last_seen
                    from unnest(%s::text[]) as boards(source)
                    join public.jobs as job
                      on left(job.id, length(boards.source) + 1) = boards.source || ':'
-                   where job.closed_at is null""", (current,)):
+                   where job.closed_at is null""", (list(previous),)):
                 previous[source][job_id] = last_seen
         updates = []
         close = set()
         for source in current:
             key = f"missing-board:{source}"
-            prior = states[key].get("missing", {})
-            pending = {}
-            for job_id in previous[source].keys() - present:
-                since = prior.get(job_id, stamp)
-                if previous[source][job_id].timestamp() > since:
-                    since = stamp
-                if stamp - since >= MISSING_GRACE_SECONDS:
-                    close.add(job_id)
-                else:
-                    pending[job_id] = since
-            updates.append({"name": key, "value": {"checked_at": stamp, "missing": pending}})
+            stamp = stamps[source]
+            laptop = source in laptop_sources
+            # Legacy checkpoints used the runner clock and cannot establish laptop absence.
+            prior = states[key].get("missing", {}) if states[key].get("laptop", False) == laptop else {}
+            confirmed_present = workday_present.get(source, set())
+            if source in complete:
+                pending = {}
+                for job_id in previous[source].keys() - present - confirmed_present:
+                    since = prior.get(job_id, stamp)
+                    # Laptop sightings are tracked by the snapshot, while last_seen uses runner time.
+                    if not laptop and previous[source][job_id].timestamp() > since:
+                        since = stamp
+                    if stamp - since >= MISSING_GRACE_SECONDS:
+                        close.add(job_id)
+                    else:
+                        pending[job_id] = since
+            else:
+                pending = {job_id: since for job_id, since in prior.items() if job_id not in confirmed_present}
+            value = {"checked_at": stamp, "missing": pending}
+            if laptop:
+                value["laptop"] = True
+            updates.append({"name": key, "value": value})
         if close:
             conn.execute("""update public.jobs set closed_at = %s
                             where id = any(%s::text[]) and closed_at is null
