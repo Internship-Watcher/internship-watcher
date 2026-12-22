@@ -106,7 +106,7 @@ def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retri
         try:
             r = (requests.post(url, headers=headers, timeout=TIMEOUT, json=post_json)
                  if post_json is not None else requests.get(url, headers=headers, timeout=TIMEOUT))
-            is_workday = post_json is not None and ".myworkdayjobs.com/" in url
+            is_workday = post_json is not None and (urlparse(url).hostname or "").endswith(".myworkdayjobs.com")
             cloudflare = (is_workday and "cloudflare" in str(r.headers.get("Server", "")).lower()
                           and "html" in str(r.headers.get("Content-Type", "")).lower())
             if is_workday and (r.status_code == 429 or cloudflare):
