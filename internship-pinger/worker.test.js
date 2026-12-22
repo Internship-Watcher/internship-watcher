@@ -901,6 +901,20 @@ test("a quiet source recovers across ticks that could not check it", async () =>
   assert.match(h.messages.at(-1), /Resolved:.*Shield AI/);
 });
 
+test("one scan with postings does not resolve a quiet source that empties again", async () => {
+  const h = dataHarness();
+  await healthData(h, GOOD_DATA, BASE, { [SHIELD]: quiet(73) });
+  await h.tick(); h.fresh(10); await h.tick(10);
+  assert.equal(h.messages.length, 1);
+  const at = (minute, emptySince) => ({ ok: true, raw_scan_at: (BASE + minute * MIN) / 1000, empty_since: emptySince });
+  for (const [minute, record] of [[20, at(20, 0)], [30, { ok: true }], [40, at(40, (BASE + 40 * MIN) / 1000)],
+    [50, at(50, (BASE + 40 * MIN) / 1000)]]) {
+    await healthData(h, GOOD_DATA, BASE + minute * MIN, { [SHIELD]: record });
+    h.fresh(minute); await h.tick(minute);
+  }
+  assert.equal(h.messages.length, 1);
+});
+
 test("a full alert backlog and every default target stay inside 50 subrequests", async () => {
   const h = dataHarness();
   h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";
@@ -915,7 +929,8 @@ test("a full alert backlog and every default target stay inside 50 subrequests",
   h.data.set("state", state); h.restart();
   h.requests = []; h.fresh(10);
   await h.tick(10);
-  assert.ok(h.requests.length <= 49, `subrequests: ${h.requests.length}`);
+  // Busy targets page through run history, which can add about six more GitHub requests.
+  assert.ok(h.requests.length <= 43, `subrequests: ${h.requests.length}`);
 });
 
 test("source drops confirm independently with a minimum baseline of 50 and recover at half", async () => {

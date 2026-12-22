@@ -5,8 +5,8 @@ import { formatNotification, quietBoardBatch } from "./alert-text.js";
 
 export const MINUTE = 60_000;
 export const TICK_MS = 10 * MINUTE;
-// Workers Free allows 50 subrequests per tick; GitHub checks use about 25 of them.
-const MAX_DELIVERIES = 20;
+// Workers Free allows 50 subrequests per tick; GitHub checks use 25 to 31 of them.
+const MAX_DELIVERIES = 15;
 const HOUR = 60 * MINUTE;
 const RETENTION = 7 * 24 * HOUR;
 
