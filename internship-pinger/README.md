@@ -14,7 +14,6 @@ or notification guarantee**.
 | `avyukthNarra/internship-watcher-discord:watch.yml` | Every tick | 30 minutes | 30 minutes |
 | `Internship-Watcher/internship-watcher:website.yml` | Never | Event driven; no absence deadline | None |
 | `Internship-Watcher/internship-watcher:test.yml` | Never | Event driven; no absence deadline | None |
-| `Internship-Watcher/internship-watcher:source-doctor.yml` | Never | Event driven; no absence deadline | None |
 
 All targets default to branch `main`, a **20-minute queue/wait deadline** and a
 **30-minute running deadline**. Checks are independent: a newer success cannot
@@ -25,8 +24,7 @@ is enabled and a recent completion is healthy. Postings dispatches 12 hours afte
 Only the original queued attempts of the three Dec 7 GitHub ghost runs listed in
 `GHOST_QUEUES` are ignored; remove those exceptions when GitHub clears them.
 Failure runs are keyed by run ID **and attempt**. Completed `skipped`
-and `neutral` runs are not failures: source-doctor's opt-in condition can
-legitimately skip it. Monitoring does not prove that variable is enabled.
+and `neutral` runs are not failures.
 Website CI checks are **not hosting-provider deployment monitoring**.
 
 The Worker reads workflow state, recent runs of all statuses, the most recent
