@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from job_utils import job_identity
 from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, default_top_names
+from source_health import JOB_SOURCE_GROUPS, source_job_counts
 
 
 def connect():
@@ -308,14 +309,19 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
 
 # The website's public window (see site/src/lib/feed-selection.ts).
 SITE_WINDOW_DAYS = 45
+OPEN_JOBS_BY_SOURCE_SQL = """select coalesce(jsonb_object_agg(source, n), '{}'::jsonb)
+                            from (select source, count(*) as n from public.feed_jobs
+                                  where last_seen >= %s - make_interval(days => %s)
+                                  group by source) as counts"""
 
 
 def read_data_summary(now):
-    """Three cheap job-data numbers for the alert Worker; any failed read is None.
+    """Read job-data numbers for the alert Worker. Failed reads are unknown.
 
     - open_jobs: visible feed groups last seen within the site's window;
     - newest_first_seen: max(jobs.first_seen), read from jobs_first_seen_idx;
     - postings_snapshot_at: the one posting_snapshot row's generated_ms, in seconds.
+    - open_jobs_by_source: the same visible feed groups, counted by source.
     Never raises: these checks must not fail a pipeline run.
     """
     summary = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
@@ -326,6 +332,8 @@ def read_data_summary(now):
         "newest_first_seen": ("select max(first_seen) from public.jobs", None, lambda v: v.timestamp()),
         "postings_snapshot_at": ("select generated_ms from public.posting_snapshot where id",
                                  None, lambda v: v / 1000),
+        "open_jobs_by_source": (OPEN_JOBS_BY_SOURCE_SQL, (_timestamp(now), SITE_WINDOW_DAYS),
+                                lambda v: dict.fromkeys(JOB_SOURCE_GROUPS, 0) | source_job_counts(v)),
     }
     try:
         conn = connect()

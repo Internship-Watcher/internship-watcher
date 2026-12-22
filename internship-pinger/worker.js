@@ -1,6 +1,7 @@
 import { emptyState, reconcile, deliverPending, MINUTE } from "./monitor.js";
 import { heartbeat } from "./heartbeat.js";
-import { ALERT_NAMES, discordTime, displayName, formatDuration, githubTrouble, runOutcome } from "./alert-text.js";
+import { ALERT_NAMES, JOB_SOURCE_NAMES, discordTime, displayName, formatDuration, githubTrouble,
+  quietSourceName, runOutcome } from "./alert-text.js";
 
 const DEFAULT_REPO = "Internship-Watcher/internship-watcher";
 const WORKFLOW = "watch.yml";
@@ -29,6 +30,7 @@ const DATA_LIMITS = Object.freeze({
   // Alert when open jobs fall below this share of the day's highest count. Seasonal
   // decline is gradual and never halves in a day; a broken closure sweep or upsert does.
   openJobsDropFraction: 0.5,
+  sourceOpenJobsMinimum: 50,
   // Wording only: the window of open_jobs_24h_max. Must match OPEN_JOBS_BASELINE_SECONDS
   // in source_health.py, which computes that maximum.
   openJobsWindowMs: 24 * HOUR,
@@ -279,6 +281,27 @@ function isWorkdayHost(source) {
   try { return new URL(source).hostname.endsWith(".myworkdayjobs.com"); } catch { return false; }
 }
 
+function healthTime(v, now) {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v * 1000 <= now + 5 * MINUTE ? v * 1000 : null;
+}
+
+function quietSource(source, record, now, checked) {
+  if (!record.ok || record.skipped) return;
+  const observed = healthTime(record.raw_scan_at, now);
+  const since = record.empty_since === 0 ? 0 : healthTime(record.empty_since, now);
+  const list = record.empty_grace_hours === 5;
+  if (observed === null || since === null || since > observed ||
+      (record.empty_grace_hours !== undefined && !list)) return;
+  const key = `quiet-source/${source}`;
+  if (since === 0 || observed - since < (list ? 5 : 72) * HOUR) {
+    checked.add(key);
+    return;
+  }
+  const name = quietSourceName(source, list);
+  return observation(key, key, ALERT_NAMES.sources, `${name} has returned no postings since ${discordTime(since)}`,
+    { checkedIntermittently: true, ...(list ? {} : { quietBoard: name }) });
+}
+
 function checkHealth(health, env, now, state) {
   const observations = [], checked = new Set(["health-summary"]);
   const add = (key, reason, scope = "health-summary", extra) =>
@@ -291,6 +314,10 @@ function checkHealth(health, env, now, state) {
   const laptopDown = health.sources["workday:laptop-results"]?.ok === false;
   for (const [source, record] of Object.entries(health.sources)) {
     const scope = `source/${source}`;
+    if (!(laptopDown && isWorkdayHost(source))) {
+      const quiet = quietSource(source, record, now, checked);
+      if (quiet) observations.push(quiet);
+    }
     if (record.ok) { checked.add(scope); continue; }
     const laptop = source === "workday:laptop-results";
     const since = (laptop ? record.laptop_unavailable_since : record.failing_since ?? record.unavailable_since) * 1000;
@@ -306,14 +333,14 @@ function checkHealth(health, env, now, state) {
       add(`source/${source}`, laptop ? "laptop Workday results are stale or missing" : `${source} has been down since ${discordTime(since)}`, scope);
     }
   }
-  checkData(health.data, now, observations, checked, state);
+  checkData(health.data, now, observations, checked, state, laptopDown);
   return { observations, checked, monitorOk: !observations.some((p) => p.unknown) };
 }
 
 // Runs that succeed but leave the job data wrong. A missing or invalid number (older
 // pipeline, failed read) is unknown: it raises a "can't check" incident and leaves its
 // scope unchecked, so it never alerts as data-wrong nor clears an open data incident.
-function checkData(data, now, observations, checked, state) {
+function checkData(data, now, observations, checked, state, laptopDown) {
   const add = (key, reason, scope, extra) =>
     observations.push(observation(`data/${key}`, scope, ALERT_NAMES.data, reason, extra));
   const missing = "(the pipeline didn't report it)";
@@ -324,7 +351,7 @@ function checkData(data, now, observations, checked, state) {
   }
   checked.add("data");
   const count = (v) => Number.isSafeInteger(v) && v >= 0 ? v : null;
-  const time = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 && v * 1000 <= now + 5 * MINUTE ? v * 1000 : null;
+  const n = (v) => v.toLocaleString("en-US");
   const open = count(data.open_jobs), max = count(data.open_jobs_24h_max);
   if (open === null) add("open-jobs-unknown", `can't check open jobs ${missing}`, "data/open-jobs", { unknown: true });
   else {
@@ -340,12 +367,25 @@ function checkData(data, now, observations, checked, state) {
         ? incident.reference ?? Number((incident.reason?.match(/\(([\d,]+) →/)?.[1] || "0").replaceAll(",", "")) : 0;
       const reference = Math.max(max, previous);
       if (open < reference * DATA_LIMITS.openJobsDropFraction) {
-        const n = (v) => v.toLocaleString("en-US");
         add("open-jobs-drop", `open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(reference)} → ${n(open)})`, "data/open-jobs", { reference });
       }
     }
   }
-  const newest = time(data.newest_first_seen);
+  for (const [group, name] of Object.entries(JOB_SOURCE_NAMES)) {
+    if (group === "workday" && laptopDown) continue;
+    const current = count(data.open_jobs_by_source?.[group]);
+    const maximum = count(data.open_jobs_by_source_24h_max?.[group]);
+    if (current === null || maximum === null || current > maximum) continue;
+    const key = `open-jobs-drop/${group}`, scope = `data/${key}`;
+    checked.add(scope);
+    const incident = state.incidents[scope];
+    const reference = Math.max(maximum, incident?.closedAt == null ? incident?.reference ?? 0 : 0);
+    if (reference >= DATA_LIMITS.sourceOpenJobsMinimum && current < reference * DATA_LIMITS.openJobsDropFraction) {
+      add(key, `${name} open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(reference)} → ${n(current)})`,
+        scope, { reference, checkedIntermittently: true });
+    }
+  }
+  const newest = healthTime(data.newest_first_seen, now);
   if (newest === null) add("new-jobs-unknown", `can't check for new jobs ${missing}`, "data/new-jobs", { unknown: true });
   else {
     checked.add("data/new-jobs");
@@ -353,7 +393,7 @@ function checkData(data, now, observations, checked, state) {
       add("new-jobs", `no new jobs in ${hours(DATA_LIMITS.newJobsWithinMs)} (newest first seen ${discordTime(newest)})`, "data/new-jobs");
     }
   }
-  const snapshot = time(data.postings_snapshot_at);
+  const snapshot = healthTime(data.postings_snapshot_at, now);
   if (snapshot === null) add("postings-snapshot-unknown", `can't check the website postings snapshot ${missing}`, "data/postings-snapshot", { unknown: true });
   else {
     checked.add("data/postings-snapshot");
@@ -470,6 +510,8 @@ export class IncidentMonitor {
 }
 
 function validHealth(health) {
+  // Optional check inputs are validated when used so unknown evidence leaves
+  // the rest of the snapshot usable through either deployment order.
   return health && typeof health.last_completed_scan === "number" && Number.isFinite(health.last_completed_scan) &&
     health.last_completed_scan > 0 && health.last_completed_scan * 1000 <= Date.now() + 5 * MINUTE &&
     health.sources && typeof health.sources === "object" && !Array.isArray(health.sources) &&

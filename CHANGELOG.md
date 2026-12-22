@@ -10,6 +10,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
+- Pipeline health tracks sustained empty job sources before filtering and records 24-hour open-job highs for each source group.
+- Discord `#alerts` reports company boards empty for 72 hours, SimplifyJobs or vanshb03 empty for 5 hours, and source groups whose open jobs fall by more than half from a 24-hour high of at least 50. A laptop outage pauses both new Workday checks.
 - Block many more locations outside the US, including three-letter country codes such as `SGP`, and military-only SkillBridge postings. Roles that also list a US location stay.
 - Jobright's Product Management internship list. The site shows matching roles under PM.
 - SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
