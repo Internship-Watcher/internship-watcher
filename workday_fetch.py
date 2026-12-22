@@ -114,7 +114,12 @@ def _fetch_board(company, blocked):
     ok = bool(record.get('ok'))
     if record.get('skipped'):
         blocked.set()
-    return board, {'ok': ok, 'error': None if ok else str(record.get('error', 'Request failed')), 'jobs': jobs if ok else [], 'truncated': bool(record.get('truncated'))}, record
+    result = {'ok': ok, 'error': None if ok else str(record.get('error', 'Request failed')),
+              'jobs': jobs if ok else [], 'truncated': bool(record.get('truncated'))}
+    # Distinguish an empty search from raw results the parser could not use.
+    if ok and not jobs and 'raw_postings' in record:
+        result['total'] = record['raw_postings']
+    return board, result, record
 
 
 def probe_job(board, job_id):
