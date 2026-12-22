@@ -97,6 +97,14 @@
     "mexico",
     "colombia",
     "argentina",
+    "czechia",
+    "czech republic",
+    "bulgaria",
+    "hungary",
+    "portugal",
+    "vietnam",
+    "indonesia",
+    "thailand",
     "europe",
     "emea",
     "apac"
@@ -2055,12 +2063,6 @@
       "name": "AbbVie",
       "ats": "smartrecruiters",
       "board": "AbbVie",
-      "top": false
-    },
-    {
-      "name": "Bosch",
-      "ats": "smartrecruiters",
-      "board": "BoschGroup",
       "top": false
     },
     {

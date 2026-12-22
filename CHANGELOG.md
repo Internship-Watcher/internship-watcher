@@ -10,8 +10,9 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
-- SmartRecruiters company board support with paged internship and co-op searches. Boards that reach the page cap are protected from closure by absence.
-- SmartRecruiters boards for AbbVie, Bosch, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
+- SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
+- SmartRecruiters boards for AbbVie, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
+- `exclude_locations` now also lists Czechia, Bulgaria, Hungary, Portugal, Vietnam, Indonesia and Thailand. Locations that name a US state or the USA are still kept.
 - Migration `20261219000000_smartrecruiters_board_source.sql` gives SmartRecruiters postings direct-board priority in the feed snapshot. Apply it before or with this release.
 
 - Company boards for Raft, Base Power, Emerson Collective, Quest Analytics, Trace3, Reflect Orbital, iCapital, QuEra Computing, Austin Sensing Company, Starfish Space, HP IQ, Xcimer Energy, Contoro Robotics and Kira (each has US tech internships missing from SimplifyJobs, vanshb03 and Jobright).
