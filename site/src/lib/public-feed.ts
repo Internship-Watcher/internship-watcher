@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
+import { prepareFeed } from "./feed-selection.ts";
 import type { Candidate } from "./recommendation-types";
 
 export type PublicFeedSnapshot = { jobs: Candidate[]; companies: string[] };
@@ -115,6 +116,7 @@ async function loadSnapshot(): Promise<PublicFeedSnapshot> {
   const db = configuredClient();
   const cutoff = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
   const [jobs, companies] = await Promise.all([loadJobs(db, cutoff), loadCompanies(db)]);
+  prepareFeed(jobs);
   return { jobs, companies };
 }
 

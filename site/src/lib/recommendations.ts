@@ -122,7 +122,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
     if (similar && !roleMatch && !termMatch && !locationMatch) reasons.push(`Similar to saved ${category} roles`);
     if (isTop) reasons.push("Top company");
 
-    const parsed = Date.parse(role?.first_seen ?? job.first_seen);
+    const parsed = role?.firstSeenMs ?? Date.parse(job.first_seen);
     scored.push({ job, role, score, similar: category !== null && savedCategories.has(category), time: Number.isFinite(parsed) ? Math.min(parsed, now) : 0, reasons: reasons.slice(0, 2) });
   }
 

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Candidate, Profile, Preferences } from "./recommendation-types.ts";
-import { groupRoles } from "./feed-groups.ts";
+import { DEFAULT_FILTERS } from "./feed.ts";
+import { selectFeed } from "./feed-selection.ts";
 import { hasPreferences, rankRecommendations } from "./recommendations.ts";
 
 const now = Date.UTC(2026, 11, 11, 12);
@@ -180,7 +181,8 @@ test("For You fills its shortlist with distinct roles and ranks repeats by the o
   const older = candidate({ id: "old", identity: "old", first_seen: "2026-01-01T00:00:00Z" });
   const other = candidate({ id: "other", identity: "other", company: "Other" });
   const candidates = [...repeats, older, other];
-  const groups = new Map(groupRoles(candidates).map(group => [group.roleId, group]));
+  const { jobs } = selectFeed(candidates, DEFAULT_FILTERS, { now, lastVisit: null, topCompanies: [] });
+  const groups = new Map(jobs.map(group => [group.roleId, group]));
   const roles = rankRecommendations(candidates, p, now, groups);
   assert.deepEqual(roles.map(({ job }) => job.company), ["Other", "Acme"]);
 });

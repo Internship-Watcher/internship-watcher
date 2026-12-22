@@ -32,7 +32,7 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
     ? { items: resolveRolePage(jobs, after), hasMore: false }
     : pageWindow(jobs, PAGE_SIZE, after);
   const tracking = await fetchTracking(db, userId, page.items.flatMap(group => group.openings));
-  const rows = page.items.map(group => roleRow(group, group, context, tracking,
+  const rows = page.items.map(group => roleRow(group, group.openings[0], context, tracking,
     Math.max(0, (companyCounts.get(group.company.toLowerCase()) ?? 1) - 1)));
   return { rows, hasMore: page.hasMore, remainingRoleIds: !after ? pageRoleIds(jobs, PAGE_SIZE) : [],
     counts, alternatives, digest: hasActiveFilters(filters) ? null : digest,
