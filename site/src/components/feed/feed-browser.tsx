@@ -140,7 +140,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
         {current.forYou && saveFailed && <p role="alert">Couldn’t update recommendations. Please try again.</p>}
         {current.forYou && undo && undo.user === userId && <p role="status">Hidden from For you. {" "}
           <button className="link-btn" disabled={saving || pending} onClick={() => dismiss(undo.key, false)}>Undo</button></p>}
-        {rows.length > 0 && <FeedList key={now} onDismiss={dismiss} dismissBusy={saving || pending} initialRows={rows} initialRemainingRoleIds={page.remainingRoleIds ?? []}
+        {rows.length > 0 && <FeedList key={now} onDismiss={dismiss} dismissBusy={saving || pending} initialRows={rows} initialHasMore={page.hasMore}
           filters={current} total={counts[current.level]} userId={userId} topCompanies={topCompanies}
           now={now} tz={timeZone} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
       </div>
