@@ -456,3 +456,34 @@ class FetchRetryAfterTest(unittest.TestCase):
         self.assertEqual(watcher.fetch('https://boards-api.example/y'), [1])
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [1])
 
+
+
+class LocationTrimTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = json.loads(Path('config.json').read_text())
+
+    def test_foreign_locations_and_codes(self):
+        for location in ('SGP - Woodlands', 'Hsinchu City', 'CH - Adliswil', 'Penang,MYS', 'MYS - Penang',
+                         'FI Tampere', 'Heredia, Heredia, Costa Rica', 'Belgrade', 'Dresden,DEU',
+                         'NLD - North Brabant - Eindhoven', '(CAN) SK REGINA 03076 WM SUPERCENTER',
+                         'Bucharest', 'Turkey, Istanbul, Bilisim Vadisi', 'Yokneam', 'Reykjavík',
+                         'Iasi Office', 'Guadalajara Office', 'Gift City', 'Cardiff, Wales', 'Basel'):
+            with self.subTest(location=location):
+                self.assertTrue(watcher.location_excluded(location, self.cfg['exclude_locations']))
+
+    def test_us_and_unknown_locations_stay(self):
+        for location in ('London, UK, Houston, TX', 'Canada, Santa Clara, CA, United States', 'Dublin, OH',
+                         'Vancouver, Washington, United States of America', 'Vancouver, Washington',
+                         'Malta, New York', 'Jamaica, New York', 'Athens, Georgia', 'Norway, Maine',
+                         'New Mexico', 'Albuquerque, New Mexico', 'Lebanon, NH', 'Peru, IN', 'Jordan, MN',
+                         'Georgia', 'Puerto Rico', 'New Jersey', 'New England', 'Seattle AND Boston',
+                         'Remote EST', 'AUS Office', 'you can work anywhere',
+                         '2 Locations', 'Hybrid', 'In-Office', '', 'unknown'):
+            with self.subTest(location=location):
+                self.assertFalse(watcher.location_excluded(location, self.cfg['exclude_locations']))
+
+    def test_state_name_must_follow_a_comma(self):
+        self.assertTrue(watcher.location_excluded('Tijuana, Baja California, Mexico', self.cfg['exclude_locations']))
+
+    def test_skillbridge_is_excluded(self):
+        self.assertFalse(watcher.matches('SkillBridge Software Intern', self.cfg['include_keywords'], self.cfg['exclude_keywords']))

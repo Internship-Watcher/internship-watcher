@@ -168,7 +168,7 @@ test("disabled workflow and missing schedule are not masked by dispatch success"
 });
 
 test("event-driven workflows are monitor-only and never invent missing schedules", async () => {
-  const h = harness({ TARGETS: "a/b:website.yml,a/b:source-doctor.yml,a/b:test.yml", TARGET_CONFIG: "{}" });
+  const h = harness({ TARGETS: "a/b:website.yml,a/b:test.yml", TARGET_CONFIG: "{}" });
   h.runs = [];
   assert.deepEqual((await h.tick()).problems, []);
   assert.ok(!h.requests.some((u) => u.includes("dispatches")));
