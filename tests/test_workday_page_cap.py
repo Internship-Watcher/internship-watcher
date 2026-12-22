@@ -112,7 +112,7 @@ class WorkdayPageCapTests(unittest.TestCase):
                     self.assertNotIn(f'workday:{BOARD}', close.call_args.args[0])
 
     def test_complete_direct_board_allows_closure_and_persists_attempt(self):
-        response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [{'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}]})
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(CFG)), \
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
              patch.object(pipeline.state_db, 'save_health') as save, \
@@ -126,7 +126,7 @@ class WorkdayPageCapTests(unittest.TestCase):
         self.assertIn(f'workday:{BOARD}', close.call_args.args[0])
         self.assertIn('last_attempt', save.call_args.args[0]['sources'][watcher.board_url('workday', BOARD)])
 
-    def test_pipeline_marks_complete_faceted_board_for_grace(self):
+    def test_empty_faceted_board_is_never_eligible_for_closure(self):
         cfg = {**CFG, 'companies': [{**COMPANY, 'workday_facets': {'workerSubType': ['intern']}}]}
         response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
@@ -139,13 +139,12 @@ class WorkdayPageCapTests(unittest.TestCase):
              patch.object(pipeline.db, 'close_missing_jobs') as close, \
              patch.object(watcher.requests, 'post', return_value=response):
             self.assertEqual(pipeline.main(), 0)
-        self.assertEqual(close.call_args.args[0], {f'workday:{BOARD}'})
-        self.assertEqual(close.call_args.kwargs['faceted_workday_sources'], {f'workday:{BOARD}'})
+        self.assertEqual(close.call_args.args[0], set())
 
-    def test_laptop_and_pipeline_use_configured_search_and_grace(self):
+    def test_laptop_and_pipeline_use_configured_search(self):
         cfg = {**CFG, 'workday_source': 'laptop',
                'companies': [{**COMPANY, 'workday_searches': [{'search_text': 'internship'}]}]}
-        response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [{'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}]})
         with patch.object(watcher.requests, 'post', return_value=response) as post:
             data = workday_fetch.collect(cfg, dry_run=True)
         self.assertEqual(post.call_args.kwargs['json']['searchText'], 'internship')
@@ -162,7 +161,6 @@ class WorkdayPageCapTests(unittest.TestCase):
              patch.dict('os.environ', {'DATABASE_URL': 'unused'}):
             self.assertEqual(pipeline.main(), 0)
         self.assertEqual(close.call_args.args[0], {f'workday:{BOARD}'})
-        self.assertEqual(close.call_args.kwargs['faceted_workday_sources'], {f'workday:{BOARD}'})
 
     def test_complete_run_after_capped_run_closes_missing_jobs(self):
         postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
@@ -176,9 +174,9 @@ class WorkdayPageCapTests(unittest.TestCase):
                 run = [0]
                 def response(*args, **kwargs):
                     offset = kwargs['json']['offset']
-                    items = postings[offset:offset + 20] if run[0] == 0 else []
+                    items = postings[offset:offset + 20] if run[0] == 0 else postings[:1]
                     return Mock(status_code=200, headers={}, json=lambda: {
-                        'total': 41 if run[0] == 0 else 0, 'jobPostings': items})
+                        'total': 41 if run[0] == 0 else 1, 'jobPostings': items})
                 def load_results(url, boards):
                     return {'fetched_at': datetime.now(timezone.utc).isoformat(),
                             'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [],
