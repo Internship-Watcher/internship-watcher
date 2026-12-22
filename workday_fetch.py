@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -45,6 +46,43 @@ def load_backoff(path):
             or not 0 <= data['retry_at'] < 1e12):
         raise ValueError('Invalid laptop backoff state; inspect the state file')
     return data
+
+
+def warn_bad_check_state(path, source):
+    print(f'[warn] Could not read valid {Path(path).name} state. Skipping {source} detail checks.',
+          file=sys.stderr)
+
+
+def load_jobright_state(path):
+    try:
+        state = load_backoff(path)
+        checked = state.get('checked', [])
+        if not isinstance(checked, list) or any(
+            not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id) for job_id in checked
+        ):
+            raise ValueError('Invalid Jobright check history')
+        return state
+    except (OSError, ValueError, RecursionError):
+        warn_bad_check_state(path, 'Jobright')
+        return None
+
+
+def load_workday_cursor(path):
+    try:
+        state = json.loads(Path(path).read_text(encoding='utf-8'))
+        cursor = state.get('cursor') if isinstance(state, dict) else None
+        if not isinstance(cursor, str) or '\0' in cursor:
+            raise ValueError('Invalid detail-check cursor')
+        cursor.encode('utf-8')  # a lone surrogate would fail later, in the database query
+        if cursor:
+            _, board, _ = cursor.split(':', 2)
+            detail_path(board, cursor)
+        return cursor
+    except FileNotFoundError:
+        return ''
+    except (OSError, ValueError, RecursionError):
+        warn_bad_check_state(path, 'Workday')
+        return None
 
 
 def retry_after(response):
@@ -158,12 +196,9 @@ def check_missing(boards, database_url, check_path, dry_run, blocked):
     capped = [board for board, result in boards.items() if result['ok'] and result['truncated']]
     if not capped or blocked.is_set():
         return 0
-    try:
-        cursor = json.loads(Path(check_path).read_text(encoding='utf-8'))['cursor']
-        if not isinstance(cursor, str):
-            raise ValueError('Invalid detail-check cursor')
-    except FileNotFoundError:
-        cursor = ''
+    cursor = load_workday_cursor(check_path)
+    if cursor is None:
+        return 0
     seen = {job['id'] for result in boards.values() for job in result['jobs']}
     from psycopg import Error  # only the database path needs it
 
@@ -228,8 +263,8 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
     elif all(result['ok'] for result in boards.values()) and state['blocks'] and not dry_run:
         atomic_write(backoff_path, {'blocks': 0, 'retry_at': 0})
     data = {'schema': 1, 'fetched_at': fetched_at, 'boards': boards}
-    if database_url and config.get('jobright', {}).get('enabled'):
-        checks = check_jobright(database_url, jobright_state if jobright_state is not None else {'retry_at': 0})
+    if database_url and jobright_state is not None and config.get('jobright', {}).get('enabled'):
+        checks = check_jobright(database_url, jobright_state)
         if checks:
             data['jobright_checks'] = checks
     validate_results(data, [company_board(c) for c in companies])
@@ -268,7 +303,9 @@ def main(argv=None):
         parser.error('--db needs the WORKDAY_DATABASE_URL environment variable')
     config = json.loads(watcher.CONFIG_PATH.read_text(encoding='utf-8'))
     validate_config(config)
-    jobright_state = load_backoff(JOBRIGHT_CHECK_PATH) if args.db and config.get('jobright', {}).get('enabled') else None
+    jobright_state = None
+    if args.db and config.get('jobright', {}).get('enabled'):
+        jobright_state = load_jobright_state(JOBRIGHT_CHECK_PATH)
     data = collect(config, dry_run=args.dry_run, workers=args.workers,
                    database_url=os.environ['WORKDAY_DATABASE_URL'] if args.db else None, jobright_state=jobright_state)
     if data is None:

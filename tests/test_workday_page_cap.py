@@ -111,6 +111,18 @@ class WorkdayPageCapTests(unittest.TestCase):
                     pipeline.main()
                     self.assertNotIn(f'workday:{BOARD}', close.call_args.args[0])
 
+    def test_empty_legacy_laptop_result_is_capped(self):
+        for metadata in ({'truncated': False}, {'total': 0}):
+            with self.subTest(metadata=metadata):
+                result = {'ok': True, 'error': None, 'jobs': [], **metadata}
+                data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(),
+                        'boards': {BOARD: result}}
+                workday_results.validate_results(data, [BOARD])
+                with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', return_value=data):
+                    found = watcher.discover(CFG)
+                self.assertEqual(found.boards[f'workday:{BOARD}'], [])
+                self.assertTrue(watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]['truncated'])
+
     def test_complete_direct_board_allows_closure_and_persists_attempt(self):
         response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [{'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}]})
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(CFG)), \
@@ -178,8 +190,11 @@ class WorkdayPageCapTests(unittest.TestCase):
                     return Mock(status_code=200, headers={}, json=lambda: {
                         'total': 41 if run[0] == 0 else 1, 'jobPostings': items})
                 def load_results(url, boards):
+                    job = {'id': f'workday:{BOARD}:/job/A/0', 'title': 'Intern', 'location': 'USA',
+                           'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/0',
+                           'posted_date': None}
                     return {'fetched_at': datetime.now(timezone.utc).isoformat(),
-                            'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [],
+                            'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [job],
                                                 'truncated': run[0] == 0}}}
                 def save_health(value):
                     state.clear()
