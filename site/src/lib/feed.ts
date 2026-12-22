@@ -114,12 +114,18 @@ export function parseSearch(q: string) {
 
 export type FeedContext = { listings?: Record<string, ListingSignals>; closed?: string[]; now: number; topCompanies: string[] };
 
-export type FeedRow = {
-  id: string; company: string; title: string; location: string; url: string; source: string; terms: string[]; category: string | null; firstSeen: string;
+export type FeedOpening = {
+  id: string; location: string; url: string; firstSeen: string;
+  tracking: Tracking | "unavailable" | null;
+};
+
+export type FeedRow = FeedOpening & {
+  roleId: string; openings: FeedOpening[];
+  company: string; title: string; source: string; terms: string[]; category: string | null;
   reasons?: string[];
   dismissalKey?: string;
   signals?: ListingSignals;
-  tracking: Tracking | "unavailable" | null; moreCount: number;
+  moreCount: number;
 };
 
 export type DigestEntry = { name: string; count: number };

@@ -2,13 +2,14 @@
 // Input is the public 45-day activity window ordered first_seen desc, id asc.
 import { CATEGORY_RULES, inferLevel, type Level } from "./classify.ts";
 import { POSTED, searchTerms, parseSearch, type FeedContext, type FeedFilters } from "./feed.ts";
+import { groupRoles, type RoleGroup } from "./feed-groups.ts";
 import { matchesSignals } from "./role-highlights.ts";
 import type { Candidate } from "./recommendation-types.ts";
 
 const DAY = 86_400_000;
 
 export type FeedSelection = {
-  jobs: Candidate[];
+  jobs: RoleGroup[];
   counts: { bs: number; grad: number; newSince: number | null };
   companyCounts: Map<string, number>;
   digest: { total: number; companies: { name: string; count: number }[] };
@@ -48,29 +49,15 @@ export function selectFeed(
   const cats = CATEGORY_RULES.filter((rule) => filters.cats.includes(rule.category));
   const signalsActive = Boolean(filters.pay || filters.sponsor);
 
-  const selected: Candidate[] = [];
-  const companyCounts = new Map<string, number>();
-  const digestByName = new Map<string, { name: string; count: number }>();
-  const counts = { bs: 0, grad: 0, newSince: lastVisit ? 0 : (null as number | null) };
+  const matching: Record<Level, Candidate[]> = { bs: [], grad: [] };
+  const companyJobs: Candidate[] = [];
 
   for (const job of jobs) {
-    if (closed.has(job.id)) continue;
+    if (closed.has(job.id) || !(Date.parse(job.last_seen) >= windowFrom)) continue;
     const level: Level = inferLevel(job.title);
-    const firstSeen = Date.parse(job.first_seen);
-    const lastSeen = Date.parse(job.last_seen);
     const companyKey = job.company.toLowerCase();
+    if (level === filters.level) companyJobs.push(job);
 
-    // Company counts and the digest ignore explicit filters but stay within the selected degree.
-    if (level === filters.level && lastSeen >= windowFrom) {
-      companyCounts.set(companyKey, (companyCounts.get(companyKey) ?? 0) + 1);
-      if (firstSeen > digestSince && top.has(companyKey)) {
-        const entry = digestByName.get(companyKey);
-        if (entry) entry.count++;
-        else digestByName.set(companyKey, { name: job.company, count: 1 });
-      }
-    }
-
-    if (!((filters.posted === "45d" ? lastSeen : firstSeen) >= postedFrom)) continue;
     if (company && companyKey !== company) continue;
     if (filters.top && !top.has(companyKey)) continue;
     if (term && !(job.terms ?? []).includes(term)) continue;
@@ -84,10 +71,30 @@ export function selectFeed(
     }
     if (signalsActive && !matchesSignals(ctx.listings?.[job.id], filters)) continue;
 
-    counts[level]++;
-    if (level === filters.level) {
-      selected.push(job);
-      if (lastVisit && firstSeen > lastVisit) counts.newSince!++;
+    matching[level].push(job);
+  }
+
+  // Apply the posted window to the role's age after matching its individual openings.
+  const inWindow = (group: RoleGroup) => filters.posted === "45d" || Date.parse(group.first_seen) >= postedFrom;
+  const bs = groupRoles(matching.bs).filter(inWindow);
+  const grad = groupRoles(matching.grad).filter(inWindow);
+  const selected = filters.level === "bs" ? bs : grad;
+  const counts = {
+    bs: bs.length,
+    grad: grad.length,
+    newSince: lastVisit ? selected.filter(group => Date.parse(group.first_seen) > lastVisit).length : null,
+  };
+
+  // Company counts and the digest ignore explicit filters but stay within the selected degree.
+  const companyCounts = new Map<string, number>();
+  const digestByName = new Map<string, { name: string; count: number }>();
+  for (const group of groupRoles(companyJobs)) {
+    const key = group.company.toLowerCase();
+    companyCounts.set(key, (companyCounts.get(key) ?? 0) + 1);
+    if (Date.parse(group.first_seen) > digestSince && top.has(key)) {
+      const entry = digestByName.get(key);
+      if (entry) entry.count++;
+      else digestByName.set(key, { name: group.company, count: 1 });
     }
   }
 

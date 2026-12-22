@@ -1,6 +1,7 @@
 // Pure ranking for the "For you" shortlist. The caller has already applied degree level, closed rows
 // and explicit feed filters; this module applies the saved preferences and orders what is left.
 import { CATEGORIES, inferCategory, type Category } from "./classify.ts";
+import { roleId, type RoleGroup } from "./feed-groups.ts";
 import type { Candidate, PickedRole, Profile } from "./recommendation-types.ts";
 
 const LIMIT = 10;
@@ -63,9 +64,9 @@ export function hasPreferences(profile: Profile): boolean {
     || preferredCategories(p.categories).size > 0 || savedCategorySet(profile).size > 0;
 }
 
-type Scored = { job: Candidate; score: number; similar: boolean; time: number; reasons: string[] };
+type Scored = { job: Candidate; role?: RoleGroup; score: number; similar: boolean; time: number; reasons: string[] };
 
-export function rankRecommendations(candidates: Candidate[], profile: Profile, now: number): PickedRole[] {
+export function rankRecommendations(candidates: Candidate[], profile: Profile, now: number, groups?: ReadonlyMap<string, RoleGroup>): PickedRole[] {
   if (!hasPreferences(profile)) return [];
   const prefs = profile.preferences;
   const roles = phrases(prefs.roles);
@@ -81,6 +82,8 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
   for (const job of candidates) {
     if (profile.tracked.has(job.identity) || job.member_identities.some(identity => profile.tracked.has(identity))
         || profile.dismissed?.has(job.identity)) continue;
+    const role = groups?.get(roleId(job));
+    if (role && profile.dismissed?.has(role.roleId)) continue;
     const title = job.title ?? "";
     if (firstMatch(excluded, title)) continue;
 
@@ -119,16 +122,16 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
     if (similar && !roleMatch && !termMatch && !locationMatch) reasons.push(`Similar to saved ${category} roles`);
     if (isTop) reasons.push("Top company");
 
-    const parsed = Date.parse(job.first_seen);
-    scored.push({ job, score, similar: category !== null && savedCategories.has(category), time: Number.isFinite(parsed) ? Math.min(parsed, now) : 0, reasons: reasons.slice(0, 2) });
+    const parsed = Date.parse(role?.first_seen ?? job.first_seen);
+    scored.push({ job, role, score, similar: category !== null && savedCategories.has(category), time: Number.isFinite(parsed) ? Math.min(parsed, now) : 0, reasons: reasons.slice(0, 2) });
   }
 
   scored.sort((a, b) => b.score - a.score || Number(b.similar) - Number(a.similar) || b.time - a.time || (a.job.id < b.job.id ? -1 : a.job.id > b.job.id ? 1 : 0));
 
   const seen = new Set<string>();
   const picked: PickedRole[] = [];
-  for (const { job, reasons } of scored) {
-    const key = job.identity || job.id;
+  for (const { job, role, reasons } of scored) {
+    const key = role?.roleId ?? (job.identity || job.id);
     if (seen.has(key) || seen.has(job.id)) continue;
     seen.add(key);
     seen.add(job.id);

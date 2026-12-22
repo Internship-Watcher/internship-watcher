@@ -58,11 +58,10 @@ export async function GET(request: NextRequest) {
     ]);
     // Without the posting index nothing can be judged; 503 keeps the client from recording a check.
     if (signals && !feedIndex?.index) return new Response(null, { status: 503, headers });
-    const recent = snapshot.jobs.filter(job => Date.parse(job.first_seen) >= since);
-    const { jobs } = selectFeed(recent, filters, {
+    const { jobs } = selectFeed(snapshot.jobs, filters, {
       now, topCompanies: personal ?? snapshot.companies, closed: feedIndex?.closed, listings: feedIndex?.index?.jobs, lastVisit: null,
     });
-    const all: WatchHit[] = jobs.map(job => ({ id: job.id, company: job.company, title: job.title, firstSeen: job.first_seen }));
+    const all: WatchHit[] = jobs.map(job => ({ id: job.roleId, company: job.company, title: job.title, firstSeen: job.first_seen }));
     const { hits, more, tip } = pageWatchHits(all, since, cursor);
     const updated = signals ? feedIndex?.index?.updated ?? null : null;
     const late = updated === null ? [] : lateWatchHits(all, since, cursor, indexAt, updated);

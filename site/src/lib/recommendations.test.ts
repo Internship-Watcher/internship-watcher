@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Candidate, Profile, Preferences } from "./recommendation-types.ts";
+import { groupRoles } from "./feed-groups.ts";
 import { hasPreferences, rankRecommendations } from "./recommendations.ts";
 
 const now = Date.UTC(2026, 11, 11, 12);
@@ -171,4 +172,15 @@ test("dismissal hides all copies for one viewer and refills the shortlist until 
   dismissed.clear();
   assert.equal(rankRecommendations([jobs[0]], viewer, now).length, 1);
   assert.equal(viewer.tracked.size, 0);
+});
+
+test("For You fills its shortlist with distinct roles and ranks repeats by the oldest opening", () => {
+  const p = profile({ preferences: preferences({ roles: ["software"] }) });
+  const repeats = Array.from({ length: 12 }, (_, i) => candidate({ id: `repeat-${i}`, identity: `repeat-${i}` }));
+  const older = candidate({ id: "old", identity: "old", first_seen: "2026-01-01T00:00:00Z" });
+  const other = candidate({ id: "other", identity: "other", company: "Other" });
+  const candidates = [...repeats, older, other];
+  const groups = new Map(groupRoles(candidates).map(group => [group.roleId, group]));
+  const roles = rankRecommendations(candidates, p, now, groups);
+  assert.deepEqual(roles.map(({ job }) => job.company), ["Other", "Acme"]);
 });

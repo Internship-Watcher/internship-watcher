@@ -150,7 +150,8 @@ try {
   await page.route("**/api/feed?*", async route => {
     const rows = Array.from({ length: 10 }, (_, index) => {
       const key = `fixture-${index + Number(hidden)}`;
-      return { ...base.rows[0], id: key, title: key, dismissalKey: key, tracking: null, reasons: ["Sample match"] };
+      const opening = { ...base.rows[0].openings[0], id: key, tracking: null };
+      return { ...base.rows[0], ...opening, roleId: key, openings: [opening], title: key, dismissalKey: key, reasons: ["Sample match"] };
     });
     await route.fulfill({ json: { ...base, userId: "test-viewer", state: "ready", now: Date.now(),
       filters: { ...base.filters, forYou: true }, rows, hasMore: false, digest: null } });
