@@ -38,10 +38,9 @@ class RecordingBoardConnection:
                     for job_id, (last_seen, closed) in self.jobs.items()
                     if job_id.startswith(source + ":") and closed is None]
         elif "update public.jobs" in statement:
-            now, close, cutoff, present, workday = params
+            now, close, cutoff = params
             for job_id, (last_seen, closed) in list(self.jobs.items()):
-                if closed is None and ((job_id in close and last_seen <= cutoff) or
-                    (job_id not in present and any(job_id.startswith(s + ":") for s in workday))):
+                if closed is None and job_id in close and last_seen <= cutoff:
                     self.jobs[job_id] = (last_seen, now)
         elif "update public.state_docs" in statement:
             for row in params[0].obj:
@@ -50,6 +49,26 @@ class RecordingBoardConnection:
 
 
 class BoardClosureUnitTests(unittest.TestCase):
+    def test_every_workday_board_uses_grace_and_reappearance_resets_it(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        source = "workday:example/Careers/wd5"
+        stays_missing = f"{source}:/job/Seattle/Intern_1"
+        reappears = f"{source}:/job/Seattle/Intern_2"
+        other = "workday:other/Careers/wd5:/job/Seattle/Intern_3"
+        conn = RecordingBoardConnection({i: (now, None) for i in (stays_missing, reappears, other)})
+        sources = {source, "workday:other/Careers/wd5"}
+        with patch.object(db, "connect", return_value=conn):
+            db.close_missing_jobs(sources, set(), now)
+            self.assertTrue(all(closed is None for _, closed in conn.jobs.values()))
+            db.close_missing_jobs(sources, {reappears}, now + timedelta(hours=23))
+            self.assertTrue(all(closed is None for _, closed in conn.jobs.values()))
+            db.close_missing_jobs(sources, set(), now + timedelta(hours=24))
+            self.assertEqual(conn.jobs[stays_missing][1], now + timedelta(hours=24))
+            self.assertEqual(conn.jobs[other][1], now + timedelta(hours=24))
+            self.assertIsNone(conn.jobs[reappears][1])
+            db.close_missing_jobs(sources, set(), now + timedelta(hours=48))
+            self.assertEqual(conn.jobs[reappears][1], now + timedelta(hours=48))
+
     def test_sql_calls_are_bounded_for_many_boards_with_closures(self):
         now = datetime(2026, 11, 26, tzinfo=timezone.utc)
 
@@ -59,7 +78,7 @@ class BoardClosureUnitTests(unittest.TestCase):
             states = {"missing-board:" + source: {
                 "checked_at": (now - timedelta(days=2)).timestamp(),
                 "missing": {source + ":1": (now - timedelta(days=1)).timestamp()}}
-                for source in sources[:-1]}
+                for source in sources}
             conn = RecordingBoardConnection(jobs, states)
             with patch.object(db, "connect", return_value=conn):
                 db.close_missing_jobs(sources, set(), now)
@@ -201,7 +220,7 @@ class JobsDatabaseTests(unittest.TestCase):
         jobs += [self.job(id="greenhouse:excluded:1"),
                  self.job(id="greenhouse:b0:seen")]
         db.upsert_jobs(jobs, now - timedelta(days=2))
-        db.close_missing_jobs(boards, set(), now - timedelta(days=1))
+        db.close_missing_jobs(boards + [workday], set(), now - timedelta(days=1))
         # A newer checkpoint for b1 blocks this older scan; b2 reappears.
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("update public.state_docs set value = %s where name = %s",

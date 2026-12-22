@@ -107,28 +107,24 @@ def upsert_jobs(jobs, now, *, conn=None):
 
 
 def close_missing_jobs(board_sources_ok, seen_ids, now):
-    """Confirm company-board absences over 24 hours; keep Workday behavior."""
+    """Close jobs absent from complete board scans for at least 24 hours."""
     sources = sorted(set(board_sources_ok))
     if not sources:
         return
     now = _timestamp(now)
     stamp = now.timestamp()
     present = set(seen_ids)
-    ordinary = [source for source in sources if not source.startswith("workday:")]
-    workday = [source for source in sources if source.startswith("workday:")]
-    keys = [f"missing-board:{source}" for source in ordinary]
+    keys = [f"missing-board:{source}" for source in sources]
     with connect() as conn:
-        states = {}
-        if keys:
-            # Both insertion and locking follow the same order in every scan.
-            conn.execute("""insert into public.state_docs (name, kind, value)
-                            select name, 'value', '{}'::jsonb
-                            from unnest(%s::text[]) as names(name) order by name
-                            on conflict do nothing""", (keys,))
-            states = dict(conn.execute(
-                """select name, value from public.state_docs
-                   where name = any(%s::text[]) order by name for update""", (keys,)))
-        current = [source for source in ordinary
+        # Both insertion and locking follow the same order in every scan.
+        conn.execute("""insert into public.state_docs (name, kind, value)
+                        select name, 'value', '{}'::jsonb
+                        from unnest(%s::text[]) as names(name) order by name
+                        on conflict do nothing""", (keys,))
+        states = dict(conn.execute(
+            """select name, value from public.state_docs
+               where name = any(%s::text[]) order by name for update""", (keys,)))
+        current = [source for source in sources
                    if states[f"missing-board:{source}"].get("checked_at", 0) < stamp]
         previous = {source: {} for source in current}
         if current:
@@ -154,14 +150,10 @@ def close_missing_jobs(board_sources_ok, seen_ids, now):
                 else:
                     pending[job_id] = since
             updates.append({"name": key, "value": {"checked_at": stamp, "missing": pending}})
-        if close or workday:
-            conn.execute("""update public.jobs as job set closed_at = %s
-                            where job.closed_at is null and (
-                              (job.id = any(%s::text[]) and job.last_seen <= %s)
-                              or (not (job.id = any(%s::text[])) and exists (
-                                select 1 from unnest(%s::text[]) as boards(source)
-                                where left(job.id, length(boards.source) + 1) = boards.source || ':'
-                              )))""", (now, list(close), now, list(present), workday))
+        if close:
+            conn.execute("""update public.jobs set closed_at = %s
+                            where id = any(%s::text[]) and closed_at is null
+                              and last_seen <= %s""", (now, list(close), now))
         if updates:
             conn.execute("""update public.state_docs as state
                             set value = changes.value, updated_at = now()
@@ -182,7 +174,7 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
         conn.execute(
             """update public.jobs set closed_at = %s
                where id = any(%s::text[]) and id like 'workday:%%'
-                 and closed_at is null and last_seen < %s::timestamptz""",
+                 and closed_at is null and last_seen < %s""",
             (_timestamp(now), ids, checked_at),
         )
 
@@ -193,6 +185,26 @@ FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60
+
+
+def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
+    """Close confirmed page removals after a day of checkpointed feed absence."""
+    removed = [job_id for job_id, status in checks.items() if status == "removed" and job_id not in seen_ids]
+    if removed and checked_at is not None:
+        now = _timestamp(now)
+        conn.execute(
+            """update public.jobs as job set closed_at = %s
+               where job.source = 'jobright' and job.id = any(%s::text[])
+                 and job.closed_at is null and job.last_seen < %s
+                 and exists (
+                   select 1 from public.state_docs as state
+                   where state.name = 'missing-feed:jobright'
+                     and case when jsonb_typeof(state.value->'missing'->job.id) = 'number'
+                              then (state.value->'missing'->>job.id)::double precision <= %s
+                              else false end
+                 )""",
+            (now, removed, checked_at, now.timestamp() - MISSING_GRACE_SECONDS),
+        )
 
 
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
