@@ -54,6 +54,15 @@ html:has(.job-details[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .detail-footer .row-error { grid-column: 1; }
 .detail-actions > * { flex: 1; justify-content: center; }
 .detail-actions .act { font-size: 14px; height: 44px; border-radius: 8px; gap: 6px; }
+.openings { margin-bottom: 25px; }
+.openings ul { border: 1px solid var(--border); border-radius: 12px; }
+.openings li { display: grid; gap: 8px; padding: 10px 12px 12px; }
+.openings li + li { border-top: 1px solid var(--border); }
+.opening-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.opening-head span { min-width: 0; font-size: 14px; font-weight: 500; }
+.opening-head time { flex: none; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.openings .detail-actions { flex-wrap: wrap; gap: 8px; }
+.openings .detail-actions .btn { height: 44px; border-radius: 8px; padding: 0 10px; }
 @media (max-width: 600px) {
   .job-details { height: 94dvh; inset: auto 0 0; border: 0; border-radius: 20px 20px 0 0; }
   .detail-head { padding: 8px 12px; gap: 4px; }

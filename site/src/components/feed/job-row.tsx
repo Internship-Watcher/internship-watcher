@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { writeTracking } from "@/lib/feed-tracking";
 import { createClient } from "@/lib/supabase/client";
 import { ageLabel, inferCategory } from "@/lib/classify";
-import { ArrowIcon, BookmarkIcon, PinIcon } from "@/components/shell/icons";
+import { ArrowIcon, BookmarkIcon, ChevronIcon, PinIcon } from "@/components/shell/icons";
 import { JobDetails, type DetailNavigation } from "./job-details";
 import { postingUrl } from "@/lib/job-link";
 import { CompanyMark } from "./company-mark";
@@ -40,12 +40,16 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
   }
 
   const tracked = row.openings.some(opening => stateFor(opening).status || opening.tracking === "multiple");
-  const saved = row.openings.some(opening => stateFor(opening).status === "saved");
-  const applied = row.openings.some(opening => {
+  const savedCount = row.openings.filter(opening => stateFor(opening).status === "saved").length;
+  const appliedCount = row.openings.filter(opening => {
     const status = stateFor(opening).status;
     return status && status !== "saved";
-  });
-  const error = stateFor(row).error;
+  }).length;
+  const multipleCount = row.openings.filter(opening => opening.tracking === "multiple").length;
+  const total = row.openings.length;
+  const openingsLabel = row.openings.every(opening => opening.location === row.location)
+    ? `${total} openings` : `+${total - 1} more ${total === 2 ? "opening" : "openings"}`;
+  const error = row.openings.map(opening => stateFor(opening).error).find(Boolean);
   // Feeds sometimes store placeholders such as "N/A"; only real season terms are worth a tag.
   const seasons = row.terms.filter((value) => /^(Summer|Fall|Spring|Winter) 20\d\d$/.test(value));
   const term = preferredTerm && seasons.includes(preferredTerm) ? preferredTerm : seasons[0];
@@ -75,24 +79,26 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
     }
   }
 
-  function actions(opening: FeedOpening, expanded: boolean) {
+  // `name` tells one opening's controls apart from another's for screen readers.
+  function actions(opening: FeedOpening, expanded: boolean, name?: string) {
+    const named = (text: string) => name ? `${text}, ${name}` : undefined;
     const { status, busy } = stateFor(opening);
     const tracked = Boolean(status);
     const applied = tracked && status !== "saved";
     if (opening.tracking === "unavailable") {
-      return <button className="btn" type="button" onClick={() => router.refresh()}>Retry tracker</button>;
+      return <button className="btn" type="button" aria-label={named("Retry tracker")} onClick={() => router.refresh()}>Retry tracker</button>;
     }
     if (opening.tracking === "multiple") {
-      return <Link className="btn" href="/tracker" title="Multiple tracker entries for this role">Review in tracker</Link>;
+      return <Link className="btn" href="/tracker" aria-label={named("Review in tracker")} title="Multiple tracker entries for this role">Review in tracker</Link>;
     }
     const label = tracked ? "Saved" : "Save";
     return <>
       <button type="button" className="act save" aria-pressed={tracked} disabled={busy || applied}
-        onClick={() => changeStatus(opening, tracked ? null : "saved")} aria-label={label} title={tracked ? "Saved" : "Save role"}>
+        onClick={() => changeStatus(opening, tracked ? null : "saved")} aria-label={named(label) ?? label} title={tracked ? "Saved" : "Save role"}>
         <BookmarkIcon />{expanded && label}
       </button>
       <button type="button" className="act applied" aria-pressed={applied} disabled={busy || applied}
-        onClick={() => changeStatus(opening, "applied")}>{applied ? "Applied ✓" : "Mark applied"}</button>
+        aria-label={named(applied ? "Applied" : "Mark applied")} onClick={() => changeStatus(opening, "applied")}>{applied ? "Applied ✓" : "Mark applied"}</button>
     </>;
   }
 
@@ -118,8 +124,9 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
       </div>}
       <div className="job-meta">
         {row.location && <span className="location"><PinIcon />{row.location}</span>}
-        {grouped && <span>{row.openings.every(opening => opening.location === row.location)
-          ? `${row.openings.length} openings` : `+${row.openings.length - 1} more openings`}</span>}
+        {grouped && <button type="button" className="role-openings" aria-haspopup="dialog" onClick={onOpen}>
+          {openingsLabel}<span className="sr-only"> for {row.title} at {row.company}</span><ChevronIcon />
+        </button>}
         {row.signals?.sponsorship && <span className="job-snippet">{row.signals.viaFeed ? "Sponsorship reported by feed" : row.signals.sponsorship === "welcome" ? "Sponsorship possible" : "Sponsorship mentioned"}</span>}
         {pay && <span className="role-pay">{pay}</span>}
         {term && !row.reasons?.includes(term) && <span className="tag">{term}</span>}
@@ -129,15 +136,14 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
       </div>
 
     </div>
-    <div className="job-actions">
-      {grouped ? <>
-        {saved && <span>Saved</span>}
-        {applied && <span>Applied</span>}
-        {tracked && !saved && !applied && <span>In tracker</span>}
-      </> : actions(row, false)}
-    </div>
+    {!grouped && <div className="job-actions">{actions(row, false)}</div>}
+    {grouped && tracked && <div className="job-actions">
+      {savedCount > 0 && <span className="role-state"><BookmarkIcon size={13} />{savedCount} of {total} saved</span>}
+      {appliedCount > 0 && <span className="role-state"><span aria-hidden="true">✓</span>{appliedCount} of {total} applied</span>}
+      {multipleCount > 0 && <span className="role-state">{multipleCount} of {total} in tracker</span>}
+    </div>}
     {navigation && <JobDetails row={row} onPay={setPay} url={url} category={category} seasons={seasons} moreHref={moreHref}
-      actions={opening => actions(opening, true)} openingError={opening => stateFor(opening).error} now={now} trigger={trigger} navigation={navigation} />}
+      actions={(opening, name) => actions(opening, true, name)} openingError={opening => stateFor(opening).error} now={now} trigger={trigger} navigation={navigation} />}
     {!navigation && error && <p className="row-error" role="alert">{error}</p>}
   </article>;
 }
