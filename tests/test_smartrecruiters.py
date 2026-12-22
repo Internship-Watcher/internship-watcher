@@ -28,14 +28,17 @@ class SmartRecruitersTests(unittest.TestCase):
         intern = posting(1, fullLocation="Seattle, WA, US", city="ignored")
         with patch.object(watcher.requests, "get", side_effect=[
             page(intern, posting(2, fullLocation="Denver, CO", remote=True)),
-            page(intern, posting(3, city="Boston", region="MA", country="US")),
+            page(intern, posting(3, city="Boston", region="MA", country="US"),
+                 posting(4, fullLocation="Ho Chi Minh, , Vietnam")),
         ]) as get:
             jobs = watcher.fetch_smartrecruiters("Example")
         self.assertEqual(jobs[0], {
             "id": "smartrecruiters:Example:1", "title": "Software Intern",
             "location": "Seattle, WA, US", "url": "https://jobs.smartrecruiters.com/Example/1",
         })
-        self.assertEqual([job["location"] for job in jobs], ["Seattle, WA, US", "Remote", "Boston, MA, US"])
+        self.assertEqual([job["location"] for job in jobs], [
+            "Seattle, WA, US", "Remote", "Boston, MA, US", "Ho Chi Minh, Vietnam",
+        ])
         self.assertEqual([call.args[0] for call in get.call_args_list], [URL, URL])
         self.assertEqual([call.kwargs["params"] for call in get.call_args_list], [
             {"q": "intern", "limit": 100, "offset": 0},
@@ -54,17 +57,27 @@ class SmartRecruitersTests(unittest.TestCase):
         self.assertFalse(watcher.SOURCE_HEALTH[URL].get("truncated", False))
 
     def test_cap_marks_board_truncated_and_a_complete_scan_clears_it(self):
-        with patch.object(watcher.requests, "get", side_effect=[
-            *(page(*(posting(i) for i in range(start, start + 100)), total=301)
-              for start in (0, 100, 200)),
-            page(posting(300)),
-        ]) as get:
-            self.assertEqual(len(watcher.fetch_smartrecruiters("Example")), 301)
-        self.assertEqual([call.kwargs["params"]["offset"] for call in get.call_args_list], [0, 100, 200, 0])
+        def get_page(url, *, params, **kwargs):
+            if params["q"] == "co-op":
+                return page(posting(1001))
+            offset = params["offset"]
+            return page(*(posting(i) for i in range(offset, min(offset + 100, 1001))), total=1001)
+
+        with patch.object(watcher.requests, "get", side_effect=get_page) as get:
+            self.assertEqual(len(watcher.fetch_smartrecruiters("Example")), 1001)
+        self.assertEqual([call.kwargs["params"]["offset"] for call in get.call_args_list],
+                         [*range(0, 1000, 100), 0])
         self.assertTrue(watcher.SOURCE_HEALTH[URL]["truncated"])
-        with patch.object(watcher.requests, "get", return_value=page()):
-            self.assertEqual(watcher.fetch_smartrecruiters("Example"), [])
+        with patch.object(watcher.requests, "get", side_effect=[page(), page(posting(1))]):
+            self.assertEqual(len(watcher.fetch_smartrecruiters("Example")), 1)
         self.assertFalse(watcher.SOURCE_HEALTH[URL].get("truncated", False))
+
+    def test_two_empty_searches_mark_board_healthy_but_truncated(self):
+        with patch.object(watcher.requests, "get", return_value=page()) as get:
+            self.assertEqual(watcher.fetch_smartrecruiters("Example"), [])
+        self.assertEqual(get.call_count, 2)
+        self.assertTrue(watcher.SOURCE_HEALTH[URL]["ok"])
+        self.assertTrue(watcher.SOURCE_HEALTH[URL].get("truncated", False))
 
     def test_failed_search_cannot_report_a_healthy_partial_board(self):
         with patch.object(watcher.requests, "get", side_effect=[page(posting(1)), page(status=503)]):

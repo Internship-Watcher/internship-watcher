@@ -243,7 +243,7 @@ def fetch_ashby(org: str):
 
 
 SMARTRECRUITERS_PAGE_SIZE = 100
-SMARTRECRUITERS_MAX_PAGES = 3
+SMARTRECRUITERS_MAX_PAGES = 10
 
 
 def _smartrecruiters_page(url, search, offset):
@@ -267,6 +267,7 @@ def fetch_smartrecruiters(company_id: str):
     public_url = f"https://jobs.smartrecruiters.com/{quote(company_id, safe='')}"
     jobs = {}
     truncated = False
+    all_searches_empty = True
     try:
         for search in ("intern", "co-op"):
             seen = set()
@@ -278,8 +279,15 @@ def fetch_smartrecruiters(company_id: str):
                     seen.add(posting_id)
                     location = job.get("location")
                     location = location if isinstance(location, dict) else {}
-                    place = location.get("fullLocation") or ", ".join(
-                        str(location[key]) for key in ("city", "region", "country") if location.get(key))
+                    place = location.get("fullLocation")
+                    if isinstance(place, str):
+                        parts = place.split(",")
+                        nonempty_parts = [part.strip() for part in parts if part.strip()]
+                        if len(nonempty_parts) < len(parts):
+                            place = ", ".join(nonempty_parts)
+                    if not isinstance(place, str) or not place:
+                        place = ", ".join(str(location[key]) for key in ("city", "region", "country")
+                                          if location.get(key))
                     jobs.setdefault(posting_id, {
                         "id": f"smartrecruiters:{company_id}:{posting_id}",
                         "title": job["name"],
@@ -289,13 +297,15 @@ def fetch_smartrecruiters(company_id: str):
                 if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
                     break
             truncated = truncated or len(seen) < total
+            all_searches_empty = all_searches_empty and total == 0
     except (requests.RequestException, ValueError) as exc:
         error = type(exc).__name__ if isinstance(exc, requests.RequestException) else str(exc)
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "error": error}
         print(f"  [warn] {url} -> {error}")
         return []
     SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time()}
-    if truncated:
+    # An unknown company ID can return two successful empty searches.
+    if truncated or all_searches_empty:
         SOURCE_HEALTH[url]["truncated"] = True
     return list(jobs.values())
 
