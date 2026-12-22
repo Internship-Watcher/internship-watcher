@@ -56,6 +56,11 @@ class WorkdayTests(unittest.TestCase):
         self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
         with patch.object(watcher.requests, 'post', return_value=self.response({'total': 0, 'jobPostings': []})):
             self.assertEqual(watcher.fetch_workday(BOARD), [])
+        # Empty is not proof of removal, so it is never a complete scan.
+        self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
+        complete = self.response({'total': 1, 'jobPostings': self.postings(0, 1)})
+        with patch.object(watcher.requests, 'post', return_value=complete):
+            self.assertEqual(len(watcher.fetch_workday(BOARD)), 1)
         self.assertNotIn('truncated', watcher.SOURCE_HEALTH[board_url('workday', BOARD)])
 
     def test_facets_preserve_search_text_on_every_page(self):
