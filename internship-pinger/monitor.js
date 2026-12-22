@@ -1,7 +1,7 @@
 // Durable incident lifecycle. Every external notification has a persisted event ID.
 // Discord has no idempotency key: an accepted request whose response is lost can
 // still duplicate on retry. Never mark ambiguous/failed delivery as sent.
-import { formatNotification } from "./alert-text.js";
+import { formatNotification, quietBoardBatch } from "./alert-text.js";
 
 export const MINUTE = 60_000;
 export const TICK_MS = 10 * MINUTE;
@@ -36,6 +36,8 @@ export function reconcile(state, observations, checked, now) {
     }
     if (p.resolved && incident.confirmed) continue;
     if (p.reference != null) incident.reference = p.reference;
+    if (p.remindOnlyWhenObserved) incident.remindOnlyWhenObserved = true;
+    if (p.quietBoard) incident.quietBoard = p.quietBoard;
     incident.message = p.message;
     // Structured wording for Discord; absent on incidents persisted before it existed.
     incident.name = p.name; incident.reason = p.reason; incident.link = p.link;
@@ -67,6 +69,7 @@ export function reconcile(state, observations, checked, now) {
       incident.healthySince = null;
     }
     if (incident.closedAt == null && incident.confirmed && !healthy &&
+        (p || !incident.remindOnlyWhenObserved) &&
         !incident.outbox.length && incident.lastSent != null && now - incident.lastSent >= HOUR) {
       enqueue(incident, key, "Reminder", now);
     }
@@ -83,18 +86,26 @@ function enqueue(incident, key, kind, now) {
   }
   if (kind === "Reminder") entry.durationMs = now - incident.firstSeen;
   if (kind === "All clear") entry.durationMs = (incident.healthySince ?? now) - incident.firstSeen;
+  if (incident.quietBoard) entry.quietBoard = incident.quietBoard;
   incident.outbox.push(entry);
 }
 
 export async function deliverPending(state, env, now, save) {
   let ok = true;
   let attempted = 0;
-  for (const incident of Object.values(state.incidents)) {
+  const incidents = Object.values(state.incidents);
+  const deferred = new Set();
+  for (const incident of incidents) {
     while (incident.outbox.length) {
+      const first = incident.outbox[0];
+      if (deferred.has(first.id)) break;
+      const batch = first.quietBoard ? incidents.filter(({ outbox }) =>
+        outbox[0]?.quietBoard && outbox[0].kind === first.kind && !deferred.has(outbox[0].id)) : [];
+      const recipients = batch.length > 10 ? batch : [incident];
       // Bound work per cron invocation. Remaining events stay durable, not lost.
       if (attempted >= 30) return false;
       attempted++;
-      const notification = incident.outbox[0];
+      const notification = recipients.length > 1 ? quietBoardBatch(recipients.map(({ outbox }) => outbox[0])) : first;
       // The event id stays in durable state for dedupe; readers only need the alert itself.
       const content = formatNotification(notification);
       let delivered = false;
@@ -110,9 +121,15 @@ export async function deliverPending(state, env, now, save) {
           if (!delivered) console.log("alert delivery failed (HTTP)", response.status);
         } catch { console.log("alert delivery failed (network or timeout)"); }
       } else console.log("alert delivery skipped: DISCORD_WEBHOOK_URL is not configured");
-      if (!delivered) { ok = false; break; }
-      incident.outbox.shift();
-      incident.lastSent = now;
+      if (!delivered) {
+        ok = false;
+        for (const member of recipients) deferred.add(member.outbox[0].id);
+        break;
+      }
+      for (const member of recipients) {
+        member.outbox.shift();
+        member.lastSent = now;
+      }
       await save();
     }
   }
