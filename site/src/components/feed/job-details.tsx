@@ -57,7 +57,7 @@ export type DetailNavigation = {
 type Props = {
   row: FeedRow; url: URL | null; category: string | null; seasons: string[];
   onPay: (pay: string | null) => void;
-  moreHref: string; now: number; actions: (opening: FeedOpening) => ReactNode; openingError: (opening: FeedOpening) => string; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
+  moreHref: string; now: number; actions: (opening: FeedOpening, name?: string) => ReactNode; openingError: (opening: FeedOpening) => string; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
 };
 
 export function JobDetails({ row, url, category, seasons, moreHref, now, actions, openingError, navigation, trigger, onPay }: Props) {
@@ -87,6 +87,9 @@ export function JobDetails({ row, url, category, seasons, moreHref, now, actions
   const error = openingError(row);
   const found = formatFirstSeen(row.firstSeen);
   const ref = boardReference(row.id, row.url);
+  const newest = grouped ? formatFirstSeen(row.openings[0].firstSeen) : null;
+  const sameLocation = row.openings.every(opening => opening.location === row.location);
+  const locations = row.openings.map(opening => opening.location || "Location unavailable");
   return <dialog className="job-details" ref={dialog} aria-labelledby={title}
     onKeyDown={(event) => {
       if (event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || event.repeat) return;
@@ -114,30 +117,42 @@ export function JobDetails({ row, url, category, seasons, moreHref, now, actions
       <div className="detail-scroll" tabIndex={0} role="region" aria-label="Role information">
         <div className="detail-company"><CompanyMark company={row.company} />{row.company}</div>
         <h2 id={title}>{row.title}</h2>
-        {row.location && <div className="location"><PinIcon size={16} />{row.location}</div>}
+        {row.location && sameLocation && <div className="location"><PinIcon size={16} />{row.location}</div>}
         <dl className="detail-facts">
           {category && <div><dt>Category</dt><dd>{category}</dd></div>}
           {!!seasons.length && <div><dt>Term</dt><dd>{seasons.join(" · ")}</dd></div>}
           {found && <div><dt>First seen</dt><dd><time dateTime={found.iso}>{found.label}</time></dd></div>}
+          {newest && <div><dt>Newest opening</dt><dd><time dateTime={newest.iso}>{newest.label}</time></dd></div>}
           <div><dt>Source</dt><dd>{sources.get(row.source) ?? row.source}</dd></div>
         </dl>
+        {grouped && <section className="openings" aria-labelledby={`${title}-openings`}>
+          <h3 id={`${title}-openings`}>{row.openings.length} openings</h3>
+          <ul>
+            {row.openings.map((opening, index) => {
+              const link = postingUrl(opening.url);
+              const error = openingError(opening);
+              const location = locations[index];
+              const name = locations.indexOf(location) === locations.lastIndexOf(location)
+                ? location : `${location}, opening ${index + 1} of ${locations.length}`;
+              return <li key={opening.id}>
+                <div className="opening-head">
+                  <span>{location}</span>
+                  <time dateTime={opening.firstSeen}>{ageLabel(opening.firstSeen, now)} ago</time>
+                </div>
+                <div className="detail-actions">
+                  {link && <a className="btn" href={link.href} target="_blank" rel="noopener noreferrer"
+                    aria-label={`View posting, ${name} (opens in a new tab)`}>View posting <ArrowIcon /></a>}
+                  {actions(opening, name)}
+                </div>
+                {error && <p className="row-error" role="alert">{error}</p>}
+              </li>;
+            })}
+          </ul>
+        </section>}
         {row.signals?.viaFeed && <p className="detail-message">The listing feed reports sponsorship is available. Check the employer’s requirements before applying.</p>}
         {ref ? <Description row={row} onPay={onPay} /> : <p className="detail-message">{url
           ? "The full description and requirements are available on the original posting."
           : "No description or application link is available for this role."}</p>}
-        {grouped && <ul aria-label="Openings">
-          {row.openings.map(opening => {
-            const link = postingUrl(opening.url);
-            const error = openingError(opening);
-            return <li key={opening.id}>
-              <span>{opening.location || "Location unavailable"}</span>{" "}
-              <time dateTime={opening.firstSeen}>{ageLabel(opening.firstSeen, now)}</time>{" "}
-              {link && <a href={link.href} target="_blank" rel="noopener noreferrer">View posting</a>}{" "}
-              {actions(opening)}
-              {error && <p role="alert">{error}</p>}
-            </li>;
-          })}
-        </ul>}
         {row.moreCount > 0 && <Link href={moreHref} onClick={onClose} className="detail-more">More roles at {row.company} →</Link>}
       </div>
       {!grouped && <footer className="detail-footer">
