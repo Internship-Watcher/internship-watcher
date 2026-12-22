@@ -5,6 +5,8 @@ import { formatNotification, quietBoardBatch } from "./alert-text.js";
 
 export const MINUTE = 60_000;
 export const TICK_MS = 10 * MINUTE;
+// Workers Free allows 50 subrequests per tick; GitHub checks use about 25 of them.
+const MAX_DELIVERIES = 20;
 const HOUR = 60 * MINUTE;
 const RETENTION = 7 * 24 * HOUR;
 
@@ -36,7 +38,7 @@ export function reconcile(state, observations, checked, now) {
     }
     if (p.resolved && incident.confirmed) continue;
     if (p.reference != null) incident.reference = p.reference;
-    if (p.remindOnlyWhenObserved) incident.remindOnlyWhenObserved = true;
+    if (p.checkedIntermittently) incident.checkedIntermittently = true;
     if (p.quietBoard) incident.quietBoard = p.quietBoard;
     incident.message = p.message;
     // Structured wording for Discord; absent on incidents persisted before it existed.
@@ -64,12 +66,13 @@ export function reconcile(state, observations, checked, now) {
         incident.closedAt = now;
         enqueue(incident, key, "All clear", now);
       }
-    } else {
-      // Unknown scope is not recovery and cannot complete a previous healthy streak.
+    } else if (p || !incident.checkedIntermittently) {
+      // Unknown scope is not recovery and cannot complete a previous healthy streak,
+      // except for sources that normally go unchecked between scans (304s, throttling).
       incident.healthySince = null;
     }
     if (incident.closedAt == null && incident.confirmed && !healthy &&
-        (p || !incident.remindOnlyWhenObserved) &&
+        (p || !incident.checkedIntermittently) &&
         !incident.outbox.length && incident.lastSent != null && now - incident.lastSent >= HOUR) {
       enqueue(incident, key, "Reminder", now);
     }
@@ -103,7 +106,7 @@ export async function deliverPending(state, env, now, save) {
         outbox[0]?.quietBoard && outbox[0].kind === first.kind && !deferred.has(outbox[0].id)) : [];
       const recipients = batch.length > 10 ? batch : [incident];
       // Bound work per cron invocation. Remaining events stay durable, not lost.
-      if (attempted >= 30) return false;
+      if (attempted >= MAX_DELIVERIES) return false;
       attempted++;
       const notification = recipients.length > 1 ? quietBoardBatch(recipients.map(({ outbox }) => outbox[0])) : first;
       // The event id stays in durable state for dedupe; readers only need the alert itself.

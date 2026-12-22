@@ -36,7 +36,8 @@ def monitor_source(record):
 def publish_monitor_health(health):
     """Send only source status/timestamps, never jobs, error bodies or credentials.
 
-    Unconfigured local runs keep working. The Worker detects missing fresh snapshots.
+    Unconfigured local runs keep working. Partial configuration or failed delivery
+    is a pipeline failure; the Worker also detects absence of fresh snapshots.
     """
     url = os.environ.get("PIPELINE_HEALTH_URL", "")
     token = os.environ.get("PIPELINE_HEALTH_TOKEN", "")
@@ -65,7 +66,7 @@ def publish_monitor_health(health):
             # An older concurrent scan cannot replace a newer snapshot.
             if 200 <= response.status_code < 300 or response.status_code == 409:
                 return True
-        except (requests.RequestException, OSError, ValueError):
+        except (requests.RequestException, OSError):
             pass  # Exception strings can contain the URL or authentication details.
         if attempt < 2:
             time.sleep(2 ** attempt)
@@ -82,16 +83,8 @@ def main():
         watcher.WORKDAY_RESULTS_LOADER = lambda boards: workday_results.read_results_db(
             os.environ["DATABASE_URL"], boards)
 
-    try:
-        previous_health = state_db.load_health()
-    except Exception as exc:
-        print(f"Previous monitor health unavailable: {type(exc).__name__}", file=sys.stderr)
-        previous_health = {}
-    if not isinstance(previous_health, dict):
-        previous_health = {}
+    previous_health = state_db.load_health()
     previous_sources = previous_health.get("sources", {})
-    if not isinstance(previous_sources, dict):
-        previous_sources = {}
     watcher.SOURCE_HEALTH.clear()
     watcher.SOURCE_HEALTH.update(previous_sources)
 
@@ -227,7 +220,8 @@ def main():
     try:
         state_db.save_health(health_doc)
     except Exception as exc:
-        print(f"Monitor health could not be saved: {type(exc).__name__}", file=sys.stderr)
+        print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
 
     print(f"Found {len(all_jobs)} matching postings, {len(new_ids)} new.")
     print(
@@ -239,8 +233,8 @@ def main():
             print(f"  SKIPPED: {url} — {record.get('error', 'skipped')}")
         elif not record.get("ok"):
             print(f"  FAILED: {url} — {record.get('error', 'unknown error')}")
-    publish_monitor_health(health_doc)
-    return health_exit_code(health)
+    monitor_ok = publish_monitor_health(health_doc)
+    return health_exit_code(health) or int(not monitor_ok)
 
 
 if __name__ == "__main__":

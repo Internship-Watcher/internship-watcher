@@ -836,8 +836,8 @@ test("quiet board confirms after 72 h of evidence and resolves only after observ
 
 test("each list uses 5 h, and optional malformed evidence stays silent", async () => {
   const h = dataHarness();
-  const repo = "https://raw.githubusercontent.com/jobright-ai/Product-Management-Internships/master/README.md";
-  const other = "https://raw.githubusercontent.com/jobright-ai/Software-Internships/master/README.md";
+  const repo = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/listings.json";
+  const other = "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/listings.json";
   assert.equal((await healthData(h, GOOD_DATA, BASE, {
     [repo]: { ...quiet(5), empty_grace_hours: 5 },
     [other]: { ...quiet(4), empty_grace_hours: 5 },
@@ -846,7 +846,7 @@ test("each list uses 5 h, and optional malformed evidence stays silent", async (
   })).status, 204);
   const result = await h.tick();
   assert.deepEqual(result.problems, [
-    `**Job sources**: Jobright's Product Management Internships list has returned no postings since <t:${quiet(5).empty_since}:f>`,
+    `**Job sources**: SimplifyJobs has returned no postings since <t:${quiet(5).empty_since}:f>`,
   ]);
   assert.equal(result.monitorOk, true);
 });
@@ -872,7 +872,39 @@ test("quiet boards keep individual incidents and deliver a single alert for more
   await healthData(h, GOOD_DATA, BASE + 30 * MIN, recovered);
   h.fresh(30); await h.tick(30); h.fresh(40); await h.tick(40);
   assert.equal(h.messages.length, 3);
-  assert.match(h.messages.at(-1), /Resolved:.*11 company boards/);
+  assert.match(h.messages.at(-1), /Resolved:.*11 company boards are returning postings again/);
+});
+
+test("a quiet source recovers across ticks that could not check it", async () => {
+  const h = dataHarness();
+  await healthData(h, GOOD_DATA, BASE, { [SHIELD]: quiet(73) });
+  await h.tick(); h.fresh(10); await h.tick(10);
+  assert.equal(h.messages.length, 1);
+  for (const [minute, scanned] of [[20, true], [30, false], [40, false], [50, true]]) {
+    await healthData(h, GOOD_DATA, BASE + minute * MIN, { [SHIELD]: scanned
+      ? { ...quiet(73, BASE + minute * MIN), empty_since: 0 } : { ok: true } });
+    h.fresh(minute); await h.tick(minute);
+    if (minute < 50) assert.equal(h.messages.length, 1);
+  }
+  assert.equal(h.messages.length, 2);
+  assert.match(h.messages.at(-1), /Resolved:.*Shield AI/);
+});
+
+test("a full alert backlog and every default target stay inside 50 subrequests", async () => {
+  const h = dataHarness();
+  h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";
+  await healthData(h, GOOD_DATA, BASE);
+  await h.tick();
+  const state = h.data.get("state");
+  for (let i = 0; i < 60; i++) {
+    state.incidents[`backlog/${i}`] = { scope: "none", message: "m", firstSeen: BASE, confirmed: true,
+      healthySince: null, lastSent: BASE, sequence: 1,
+      outbox: [{ id: `backlog/${i}`, kind: "Alert", message: "m", createdAt: BASE }] };
+  }
+  h.data.set("state", state); h.restart();
+  h.requests = []; h.fresh(10);
+  await h.tick(10);
+  assert.ok(h.requests.length <= 49, `subrequests: ${h.requests.length}`);
 });
 
 test("source drops confirm independently with a minimum baseline of 50 and recover at half", async () => {

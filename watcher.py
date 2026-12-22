@@ -307,7 +307,7 @@ def fetch_smartrecruiters(company_id: str):
         print(f"  [warn] {url} -> {error}")
         return []
     SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time(),
-                          "raw_postings": len(jobs) or int(not all_searches_empty)}
+                          "raw_postings": len(jobs)}
     # An unknown company ID can return two successful empty searches.
     if truncated or all_searches_empty:
         SOURCE_HEALTH[url]["truncated"] = True
@@ -406,9 +406,9 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
             # An empty search is not proof of removal (a facet may have been retired).
-            return jobs, total == 0 or len(paths) < total, max(total, raw_postings)
+            return jobs, total == 0 or len(paths) < total, raw_postings
         if page + 1 == max_pages:
-            return jobs, True, max(total, raw_postings)
+            return jobs, True, raw_postings
         time.sleep(page_delay)
     return jobs, False, raw_postings
 
@@ -599,13 +599,11 @@ def fetch_jobright(cfg):
         company = None
         parsed_rows = 0
         repo_ids = set()
-        malformed_rows = False
         for line in text.splitlines():
             m = JOBRIGHT_ROW.match(line)
             if not m:
                 if "jobright.ai/jobs/info/" in line:
                     complete = False
-                    malformed_rows = True
                 continue
             present_ids.add(f"jobright:{m['jid']}")
             (excluded_ids if title_excluded(m["title"], cfg) else kept_ids).add(f"jobright:{m['jid']}")
@@ -635,11 +633,9 @@ def fetch_jobright(cfg):
             )
         if len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
             complete = False
-        if malformed_rows and not parsed_rows:
+        if not parsed_rows:
             SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
                                   "error": "No parseable Jobright rows"}
-        elif SOURCE_HEALTH.get(url, {}).get("ok"):
-            SOURCE_HEALTH[url].update(raw_postings=parsed_rows, empty_grace_hours=5)
     return FeedJobs(out, present_ids if complete else None, title_excluded_ids=excluded_ids - kept_ids)
 
 

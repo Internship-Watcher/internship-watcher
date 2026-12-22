@@ -299,7 +299,7 @@ function quietSource(source, record, now, checked) {
   }
   const name = quietSourceName(source, list);
   return observation(key, key, ALERT_NAMES.sources, `${name} has returned no postings since ${discordTime(since)}`,
-    { remindOnlyWhenObserved: true, ...(list ? {} : { quietBoard: name }) });
+    { checkedIntermittently: true, ...(list ? {} : { quietBoard: name }) });
 }
 
 function checkHealth(health, env, now, state) {
@@ -382,7 +382,7 @@ function checkData(data, now, observations, checked, state, laptopDown) {
     const reference = Math.max(maximum, incident?.closedAt == null ? incident?.reference ?? 0 : 0);
     if (reference >= DATA_LIMITS.sourceOpenJobsMinimum && current < reference * DATA_LIMITS.openJobsDropFraction) {
       add(key, `${name} open jobs fell by more than half in ${hours(DATA_LIMITS.openJobsWindowMs)} (${n(reference)} → ${n(current)})`,
-        scope, { reference, remindOnlyWhenObserved: true });
+        scope, { reference, checkedIntermittently: true });
     }
   }
   const newest = healthTime(data.newest_first_seen, now);

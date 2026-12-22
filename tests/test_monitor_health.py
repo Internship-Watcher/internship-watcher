@@ -65,7 +65,7 @@ class MonitorHealthTests(unittest.TestCase):
                 self.assertFalse(pipeline.publish_monitor_health({"sources": {}}))
             self.assertNotIn("test-token", output.getvalue())
 
-    def test_pipeline_exports_saved_health_and_succeeds_if_handoff_fails(self):
+    def test_pipeline_exports_saved_health_and_fails_if_handoff_fails(self):
         cfg = {"companies": [], "simplify": {"enabled": False}, "jobright": {"enabled": False}}
         sources = {"board": {"ok": False, "error": "HTTP 500", "failing_since": 1}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
@@ -81,8 +81,32 @@ class MonitorHealthTests(unittest.TestCase):
              patch.object(pipeline.db, "close_missing_jobs"), \
              patch.object(pipeline, "publish_monitor_health", return_value=False) as publish, \
              patch.object(pipeline, "health_exit_code", return_value=0):
-            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(pipeline.main(), 1)
         publish.assert_called_once_with(save.call_args.args[0])
+
+    def test_failed_health_read_or_save_fails_the_run_before_stale_timers_are_published(self):
+        cfg = {"companies": [], "simplify": {"enabled": False}, "jobright": {"enabled": False}}
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
+             patch.object(pipeline.watcher, "validate_config"), \
+             patch.object(pipeline.watcher, "discover", return_value=[]), \
+             patch.dict(pipeline.watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(pipeline.state_db, "load_health", return_value={}) as load, \
+             patch.object(pipeline.state_db, "save_health") as save, \
+             patch.object(pipeline.db, "sync_default_top_companies"), \
+             patch.object(pipeline.db, "connect"), \
+             patch.object(pipeline.db, "refresh_feed_snapshot"), \
+             patch.object(pipeline.db, "upsert_jobs", return_value=[]), \
+             patch.object(pipeline.db, "close_missing_jobs"), \
+             patch.object(pipeline, "publish_monitor_health", return_value=True) as publish, \
+             contextlib.redirect_stderr(io.StringIO()):
+            save.side_effect = OSError("timeout")
+            self.assertEqual(pipeline.main(), 1)
+            publish.assert_not_called()
+            save.reset_mock(side_effect=True)
+            load.side_effect = OSError("timeout")
+            with self.assertRaises(OSError):
+                pipeline.main()
+            save.assert_not_called()
 
     def test_skipped_outage_start_survives_retries_but_hourly_throttle_is_not_outage(self):
         def build(sources, previous, now):
