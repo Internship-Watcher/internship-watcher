@@ -175,7 +175,8 @@ class DetailBudgetTests(unittest.TestCase):
         config_path = self.path.with_name('config.json')
         config_path.write_text(json.dumps(CFG))
         result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
-        for raw in (b'{', b'\xff', b'[]', b'{}', b'{"cursor": 123}', b'{"cursor": "broken"}', None):
+        for raw in (b'{', b'\xff', b'[]', b'{}', b'{"cursor": 123}', b'{"cursor": "broken"}',
+                    json.dumps({'cursor': JOB_ID + '\ud800'}).encode(), None):
             with self.subTest(raw=raw):
                 cursor_path = self.path.with_name('.workday_checks.json')
                 if raw is None:

@@ -73,6 +73,7 @@ def load_workday_cursor(path):
         cursor = state.get('cursor') if isinstance(state, dict) else None
         if not isinstance(cursor, str) or '\0' in cursor:
             raise ValueError('Invalid detail-check cursor')
+        cursor.encode('utf-8')  # a lone surrogate would fail later, in the database query
         if cursor:
             _, board, _ = cursor.split(':', 2)
             detail_path(board, cursor)
