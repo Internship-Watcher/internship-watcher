@@ -9,6 +9,16 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class SiteExportTests(unittest.TestCase):
+    def test_smartrecruiters_board_source_and_top_override_are_exported(self):
+        posting = {"id": "smartrecruiters:Example:123", "company": "Example", "title": "Intern",
+                   "url": "https://jobs.smartrecruiters.com/Example/123"}
+        cfg = {"companies": [{"name": "Example", "top": False}]}
+        row, = build_jobs_export([posting], cfg=cfg)
+        self.assertEqual(row["source"], "smartrecruiters")
+        self.assertFalse(row["top"])
+        row, = build_jobs_export([posting])
+        self.assertTrue(row["top"])
+
     def test_allowlist_and_private_marker_leak_check(self):
         markers = {
             "profile_id": "PROFILE-PRIVATE-9281",

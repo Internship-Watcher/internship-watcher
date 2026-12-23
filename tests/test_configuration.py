@@ -33,6 +33,13 @@ class TopRoutingTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_smartrecruiters_requires_a_board_string(self):
+        company = {"name": "Example", "ats": "smartrecruiters"}
+        validate_config({"companies": [{**company, "board": "Example", "top": False}]})
+        for board in (None, 1, "", "  "):
+            with self.subTest(board=board), self.assertRaisesRegex(ValueError, "board string"):
+                validate_config({"companies": [{**company, "board": board}]})
+
     def test_workday_board_facets_cannot_be_combined_with_searches(self):
         company = {"name": "Example", "ats": "workday", "tenant": "example",
                    "site": "Careers", "host": "wd5",

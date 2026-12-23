@@ -38,6 +38,15 @@ class CleanJobTests(unittest.TestCase):
         self.assertEqual(cleaned['terms'], ['Summer 2027'])
         self.assertEqual(clean_job({'id': 'b', 'title': ' '})['title'], 'Untitled')
 
+    def test_links_that_differ_only_by_www_or_an_end_slash_share_one_identity(self):
+        def identity(url):
+            return job_identity({'id': 'x', 'url': url})
+        self.assertEqual(identity('https://www.amazon.jobs/en/jobs/1/swe'), identity('https://amazon.jobs/en/jobs/1/swe'))
+        self.assertEqual(identity('https://daycos.bamboohr.com/careers/32/'), identity('https://daycos.bamboohr.com/careers/32'))
+        self.assertNotEqual(identity('https://a.com/jobs?id=1'), identity('https://a.com/jobs?id=2'))
+        self.assertNotEqual(identity('https://a.com/#/jobs/1'), identity('https://a.com/#/jobs/2'))
+        self.assertEqual(canonical_url('https://www.a.com/jobs/1/'), 'https://www.a.com/jobs/1/')
+
     def test_valid_job_identity_is_unchanged(self):
         from job_utils import clean_job
         j = job()
@@ -75,6 +84,17 @@ class KeywordTests(unittest.TestCase):
 
 
 class IdentityTests(unittest.TestCase):
+    def test_smartrecruiters_feed_and_board_share_canonical_url_and_identity(self):
+        board = {"id": "smartrecruiters:Example:744000000123456",
+                 "url": "https://jobs.smartrecruiters.com/Example/744000000123456"}
+        feed = {"id": "simplify:123",
+                "url": board["url"] + "-software-intern/?utm_source=list"}
+        self.assertEqual(canonical_url(feed["url"]), canonical_url(board["url"]))
+        self.assertEqual(job_identity(feed), job_identity(board))
+        self.assertEqual(job_identity(feed), "smartrecruiters:example:744000000123456")
+        other = {**feed, "url": feed["url"].replace("123456", "123457")}
+        self.assertNotEqual(job_identity(feed), job_identity(other))
+
     def test_preserves_job_query_and_fragments(self):
         url = 'https://careers.example.com/job?gh_jid=123&utm_source=mail&lang=en#/apply'
         clean = canonical_url(url)

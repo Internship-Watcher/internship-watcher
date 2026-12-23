@@ -10,6 +10,11 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
+- SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
+- SmartRecruiters boards for AbbVie, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
+- `exclude_locations` now also lists Czechia, Bulgaria, Hungary, Portugal, Vietnam, Indonesia and Thailand. Locations that name a US state or the USA are still kept.
+- Migration `20261219000000_smartrecruiters_board_source.sql` gives SmartRecruiters postings direct-board priority in the feed snapshot. Apply it before or with this release.
+
 - Company boards for Raft, Base Power, Emerson Collective, Quest Analytics, Trace3, Reflect Orbital, iCapital, QuEra Computing, Austin Sensing Company, Starfish Space, HP IQ, Xcimer Energy, Contoro Robotics and Kira (each has US tech internships missing from SimplifyJobs, vanshb03 and Jobright).
 
 - Company boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower and Tanium (each has US tech internships missing from all three feeds).
@@ -27,6 +32,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- The same job listed by two sources with links that differ only by `www.` or an end slash now appears once. Links and saved jobs are unchanged.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
 - Jobright detail-closure database errors and Workday detail-candidate read errors no longer interrupt the rest of their respective runs.
 - Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.
