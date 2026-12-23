@@ -16,12 +16,21 @@ import state_db
 import shortlinks
 import watcher
 import workday_results
-from source_health import build_health, health_exit_code, open_jobs_history
+from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
+                           open_jobs_history, source_job_counts)
 
 
 CONFIG_PATH = Path(__file__).with_name("config.json")
 # Job-data numbers the alert Worker checks; None means unknown (failed read).
-DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at")
+SOURCE_DATA_FIELDS = ("open_jobs_by_source", "open_jobs_by_source_24h_max")
+DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at", *SOURCE_DATA_FIELDS)
+
+
+def monitor_source(record):
+    fields = ("ok", "skipped", "failing_since", "laptop_unavailable_since", "unavailable_since")
+    if "raw_scan_at" in record:
+        fields += ("empty_since", "raw_scan_at", "empty_grace_hours")
+    return {key: record[key] for key in fields if key in record}
 
 
 def publish_monitor_health(health):
@@ -42,14 +51,14 @@ def publish_monitor_health(health):
     if not url or not token or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         print("Monitor health handoff is not configured correctly (HTTPS URL and token required).", file=sys.stderr)
         return False
-    fields = ("ok", "skipped", "failing_since", "laptop_unavailable_since", "unavailable_since")
     payload = {
         "last_completed_scan": health.get("last_completed_scan"),
-        "sources": {source: {key: record[key] for key in fields if key in record}
-                    for source, record in health.get("sources", {}).items()},
+        "sources": {source: monitor_source(record) for source, record in health.get("sources", {}).items()},
     }
     if isinstance(health.get("data"), dict):
-        payload["data"] = {key: health["data"].get(key) for key in DATA_FIELDS}
+        data = health["data"]
+        payload["data"] = {key: (source_job_counts(data[key]) if key in SOURCE_DATA_FIELDS else data.get(key))
+                           for key in DATA_FIELDS if key not in SOURCE_DATA_FIELDS or key in data}
     for attempt in range(3):
         try:
             response = requests.post(url, json=payload, headers={"Authorization": f"Bearer {token}"},
@@ -165,6 +174,19 @@ def main():
     data = db.read_data_summary(now)
     open_jobs_hourly = open_jobs_history(previous_health.get("open_jobs_hourly"), data["open_jobs"], now)
     data["open_jobs_24h_max"] = max((n for _, n in open_jobs_hourly), default=None) if data["open_jobs"] is not None else None
+    counts = source_job_counts(data.get("open_jobs_by_source"))
+    if counts is not None and current_sources.get("workday:laptop-results", {}).get("ok") is False:
+        counts.pop("workday", None)
+    previous_group_history = previous_health.get("open_jobs_by_source_hourly")
+    if not isinstance(previous_group_history, dict):
+        previous_group_history = {}
+    group_history = {group: open_jobs_history(previous_group_history.get(group), (counts or {}).get(group), now)
+                     for group in JOB_SOURCE_GROUPS}
+    if "open_jobs_by_source" in data:
+        data["open_jobs_by_source"] = counts
+        data["open_jobs_by_source_24h_max"] = (
+            {group: max(n for _, n in group_history[group]) for group in counts} if counts is not None else None
+        )
 
     health = build_health(
         current_sources,
@@ -178,7 +200,8 @@ def main():
     source_records = {
         # skipped/last_attempt/retry_at keep the Workday hourly throttle and block cooldown working.
         url: {key: record[key] for key in ("ok", "error", "failing_since", "skipped", "last_attempt", "retry_at",
-                                           "laptop_unavailable_since", "alert_only", "unavailable_since", "truncated")
+                                           "laptop_unavailable_since", "alert_only", "unavailable_since", "truncated",
+                                           "empty_since", "raw_scan_at", "empty_grace_hours")
               if key in record}
         for url, record in health["sources"].items()
     }
@@ -192,6 +215,7 @@ def main():
         "sources": source_records,
         "data": data,
         "open_jobs_hourly": open_jobs_hourly,
+        "open_jobs_by_source_hourly": group_history,
     }
     try:
         state_db.save_health(health_doc)

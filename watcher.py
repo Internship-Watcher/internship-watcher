@@ -100,7 +100,8 @@ def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retri
     """GET with retries. With `etag`, sends If-None-Match and returns
     NOT_MODIFIED on HTTP 304. With `track_etag`, the response ETag is kept
     in the source record for the next run."""
-    previous = SOURCE_HEALTH.get(url, {})
+    previous = {key: value for key, value in SOURCE_HEALTH.get(url, {}).items()
+                if key not in ("raw_postings", "raw_scan_at")}
     headers = {**HEADERS, **({"If-None-Match": etag} if etag else {})}
     for attempt in range(retries):
         try:
@@ -197,6 +198,8 @@ def source_items(url, key=None, etag=None, track_etag=False):
     if items is None:
         SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Unexpected feed schema"}
         return []
+    if SOURCE_HEALTH.get(url, {}).get("ok"):
+        SOURCE_HEALTH[url]["raw_postings"] = len(items)
     return items
 
 
@@ -303,7 +306,8 @@ def fetch_smartrecruiters(company_id: str):
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "error": error}
         print(f"  [warn] {url} -> {error}")
         return []
-    SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time()}
+    SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time(),
+                          "raw_postings": len(jobs)}
     # An unknown company ID can return two successful empty searches.
     if truncated or all_searches_empty:
         SOURCE_HEALTH[url]["truncated"] = True
@@ -343,6 +347,7 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     SOURCE_HEALTH[url] = dict(previous)
     jobs = {}
     truncated = False
+    raw_postings = 0
     for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
         if index:
             time.sleep(page_delay)
@@ -350,12 +355,14 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
                                        search.get("facets", workday_facets), max_pages, page_delay, previous)
         if result is None:
             return []
-        found, search_truncated = result
+        found, search_truncated, raw_total = result
         truncated = truncated or search_truncated
+        raw_postings += raw_total
         for job in found:
             jobs.setdefault(job["id"], job)
     if truncated:
         SOURCE_HEALTH[url]["truncated"] = True
+    SOURCE_HEALTH[url]["raw_postings"] = raw_postings
     return list(jobs.values())
 
 
@@ -364,6 +371,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     jobs = []
     paths = set()
     total = None
+    raw_postings = 0
     for page in range(max_pages):
         offset = page * WORKDAY_PAGE_SIZE
         data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
@@ -378,6 +386,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
         if page == 0:
             total = data["total"]
         items = data["jobPostings"]
+        raw_postings += len(items)
         valid = [j for j in items if isinstance(j, dict) and isinstance(j.get("title"), str)
                  and isinstance(j.get("externalPath"), str)
                  and re.fullmatch(r"/job/[^?#\s]+", j["externalPath"])
@@ -397,11 +406,11 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
             # An empty search is not proof of removal (a facet may have been retired).
-            return jobs, total == 0 or len(paths) < total
+            return jobs, total == 0 or len(paths) < total, raw_postings
         if page + 1 == max_pages:
-            return jobs, True
+            return jobs, True, raw_postings
         time.sleep(page_delay)
-    return jobs, False
+    return jobs, False, raw_postings
 
 ATS_FETCHERS = {
     "workday": fetch_workday,
@@ -471,6 +480,8 @@ def fetch_simplify(cfg):
               and record.get("filter_digest") == digest
               and time.time() - record.get("full_fetch", 0) < FULL_FETCH_INTERVAL)
     data = source_items(url, etag=record["etag"] if cached else None, track_etag=CONDITIONAL_FETCH)
+    if "raw_postings" in SOURCE_HEALTH.get(url, {}):
+        SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if data is NOT_MODIFIED:
         # No raw snapshot was returned, so this run cannot close feed rows.
         return FeedJobs()
@@ -534,7 +545,10 @@ def fetch_vanshb03(cfg):
     cutoff = time.time() - feed.get("max_age_days", 7) * 86400
     year = feed.get("year", 2027)
     out = []
-    items = source_items(feed.get("url", VANSHB03_URL))
+    url = feed.get("url", VANSHB03_URL)
+    items = source_items(url)
+    if "raw_postings" in SOURCE_HEALTH.get(url, {}):
+        SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if items is NOT_MODIFIED:
         return FeedJobs()
     present_ids, inactive_ids = _feed_status_ids(items, "vanshb03")
@@ -579,7 +593,7 @@ def fetch_jobright(cfg):
     for repo in jr.get("repos", []):
         url = f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
         text = get_text(url)
-        if not text:
+        if text is None:
             complete = False
             continue
         company = None
@@ -773,6 +787,10 @@ def discover(cfg):
                 SOURCE_HEALTH[url] = {"ok": True, "last_success": now,
                                       "truncated": result.get("truncated",
                                           result.get("total", float("inf")) > len(result["jobs"]))}
+                raw_postings = len(result["jobs"]) or result.get("total")
+                if raw_postings is not None:
+                    SOURCE_HEALTH[url].update(raw_postings=raw_postings,
+                                              raw_scan_at=laptop_checked_at.timestamp())
                 if result.get("truncated") is True:
                     workday_checks.update(result.get("checks", {}))
                 return c, result["jobs"]
