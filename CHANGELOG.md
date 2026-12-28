@@ -10,11 +10,13 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
+- Jobright's Product Management internship list. The site shows matching roles under PM.
 - SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
 - SmartRecruiters boards for AbbVie, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
 - `exclude_locations` now also lists Czechia, Bulgaria, Hungary, Portugal, Vietnam, Indonesia and Thailand. Locations that name a US state or the USA are still kept.
 - Migration `20261219000000_smartrecruiters_board_source.sql` gives SmartRecruiters postings direct-board priority in the feed snapshot. Apply it before or with this release.
 
+- 76 company boards with US tech internships the site was missing: Addepar, AiDash, Antares, Appian, Arcesium, Arista Networks, Astro Mechanica, Atalanta, Bedrock Robotics, Bestow, Biohub, Bobyard, Clera, Cowboy Space, Cypherpunk Technologies, Cyvl, Datacor, Dynamic Catholic, Ekimetrics, Engramme, Firework, Flagship Pioneering, Formlabs, FUTO, Geneva Trading, Genmd, Hasbro, HeartFlow, Heron Power, Human Computer Lab, InfiniteQuant, Integra FEC, Intuitive, Judi Health, Keenfinity, Kitware, Matic Robots, N1, Neptune Medical, Nexus One, OpenSesame, OpusClip, Overview Energy, Pangram Labs, Panther Life Sciences, Parallel, Parspec, Peak Energy, Plot Technologies, Pluralis Research, Powertown, Protagonist, Qumulo, Relling, Resultant, Resurgent Industries, Rhoda AI, RoboForce, Rosaic Labs, Seven Research, SingleStore, SiTime, Smartsheet, Solidigm, SoloPulse, Subtotal, Tacit, Talos, Tevora, Trace, Two Six Technologies, USAFacts, Voloridge Investment Management, Voyager Technologies, Western Digital and Workshop.
 - Company boards for Raft, Base Power, Emerson Collective, Quest Analytics, Trace3, Reflect Orbital, iCapital, QuEra Computing, Austin Sensing Company, Starfish Space, HP IQ, Xcimer Energy, Contoro Robotics and Kira (each has US tech internships missing from SimplifyJobs, vanshb03 and Jobright).
 
 - Company boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower and Tanium (each has US tech internships missing from all three feeds).
