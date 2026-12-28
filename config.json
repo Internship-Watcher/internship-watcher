@@ -2561,6 +2561,22 @@
       "ats": "smartrecruiters",
       "board": "Resultant",
       "top": false
+    },
+    {
+      "name": "Leidos",
+      "ats": "workday",
+      "tenant": "leidos",
+      "site": "External",
+      "host": "wd5",
+      "top": false
+    },
+    {
+      "name": "Radiance Technologies",
+      "ats": "workday",
+      "tenant": "radiancetech",
+      "site": "Radiance_External",
+      "host": "wd12",
+      "top": false
     }
   ],
   "vanshb03": {
