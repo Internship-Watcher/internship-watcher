@@ -114,7 +114,8 @@ def main():
                                        jobright_missing_grace_days=cfg.get("jobright", {}).get(
                                            "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
                                        title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}),
-                                       jobright_live_ids=jobright_live_ids, conn=conn)
+                                       jobright_live_ids=jobright_live_ids,
+                                       jobright_checked_at=getattr(all_jobs, "workday_checked_at", None), conn=conn)
             if jobright_checks and "jobright" in feed_seen_ids:
                 try:
                     with conn.transaction():

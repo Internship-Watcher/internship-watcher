@@ -111,6 +111,23 @@ class WorkdayPageCapTests(unittest.TestCase):
                     pipeline.main()
                     self.assertNotIn(f'workday:{BOARD}', close.call_args.args[0])
 
+    def test_total_that_changes_between_pages(self):
+        postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
+                    for i in range(40)]
+        # Workday often reports 0 after the first page; only a higher total means missed jobs.
+        for later_total, truncated in ((41, True), (40, False), (0, False), (None, False)):
+            with self.subTest(later_total=later_total):
+                watcher.SOURCE_HEALTH.clear()
+                pages = [{'total': 40, 'jobPostings': postings[:20]},
+                         {'total': later_total, 'jobPostings': postings[20:]},
+                         {'total': later_total, 'jobPostings': []}]
+                with patch.object(watcher.requests, 'post', side_effect=[
+                        Mock(status_code=200, headers={}, json=lambda page=page: page) for page in pages]), \
+                     patch.object(watcher.time, 'sleep'):
+                    self.assertEqual(len(watcher.fetch_workday(BOARD, max_pages=5)), 40)
+                health = watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]
+                self.assertEqual(health.get('truncated', False), truncated)
+
     def test_empty_legacy_laptop_result_is_capped(self):
         for metadata in ({'truncated': False}, {'total': 0}):
             with self.subTest(metadata=metadata):
