@@ -565,6 +565,24 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         rows = self.anon_rows("select id from public.top_jobs(45, 24, 0, null, null, null, null)")
         self.assertEqual(sorted(r[0] for r in rows), ["greenhouse:acme:789"])
 
+    def test_job_that_moved_on_its_board_stays_visible(self):
+        # Workday puts the location in the link, so a moved job closes one row and opens another.
+        base = "https://acme.wd5.myworkdayjobs.com/Careers/job/"
+        moved = [{**self.board_copy, "id": f"workday:acme/Careers/wd5:/job/{place}/Engineer_123",
+                  "source": "workday", "title": "Engineer Intern", "url": f"{base}{place}/Engineer_123"}
+                 for place in ("USA", "Remote")]
+        self.assertEqual(job_identity(moved[0]), job_identity(moved[1]))
+        feed = {**self.feed_copy, "id": "simplify:moved", "title": "Engineer Intern", "url": moved[0]["url"]}
+        db.upsert_jobs([moved[0], feed], self.feed_seen)
+        db.upsert_jobs([moved[1]], self.board_seen)
+        query = f"select id from public.{main_feed_relation()} where title = 'Engineer Intern'"
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (moved[0]["id"],))
+        self.assertEqual(self.anon_rows(query), [(moved[1]["id"],)])
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (moved[1]["id"],))
+        self.assertEqual(self.anon_rows(query), [])
+
     def test_closed_feed_copy_preserves_board_terms(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("update public.jobs set closed_at = now() where id = %s", (self.feed_copy["id"],))
