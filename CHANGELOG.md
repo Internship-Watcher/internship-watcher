@@ -30,6 +30,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- Browser search watches saved in v1.1.0 upgrade opening IDs to grouped role IDs on the first check that can resolve them.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
 - Jobright detail-closure database errors and Workday detail-candidate read errors no longer interrupt the rest of their respective runs.
 - Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.

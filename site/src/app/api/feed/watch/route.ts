@@ -7,7 +7,8 @@ import { publicFeed } from "@/lib/public-feed";
 import { createClient } from "@/lib/supabase/server";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
 import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
-import type { WatchHit } from "@/lib/watch-state";
+import { roleId } from "@/lib/feed-groups";
+import { isLegacyWatchId, WATCH_ID_BATCH_SIZE, type WatchHit } from "@/lib/watch-state";
 
 // New watches treat the last few minutes as baseline: those matches are returned and marked seen,
 // while jobs first seen in that span but still absent from the cached snapshot can alert later.
@@ -15,6 +16,25 @@ const BASELINE_MS = 15 * 60_000;
 const headers = { "Cache-Control": "private, no-store" };
 // The poll runs about once a minute per open tab; this leaves room for several tabs.
 const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
+
+// Resolve browser-local v1.1.0 watch state before requesting grouped results.
+export async function POST(request: NextRequest) {
+  const limited = rejectIfLimited(limiter, request);
+  if (limited) return limited;
+  const ids: unknown = await request.json().catch(() => null);
+  if (!Array.isArray(ids) || ids.length > WATCH_ID_BATCH_SIZE ||
+    !ids.every(id => typeof id === "string" && id.length <= 512 && isLegacyWatchId(id))) {
+    return new Response(null, { status: 400, headers });
+  }
+  try {
+    const wanted = new Set(ids);
+    const snapshot = await publicFeed();
+    const aliases = snapshot.jobs.filter(job => wanted.has(job.id)).map(job => [job.id, roleId(job)]);
+    return Response.json(aliases, { headers });
+  } catch {
+    return new Response(null, { status: 503, headers });
+  }
+}
 
 /**
  * Lightweight poll for the saved search watch: GET /api/feed/watch?<feed filters>[&since=<unix ms>].
