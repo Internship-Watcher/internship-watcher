@@ -4,6 +4,8 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import unquote, urlsplit
 
+from compressed_json import compress_json, decompress_json, require_storable_text
+
 MAX_RESULTS_BYTES = 5 * 1024 * 1024
 RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
@@ -126,7 +128,7 @@ def read_results_db(url, boards, now=None):
         row = conn.execute('select data from public.workday_results where id = 1').fetchone()
     if row is None:
         raise ValueError('No laptop results')
-    data = row[0]
+    data = decompress_json(row[0], MAX_RESULTS_BYTES)
     if len(json.dumps(data)) > MAX_RESULTS_BYTES:
         raise ValueError('Results too large')
     return check_fresh(data, boards, now)
@@ -138,6 +140,7 @@ def write_results_db(url, data):
     raw = json.dumps(data)
     if len(raw) > MAX_RESULTS_BYTES:
         raise ValueError('Results too large')
+    require_storable_text(data)
     with _connect(url) as conn:
         saved = conn.execute(
             """insert into public.workday_results (id, fetched_at, data)
@@ -148,7 +151,8 @@ def write_results_db(url, data):
                where public.workday_results.fetched_at < excluded.fetched_at
                   -- A row dated in the future came from a wrong laptop clock.
                   or public.workday_results.fetched_at > now() + make_interval(secs => %(skew)s)""",
-            {'fetched_at': data['fetched_at'], 'data': Jsonb(data), 'skew': CLOCK_SKEW},
+            {'fetched_at': data['fetched_at'], 'data': Jsonb(compress_json(raw.encode('ascii'))),
+             'skew': CLOCK_SKEW},
         ).rowcount
     if saved == 0:
         raise ValueError('Results not saved: a newer scan is stored, or this clock is over 5 minutes ahead')

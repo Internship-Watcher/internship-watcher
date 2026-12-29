@@ -9,6 +9,10 @@ GitHub runners are blocked by Workday's Cloudflare (HTTP 429), so a home Windows
 - Capped boards (those that hit the page cap) are not closed just because a job is missing. The laptop reads open IDs from `public.workday_check_candidates` (migration `20261214000400`), probes at most 50 per run one second apart, and reports each as live, removed or unknown. Only a confirmed removal closes a job. The rotation position lives in `laptop\.workday_checks.json`.
 - The laptop needs Python, Git, this public code, and the session-pooler URL for the `workday_laptop` role. It needs no Discord, Notion or watcher secrets. Never commit that URL or password.
 
+The laptop compresses each scan before saving it, because the pipeline downloads it every run. `workday_results.data` holds one `zlib_b64` field with the zlib-compressed, base64-encoded scan. The pipeline checks size, text, schema and freshness after decoding, and still reads rows saved uncompressed. Local `--out` files stay plain JSON.
+
+The pipeline and the laptop both take their code from `main`. When a change alters the stored format, merge it just after a laptop run, so the pipeline runs the new code before the laptop next saves.
+
 Local state files (all git-ignored): `laptop\.workday_backoff.json` (block cooldown), `laptop\.workday_checks.json` (detail-check rotation), `laptop\workday.log*`.
 
 ## Setup
