@@ -27,6 +27,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- Missing jobs on Workday boards with custom facets or searches require laptop detail confirmation before closing.
 - The laptop warns and skips the affected detail checks when `.jobright_checks.json` or `.workday_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
 - Workday absence grace uses distinct laptop scan times. Capped listings, live detail checks, and sightings committed before a checkpoint failure reset pending absences. Empty laptop results count as capped even when older collectors marked them complete.
 - Jobright detail-closure errors allow the pipeline to continue only after the savepoint leaves the outer transaction active.

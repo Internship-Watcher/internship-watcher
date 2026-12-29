@@ -274,7 +274,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
     SOURCE_HEALTH[url] = dict(previous)
     jobs = {}
-    truncated = False
+    # Exhausting a configured search cannot establish absence from the default search.
+    truncated = bool(workday_facets or workday_searches)
     for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
         if index:
             time.sleep(page_delay)
