@@ -346,7 +346,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
     SOURCE_HEALTH[url] = dict(previous)
     jobs = {}
-    truncated = False
+    # Exhausting a configured search cannot establish absence from the default search.
+    truncated = bool(workday_facets or workday_searches)
     raw_postings = 0
     for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
         if index:
@@ -784,16 +785,17 @@ def discover(cfg):
         if use_laptop:
             result = laptop["boards"].get(board) if laptop else None
             if result and result["ok"]:
-                SOURCE_HEALTH[url] = {"ok": True, "last_success": now,
-                                      "truncated": result.get("truncated",
-                                          result.get("total", float("inf")) > len(result["jobs"]))}
-                raw_postings = len(result["jobs"]) or result.get("total")
+                jobs = result["jobs"]
+                truncated = (not jobs or bool(c.get("workday_facets") or c.get("workday_searches"))
+                             or result.get("truncated", result.get("total", float("inf")) > len(jobs)))
+                SOURCE_HEALTH[url] = {"ok": True, "last_success": now, "truncated": truncated}
+                raw_postings = len(jobs) or result.get("total")
                 if raw_postings is not None:
                     SOURCE_HEALTH[url].update(raw_postings=raw_postings,
                                               raw_scan_at=laptop_checked_at.timestamp())
                 if result.get("truncated") is True:
                     workday_checks.update(result.get("checks", {}))
-                return c, result["jobs"]
+                return c, jobs
             SOURCE_HEALTH[url] = {**previous, "ok": False, "skipped": True,
                                   "error": "laptop results stale" if laptop is None else "laptop board skipped"}
             return c, []

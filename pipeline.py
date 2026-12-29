@@ -115,22 +115,23 @@ def main():
         write_attempted = True
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
+        jobright_checks = getattr(all_jobs, "jobright_checks", {})
+        jobright_live_ids = {job_id for job_id, status in jobright_checks.items() if status == "live"}
         # Count prior open rows first and commit their closures with the new listings.
         with db.connect() as conn:
             db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
                                        jobright_missing_grace_days=cfg.get("jobright", {}).get(
                                            "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
-                                       title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}), conn=conn)
-            jobright_checks = getattr(all_jobs, "jobright_checks", {})
+                                       title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}),
+                                       jobright_live_ids=jobright_live_ids, conn=conn)
             if jobright_checks and "jobright" in feed_seen_ids:
                 try:
                     with conn.transaction():
                         db.close_confirmed_jobright_jobs(jobright_checks, feed_seen_ids["jobright"],
                                                         now, all_jobs.workday_checked_at, conn=conn)
                 except psycopg.Error as exc:
-                    # A failed SAVEPOINT/ROLLBACK TO leaves the outer transaction aborted,
-                    # and its COMMIT would silently drop earlier closures: fail the run.
-                    if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
+                    # Continue only if the outer transaction survived the savepoint error.
+                    if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
                         raise
                     print(f"Jobright detail closure failed: {type(exc).__name__}", file=sys.stderr)
             new_ids = db.upsert_jobs(all_jobs, now, conn=conn)
@@ -151,11 +152,17 @@ def main():
         raw_board_seen_ids = {job["id"] for board in boards.values() for job in board}
         board_seen_ids = {job["id"] for board in boards.values() for job in board
                           if not watcher.title_excluded(job.get("title"), cfg)}
-        db.close_missing_jobs(board_sources_ok, board_seen_ids, now)
-        removed = {job_id for job_id, status in getattr(all_jobs, "workday_checks", {}).items()
-                   if status == "removed"}
+        workday_checked_at = getattr(all_jobs, "workday_checked_at", None)
+        workday_checks = getattr(all_jobs, "workday_checks", {})
+        workday_present_ids = {job["id"] for source, board in boards.items()
+                               if source.startswith("workday:") and source not in board_sources_ok
+                               for job in board}
+        workday_present_ids.update(job_id for job_id, status in workday_checks.items() if status == "live")
+        db.close_missing_jobs(board_sources_ok, board_seen_ids, now,
+                              workday_checked_at=workday_checked_at, workday_present_ids=workday_present_ids)
+        removed = {job_id for job_id, status in workday_checks.items() if status == "removed"}
         if removed:
-            db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, all_jobs.workday_checked_at)
+            db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, workday_checked_at)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         sync_failed = True

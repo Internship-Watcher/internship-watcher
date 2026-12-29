@@ -3,7 +3,10 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from datetime import datetime, timezone
+from functools import partial
+from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -167,6 +170,84 @@ class DetailBudgetTests(unittest.TestCase):
         self.assertEqual(data['boards'][BOARD], result)
         self.assertNotIn('checks', data['boards'][BOARD])
         probe.assert_not_called()
+
+    def test_deadline_during_pacing_leaves_unprobed_jobs_after_the_cursor(self):
+        elapsed = 0
+        candidates = [(BOARD, JOB_ID), (BOARD, JOB_ID + '2')]
+
+        def fetch(company, blocked):
+            nonlocal elapsed
+            elapsed = 14 * 60 - 2
+            return BOARD, {'ok': True, 'error': None, 'jobs': [], 'truncated': True}, {}
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with patch.object(workday_fetch, '_fetch_board', side_effect=fetch), \
+             patch.object(workday_fetch, 'read_check_candidates_db', return_value=candidates), \
+             patch.object(workday_fetch, 'probe_job', return_value=('live', None)) as probe, \
+             patch.object(workday_fetch.time, 'monotonic', side_effect=lambda: 200 + elapsed), \
+             patch.object(workday_fetch.time, 'sleep', side_effect=sleep):
+            data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
+                                         backoff_path=self.path.with_name('backoff.json'))
+        probe.assert_called_once_with(BOARD, JOB_ID)
+        self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'live'})
+        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+
+    def test_invalid_stored_candidate_warns_and_other_checks_still_publish(self):
+        invalid = f'workday:{BOARD}:/job/123'
+        result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
+        with patch.object(workday_fetch, '_fetch_board', return_value=(BOARD, result, {})), \
+             patch.object(workday_results, '_connect') as connect, \
+             patch.object(watcher.requests, 'get', return_value=response(404, {
+                 'errorCode': 'S21', 'httpStatus': 404})) as get, \
+             patch.object(workday_fetch.time, 'sleep'), redirect_stderr(StringIO()) as stderr:
+            connect.return_value.__enter__.return_value.execute.return_value.fetchall.return_value = [
+                (BOARD, invalid), (BOARD, JOB_ID)]
+            data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
+                                         backoff_path=self.path.with_name('backoff.json'))
+        self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'removed'})
+        get.assert_called_once()
+        warning, = stderr.getvalue().splitlines()
+        self.assertIn('invalid Workday detail candidate', warning)
+        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+
+    def test_bad_cursor_warns_without_probing_or_preventing_publish(self):
+        config_path = self.path.with_name('config.json')
+        config_path.write_text(json.dumps(CFG))
+        result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
+        for raw in (b'{', b'\xff', b'[]', b'{}', b'{"cursor": 123}', b'{"cursor": "broken"}',
+                    json.dumps({'cursor': JOB_ID + '\ud800'}).encode(), None):
+            with self.subTest(raw=raw):
+                cursor_path = self.path.with_name('.workday_checks.json')
+                if raw is None:
+                    cursor_path = cursor_path.parent / 'unreadable' / cursor_path.name
+                    cursor_path.parent.mkdir()
+                    cursor_path.mkdir()
+                else:
+                    cursor_path.write_bytes(raw)
+                collect = partial(workday_fetch.collect, check_path=cursor_path,
+                                  backoff_path=self.path.with_name('.workday_backoff.json'))
+                with patch.dict(os.environ, {'WORKDAY_DATABASE_URL': 'unused'}), \
+                     patch.object(watcher, 'CONFIG_PATH', config_path), \
+                     patch.object(workday_fetch, 'collect', collect), \
+                     patch.object(workday_fetch, '_fetch_board', return_value=(BOARD, result, {})) as fetch, \
+                     patch.object(workday_fetch, 'read_check_candidates_db', return_value=[]) as read, \
+                     patch.object(workday_fetch, 'probe_job') as probe, \
+                     patch.object(workday_fetch, 'write_results_db') as write, redirect_stderr(StringIO()) as stderr:
+                    self.assertEqual(workday_fetch.main(['--db', '--workers', '1']), 0)
+                fetch.assert_called_once()
+                read.assert_not_called()
+                probe.assert_not_called()
+                write.assert_called_once()
+                self.assertEqual(write.call_args.args[1]['boards'], {BOARD: result})
+                warning, = stderr.getvalue().splitlines()
+                self.assertIn(cursor_path.name, warning)
+                if raw is None:
+                    self.assertTrue(cursor_path.is_dir())
+                else:
+                    self.assertEqual(cursor_path.read_bytes(), raw)
 
     def test_serial_budget_and_persistent_cursor(self):
         import threading
