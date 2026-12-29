@@ -8,6 +8,10 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-28
+
+Rollout: between pipeline runs, apply migrations `20261218000100_jobright_check_candidates.sql`, `20261219000000_smartrecruiters_board_source.sql` and `20261228000100_smartrecruiters_identities.sql`, in that order, before this reaches `main`. Remove `source-doctor.yml` from the alert Worker's live `TARGETS` before the merge, and deploy the Worker after the first pipeline run. No new secret.
+
 ### Added
 
 - Pipeline health tracks sustained empty job sources before filtering and records 24-hour open-job highs for each source group.
