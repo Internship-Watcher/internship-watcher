@@ -120,9 +120,10 @@ export function selectFeed(
     if (matchers.length && !matchers.every(matches => matches(entry.title, entry.companyText, location))) continue;
     if (signalsActive && !matchesSignals(ctx.listings?.[job.id], filters)) continue;
 
-    if (!otherLevel.has(key)) {
-      otherLevel.add(key);
-      if (!recent || firstSeen >= postedFrom) for (const other of entry.levels) if (other !== level) counts[other]++;
+    for (const other of entry.levels) {
+      if (other === level || otherLevel.has(other + key)) continue;
+      otherLevel.add(other + key);
+      if (!recent || firstSeen >= postedFrom) counts[other]++;
     }
     if (!level) continue;
 

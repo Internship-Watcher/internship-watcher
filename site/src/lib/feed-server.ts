@@ -15,7 +15,7 @@ import { roleRow } from "./feed-row";
 import { PAGE_SIZE } from "./utils";
 
 export async function userCompanies(db: DB, userId: string) {
-  const { data, error } = await db.from("user_top_companies").select("company").eq("user_id", userId).limit(2000);
+  const { data, error } = await db.from("user_top_company_overrides").select("company").eq("user_id", userId).eq("action", "add").limit(1000);
   if (error) throw error;
   return dedupeCompanies(data.map(row => row.company));
 }

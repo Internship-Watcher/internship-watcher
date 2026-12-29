@@ -8,8 +8,8 @@ export const CATEGORIES = ["SWE", "ML / AI", "Data", "Quant", "Hardware", "Embed
 export type Category = (typeof CATEGORIES)[number];
 
 // "Graduate" alone means a graduate student, except in "new graduate" and similar.
-const GRAD_TITLE = /\b(ph\.?d|doctoral|master'?s|m\.?s\.?|mba)\b|(?<!\b(?:new|recent|college|university|under)[\s-]+)\bgraduate\b/i;
-const UNDERGRAD_TITLE = /\b(b\.?s|bachelor'?s?|under-?graduates?|undergrads?)\b/i;
+const GRAD_TITLE = /\b(ph\.?d|doctoral|master['’]?s|m\.?s\.?|mba)\b|(?<!\b(?:new|recent|college|university|under)[\s-]+)\bgraduate\b/i;
+const UNDERGRAD_TITLE = /\b(b\.?s|bachelor['’]?s?|under-?graduates?|undergrads?)\b/i;
 
 export function inferLevel(title: string): "bs" | "grad" {
   return GRAD_TITLE.test(title) ? "grad" : "bs";

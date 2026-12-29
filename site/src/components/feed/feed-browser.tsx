@@ -171,6 +171,6 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
           now={now} tz={timeZone} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
       </div>
     </div>
-    {!current.forYou && <VisitTracker onTimeZone={setTimeZone} />}
+    {!current.forYou && !soon && <VisitTracker onTimeZone={setTimeZone} />}
   </div>;
 }

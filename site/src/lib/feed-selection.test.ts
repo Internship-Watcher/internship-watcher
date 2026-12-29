@@ -324,3 +324,13 @@ test("the New grad tab stays empty while the other tabs keep their counts", () =
   assert.deepEqual([result.counts.bs, result.counts.grad], [2, 2]);
   assert.equal(result.digest.total, 0);
 });
+
+test("copies of a role spelled with different apostrophes agree on their level", () => {
+  const jobs = [job({ id: "new", title: "Research Intern (Bachelor's/Master's)" }),
+    job({ id: "old", title: "Research Intern (Bachelor\u2019s/Master\u2019s)", first_seen: "2026-12-01T00:00:00Z" })];
+  for (const level of ["bs", "grad", "new"] as const) {
+    const { counts, jobs: shown } = selectFeed(jobs, filters({ level }), ctx());
+    assert.deepEqual([counts.bs, counts.grad], [1, 1], level);
+    assert.equal(shown.length, level === "new" ? 0 : 1, level);
+  }
+});
