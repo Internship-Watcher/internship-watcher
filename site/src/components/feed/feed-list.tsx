@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
 import { DEFAULT_FILTERS, feedHref, type FeedFilters, type FeedRow } from "@/lib/feed";
 import type { RoleCursor } from "@/lib/feed-pagination";
+import { addCompany, removeCompany } from "@/lib/companies";
 import { companyKey } from "@/lib/listing-text";
 import { JobRow } from "./job-row";
 
@@ -16,12 +17,11 @@ type Props = {
 
 type Section = { label: TimeGroup; rows: FeedRow[]; split: number | null };
 
-function likeEscape(value: string) { return value.replace(/[\\%_]/g, "\\$&"); }
-
 export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, filters, total, userId, topCompanies, now, tz, lastVisit, newCount, loginHref }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [rows, setRows] = useState(initialRows);
   const [top, setTop] = useState(() => new Set(topCompanies.map(companyKey)));
+  const starQueue = useRef<Promise<void>>(Promise.resolve());
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -76,22 +76,14 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, 
     const wasTop = top.has(key);
     const flip = (on: boolean) => setTop((current) => { const next = new Set(current); if (on) next.add(key); else next.delete(key); return next; });
     flip(!wasTop); setError("");
-    const supabase = createClient();
-    let failed = false;
-    if (wasTop) {
-      // Defaults are stored in mixed case ("tesla", "Tesla"), and the list view compares exactly, so hide every spelling.
-      const defaults = await supabase.from("default_top_companies").select("name").ilike("name", likeEscape(company));
-      if (defaults.error) { console.error(defaults.error); flip(wasTop); setError("Couldn’t update your companies. Try again."); return; }
-      const names = [...new Set([company, ...topCompanies.filter((name) => companyKey(name) === key), ...(defaults.data ?? []).map((row) => row.name)])];
-      const result = await supabase.from("user_top_company_overrides").upsert(names.map((name) => ({ user_id: userId, company: name, action: "remove" as const })), { onConflict: "user_id,company" });
-      failed = Boolean(result.error);
-    } else {
-      const cleared = await supabase.from("user_top_company_overrides").delete().eq("user_id", userId).eq("action", "remove").ilike("company", likeEscape(company));
-      if (cleared.error) { console.error(cleared.error); flip(wasTop); setError("Couldn’t update your companies. Try again."); return; }
-      const result = await supabase.from("user_top_company_overrides").upsert({ user_id: userId, company, action: "add" }, { onConflict: "user_id,company" });
-      failed = Boolean(result.error);
+    // One at a time, so a quick star and unstar can't finish in the wrong order.
+    const save = starQueue.current.then(() => (wasTop ? removeCompany : addCompany)(createClient(), userId, company));
+    starQueue.current = save.catch(() => {});
+    try {
+      await save;
+    } catch (err) {
+      console.error(err); flip(wasTop); setError("Couldn’t update your companies. Try again.");
     }
-    if (failed) { flip(wasTop); setError("Couldn’t update your companies. Try again."); }
   }
 
   const selectedIndex = rows.findIndex(row => row.roleId === selectedId);

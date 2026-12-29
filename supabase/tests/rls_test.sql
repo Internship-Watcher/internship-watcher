@@ -60,7 +60,7 @@ begin
     ('profiles', array['display_name', 'notify_dm', 'notify_email']),
     ('user_preferences', array['roles', 'locations', 'terms', 'exclude_roles', 'categories',
                                'keep_unknown_terms', 'only_top_companies', 'follow_up_days']),
-    ('user_jobs', array['status', 'notes'])
+    ('user_jobs', array['status', 'notes', 'applied_at', 'follow_up_on'])
   ) as allowlist(name, writable)
   loop
     assert array(select column_name::text from information_schema.columns
@@ -100,8 +100,9 @@ do $$ begin
   assert (select follow_up_on = (applied_at + interval '14 days')::date from public.user_jobs
            where job_id = 'greenhouse:acme:1'), 'follow-up defaulted to 14 days';
   assert (select count(*) from public.user_job_events) = 2, 'saved + applied events logged';
-  assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Beta}',
-         'top list = default + add - remove';
+  assert (select array_agg(company order by company) from public.user_top_companies) = '{Beta}',
+         'the list holds only companies the user added';
+  assert (select not only_top_companies from public.user_preferences), 'For you starts open to every company';
   assert (select count(*) from public.profiles) = 1, 'A sees only own profile';
   assert (select display_name from public.profiles) = 'Updated A', 'A can edit own display name';
   assert (select roles from public.user_preferences) = array['ML'], 'A can edit own preferences';
@@ -156,8 +157,7 @@ do $$ begin
   exception when insufficient_privilege then null; end;
   assert (select count(*) from public.user_jobs) = 0, 'B cannot see A''s tracker';
   assert (select count(*) from public.user_job_events) = 0, 'B cannot see A''s history';
-  assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Gamma}',
-         'B gets the plain default list';
+  assert (select count(*) from public.user_top_companies) = 0, 'B starts with no companies';
   assert (select count(*) from public.posting_snapshot) = 1, 'signed-in users can read posting snapshot';
   begin
     update public.posting_snapshot set generated_ms = 2;
@@ -292,14 +292,220 @@ do $$ begin
 end $$;
 reset role;
 
--- Deleting an account cascades through all of its data.
-delete from auth.users where id = '00000000-0000-0000-0000-00000000000a';
-do $$ begin
-  assert not exists (select from public.recommendation_dismissals), 'dismissals deleted with account';
-  assert (select count(*) from public.user_jobs) = 0, 'tracker deleted with account';
-  assert (select count(*) from public.user_top_company_overrides) = 0, 'overrides deleted with account';
-  assert (select count(*) from public.user_job_events) = 0, 'history deleted with account';
+-- Removing a tracked role uses the stored copy and version, and clears only its history.
+begin;
+insert into public.jobs (id, identity, company, title, url, source)
+values ('simplify:acme:1', 'acme|swe intern', 'Acme', 'SWE Intern', 'https://example.com/copy', 'simplify');
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select public.save_job('greenhouse:acme:1', 'saved');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+do $$
+declare
+  stale_version timestamptz;
+  current_version timestamptz;
+  saved_id text;
+begin
+  select updated_at into strict stale_version from public.user_jobs where job_id = 'greenhouse:acme:1';
+  update public.user_jobs set notes = 'Interview notes' where job_id = 'greenhouse:acme:1'
+    returning updated_at into strict current_version;
+  assert (select status = 'applied' and notes = 'Interview notes' from public.user_jobs
+    where job_id = 'greenhouse:acme:1'), 'fixture is applied with notes';
+  assert public.remove_tracked_job(auth.uid(), 'greenhouse:acme:1', stale_version) is false, 'stale removal rejected';
+  assert exists (select from public.user_jobs where job_id = 'greenhouse:acme:1' and updated_at = current_version),
+    'stale removal keeps the tracker row';
+  assert (select count(*) from public.user_job_events where job_id = 'greenhouse:acme:1') = 2,
+    'stale removal keeps both events';
+
+  select job_id into strict saved_id from public.save_job('simplify:acme:1', 'saved');
+  assert saved_id = 'greenhouse:acme:1', 'saving a feed copy returns the actual tracked job ID';
+  assert public.remove_tracked_job(auth.uid(), 'simplify:acme:1', current_version) is false, 'the other copy has no tracker row';
+  assert public.remove_tracked_job(auth.uid(), saved_id, current_version) is true, 'removes the applied role with notes';
+  assert not exists (select from public.user_jobs where job_id = saved_id), 'tracker row removed';
+  assert not exists (select from public.user_job_events where job_id = saved_id), 'tracker history removed';
+  assert exists (select from public.user_job_events where job_id = 'lever:beta:2'), 'unrelated job history remains';
+  assert public.remove_tracked_job(auth.uid(), saved_id, current_version) is false, 'repeat removal finds no row';
+
+  perform public.save_job(saved_id, 'saved');
+  assert (select array_agg(status::text) from public.user_job_events where job_id = saved_id) = array['saved'],
+    'saving again starts a fresh history';
 end $$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+do $$ begin
+  assert (select status from public.user_jobs where job_id = 'greenhouse:acme:1') = 'saved',
+    'B keeps its tracker row for the same job';
+  assert (select array_agg(status::text) from public.user_job_events where job_id = 'greenhouse:acme:1') = array['saved'],
+    'B keeps its history for the same job';
+  begin
+    perform public.remove_tracked_job('00000000-0000-0000-0000-00000000000a', job_id, updated_at)
+      from public.user_jobs where job_id = 'greenhouse:acme:1';
+    raise exception 'FAIL: a page showing A removed a role from B';
+  exception when insufficient_privilege then null; end;
+  assert exists (select from public.user_jobs where job_id = 'greenhouse:acme:1'), 'B keeps the role';
+end $$;
+
+select set_config('request.jwt.claim.sub', '', true);
+do $$ begin
+  begin
+    perform public.remove_tracked_job(auth.uid(), 'greenhouse:acme:1', now());
+    raise exception 'FAIL: tracker removal without a caller';
+  exception when insufficient_privilege then null; end;
+end $$;
+set local role anon;
+do $$ begin
+  begin
+    perform public.remove_tracked_job(auth.uid(), 'greenhouse:acme:1', now());
+    raise exception 'FAIL: anon executed tracker removal';
+  exception when insufficient_privilege then null; end;
+end $$;
+rollback;
+do $$ begin
+  assert not has_function_privilege('anon', 'public.is_site_owner()', 'EXECUTE');
+  assert has_function_privilege('authenticated', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
+  assert not has_function_privilege('anon', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
+  assert not has_function_privilege('service_role', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
+end $$;
+
+-- Date edits preserve deliberate clears and default only on a newly set applied date.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+do $$
+declare
+  before_edit public.user_jobs%rowtype;
+  after_edit public.user_jobs%rowtype;
+begin
+  select * into strict before_edit from public.user_jobs where job_id = 'greenhouse:acme:1';
+  update public.user_jobs set applied_at = '2026-12-01 12:00:00+00'
+    where job_id = before_edit.job_id returning * into strict after_edit;
+  assert after_edit.applied_at = '2026-12-01 12:00:00+00'::timestamptz, 'applied date can be corrected';
+  assert after_edit.follow_up_on = before_edit.follow_up_on, 'correcting an applied date keeps its follow-up';
+  assert after_edit.updated_at > before_edit.updated_at, 'applied date edit advances updated_at';
+
+  before_edit := after_edit;
+  update public.user_jobs set follow_up_on = null where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on is null, 'follow-up can be cleared';
+  assert after_edit.updated_at > before_edit.updated_at, 'follow-up clear advances updated_at';
+
+  update public.user_jobs set applied_at = '2026-12-02 12:00:00+00' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on is null, 'correcting an applied date leaves a cleared follow-up empty';
+  update public.user_jobs set notes = 'Date corrected' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on is null, 'notes edit leaves a cleared follow-up empty';
+  update public.user_jobs set status = 'saved' where job_id = before_edit.job_id;
+  update public.user_jobs set status = 'applied' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at = '2026-12-02 12:00:00+00'::timestamptz and after_edit.follow_up_on is null,
+    'leaving saved with an existing applied date preserves both dates';
+
+  update public.user_jobs set applied_at = null where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null, 'applied date can be cleared';
+  update public.user_jobs set notes = 'Date cleared' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null, 'notes edit leaves a cleared applied date empty';
+  update public.user_jobs set follow_up_on = '2026-12-20' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null and after_edit.follow_up_on = '2026-12-20'::date,
+    'follow-up can be set independently of applied date';
+  update public.user_jobs set status = 'interviewing' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null and after_edit.follow_up_on = '2026-12-20'::date,
+    'status edit outside saved leaves a cleared applied date empty';
+
+  update public.user_jobs set status = 'saved' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null, 'moving to saved leaves the applied date empty';
+  update public.user_jobs set status = 'applied', follow_up_on = null where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is not null, 'leaving saved again stamps an empty applied date';
+  assert after_edit.follow_up_on is null, 'a follow-up cleared in the same write stays empty';
+
+  update public.user_jobs set applied_at = null where job_id = before_edit.job_id;
+  update public.user_jobs set applied_at = '2026-12-03 12:00:00+00', follow_up_on = '2026-12-21'
+    where job_id = before_edit.job_id returning * into strict after_edit;
+  assert after_edit.follow_up_on = '2026-12-21'::date, 'an explicit follow-up wins over the default';
+  update public.user_jobs set applied_at = null, follow_up_on = null where job_id = before_edit.job_id;
+  update public.user_jobs set applied_at = '2026-12-03 12:00:00+00' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on = (after_edit.applied_at + interval '14 days')::date,
+    'setting a previously empty applied date defaults the follow-up';
+end $$;
+
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+do $$
+declare
+  tracked public.user_jobs%rowtype;
+begin
+  insert into public.user_jobs (user_id, job_id, status) values (auth.uid(), 'greenhouse:acme:1', 'applied')
+    returning * into strict tracked;
+  assert tracked.applied_at is not null, 'inserting as applied stamps the applied date';
+  assert tracked.follow_up_on = (tracked.applied_at + interval '14 days')::date,
+    'inserting as applied defaults the follow-up to 14 days';
+  update public.user_jobs set applied_at = null, follow_up_on = null
+    where user_id = '00000000-0000-0000-0000-00000000000a' and job_id = 'greenhouse:acme:1';
+  assert not found, 'B cannot change A''s tracker dates even for the same job';
+
+  update public.user_preferences set follow_up_days = 0 where user_id = auth.uid();
+  insert into public.user_jobs (user_id, job_id) values (auth.uid(), 'lever:beta:2')
+    returning * into strict tracked;
+  assert tracked.applied_at is null and tracked.follow_up_on is null, 'saving leaves both dates empty';
+  update public.user_jobs set status = 'applied' where job_id = 'lever:beta:2' returning * into strict tracked;
+  assert tracked.applied_at is not null and tracked.follow_up_on is null,
+    'first apply stamps the applied date with no follow-up when follow_up_days is zero';
+end $$;
+rollback;
+
+-- Deleting an account cascades through all of its data, including a linked Discord identity.
+insert into public.user_jobs (user_id, job_id) values ('00000000-0000-0000-0000-00000000000b', 'greenhouse:acme:1');
+insert into public.user_top_company_overrides values ('00000000-0000-0000-0000-00000000000b', 'Beta', 'add');
+insert into public.recommendation_dismissals values ('00000000-0000-0000-0000-00000000000b', 'beta|ml intern');
+insert into public.notifications (user_id, job_id, channel) values
+  ('00000000-0000-0000-0000-00000000000a', 'greenhouse:acme:1', 'dm'),
+  ('00000000-0000-0000-0000-00000000000b', 'greenhouse:acme:1', 'email');
+insert into public.site_owners (user_id) values
+  ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
+
+do $$
+declare
+  account_a constant uuid := '00000000-0000-0000-0000-00000000000a';
+  account_b constant uuid := '00000000-0000-0000-0000-00000000000b';
+  user_tables regclass[] := array['auth.identities', 'public.profiles', 'public.user_preferences',
+    'public.user_jobs', 'public.user_job_events', 'public.user_top_company_overrides',
+    'public.recommendation_dismissals', 'public.notifications', 'public.site_owners']::regclass[];
+  user_table regclass;
+  has_rows boolean;
+  rows_b jsonb;
+  original_b jsonb := '{}'::jsonb;
+begin
+  assert (select discord_user_id from public.profiles where user_id = account_a) = '111222333444555666',
+    'the profile still has the linked Discord identity before deletion';
+  foreach user_table in array user_tables loop
+    execute format('select exists (select from %s where user_id = $1)', user_table) into has_rows using account_a;
+    assert has_rows, format('deletion fixture has A rows in %s', user_table);
+    execute format('select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from %s t where user_id = $1', user_table)
+      into rows_b using account_b;
+    assert rows_b is not null, format('deletion fixture has B rows in %s', user_table);
+    original_b := original_b || jsonb_build_object(user_table::text, rows_b);
+  end loop;
+
+  delete from auth.users where id = account_a;
+  assert found, 'deleted A auth account';
+  assert not exists (select from auth.users where id = account_a), 'A auth row gone';
+  assert exists (select from auth.users where id = account_b and email = 'b@example.com'), 'B auth row remains';
+  foreach user_table in array user_tables loop
+    execute format('select exists (select from %s where user_id = $1)', user_table) into has_rows using account_a;
+    assert not has_rows, format('A rows deleted from %s', user_table);
+    execute format('select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from %s t where user_id = $1', user_table)
+      into rows_b using account_b;
+    assert rows_b is not distinct from (original_b -> user_table::text), format('B rows unchanged in %s', user_table);
+  end loop;
+end $$;
+-- B is an ordinary user again for the analytics checks below.
+delete from public.site_owners;
 
 select 'ALL RLS TESTS PASSED' as result;
 
@@ -328,6 +534,7 @@ do $$ begin
     perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
     raise exception 'FAIL: client wrote page view';
   exception when insufficient_privilege then null; end;
+  assert public.is_site_owner() is false, 'an ordinary user is not an owner';
   begin
     perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
     raise exception 'FAIL: non-owner called analytics';
@@ -374,6 +581,7 @@ insert into public.site_owners (user_id) values ('00000000-0000-0000-0000-000000
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$ declare summary jsonb; product jsonb; begin
+  assert public.is_site_owner() is true, 'an owner is recognised';
   summary := public.analytics_summary(now() - interval '1 day', now() + interval '1 second', 'hour');
   product := public.product_metrics();
   assert (summary->>'visits')::int = 3, 'inactivity starts new session';

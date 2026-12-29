@@ -70,7 +70,8 @@ export function FilterBar({ indexed, filters, openSearch, signedIn, onChange: go
       <FilterChip label="Term" value={filters.term || "Any"} active={Boolean(filters.term)}>
         {(close) => <div role="group" aria-label="Term">
           <div className="popover-title" aria-hidden="true">Term</div>
-          {[...TERM_OPTIONS, ""].map((term) => <button type="button" className="option option-btn" key={term || "any"} aria-pressed={filters.term === term} onClick={() => { go({ term }); close(); }}>{term || "Any"}</button>)}
+          {[...TERM_OPTIONS, ""].map((term) => <button type="button" className="option option-btn" key={term || "any"} aria-pressed={filters.term === term} onClick={() => { go(term ? { term } : { term, listedTerm: false }); close(); }}>{term || "Any"}</button>)}
+          {filters.term && <label className="option"><input type="checkbox" checked={!filters.listedTerm} onChange={() => go({ listedTerm: !filters.listedTerm })} />Include roles with no listed term</label>}
         </div>}
       </FilterChip>
       <FilterChip label="Location" value={locationValue} active={Boolean(filters.loc || filters.remote)}>

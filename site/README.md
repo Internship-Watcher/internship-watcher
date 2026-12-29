@@ -93,11 +93,15 @@ On a serverless host every instance has its own copy, so expect slower first loa
 
 The first page and `GET /api/feed` use the same filters and order. Changing a filter cancels the older request. **Load more** sends the IDs already on screen, and switches to a fixed-size cursor after 10,000 roles.
 
+## Tracker
+
+The tracker opens sorted by last activity. Applied and follow-up dates can be changed or cleared, and **Remove** deletes a role with its notes and status history after asking. The feed's quick unsave never deletes notes.
+
 ## Role details
 
 Clicking a role opens a panel; the arrow beside it opens the original posting. The left and right arrow keys move between loaded roles, Escape closes the panel, and **Copy link** copies the original link.
 
-**Not interested** hides that job from **For you** for that account only. **Undo** brings back the last one while the feed stays open. Latest and the tracker don't change.
+**Not interested** hides that job from **For you** for that account only. **Undo** brings back the last one while the feed stays open. Latest and the tracker don't change. **Settings → Hidden roles** lists these and can unhide them. Settings can also disconnect Discord (if Google can still sign you in) and delete the account; deleting needs `SUPABASE_SERVICE_ROLE_KEY` on the server.
 
 Descriptions load only when someone opens a role. The server first checks that the role is in our feed, then reads it from:
 
@@ -154,14 +158,14 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 
 ## Status page and analytics
 
-**Status page:** `/status` reads the alert Worker's `/status.json`. Open tabs ask again every minute, and a check over 30 minutes old shows as Unknown. Before relying on it, confirm the address returns a recent `last_check_at` and some `components`.
+**Status page:** `/status` is only for accounts listed in `public.site_owners`, and nothing links to it. It reads the alert Worker's `/status.json`, which anyone with that address can open. Open tabs ask again every minute, and a check over 30 minutes old shows as Unknown. Before relying on it, confirm the address returns a recent `last_check_at` and some `components`.
 
 **Analytics:** `/analytics` is only for accounts listed in `public.site_owners`. To turn it on:
 
 1. Apply the migrations, then have a database administrator add the owners' account IDs to `public.site_owners`.
 2. Set `ANALYTICS_SALT` and `SUPABASE_SERVICE_ROLE_KEY` on the server, for the same Supabase project.
 3. Visit the site, then check that the visit shows on the dashboard. The collector answers 204 even when it saves nothing, so also look for write warnings in the server log.
-4. Check that an account that isn't an owner can't open `/analytics`.
+4. Check that an account that isn't an owner can't open `/analytics` or `/status`.
 
 Daily visitors are estimates, not unique people across days. A session ends after 30 minutes without activity, or at midnight UTC. Open jobs are counted without duplicates, while discovery volume counts every source's copy.
 
