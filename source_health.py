@@ -10,6 +10,15 @@ BROAD_OUTAGE_FRACTION = 0.10  # stale share of sources that counts as an outage
 # closure sweep or upsert drops the count within one run. The Worker's thresholds
 # live in DATA_LIMITS in internship-pinger/worker.js.
 OPEN_JOBS_BASELINE_SECONDS = 24 * 3600
+JOB_SOURCE_GROUPS = ("greenhouse", "ashby", "lever", "smartrecruiters", "workday",
+                     "simplify", "vanshb03", "jobright")
+
+
+def source_job_counts(value):
+    if not isinstance(value, dict):
+        return None
+    return {group: value[group] for group in JOB_SOURCE_GROUPS
+            if type(value.get(group)) is int and 0 <= value[group] <= 2**53 - 1}
 
 
 def open_jobs_history(previous, open_jobs, now):
@@ -38,6 +47,7 @@ def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
                  pending_deliveries, sync_error, dead_deliveries=0):
     sources = {url: dict(record) for url, record in sources.items()}
     for url, source in sources.items():
+        previous = previous_sources.get(url, {})
         unavailable_since = source.get("laptop_unavailable_since")
         if unavailable_since is not None:
             source["ok"] = False
@@ -47,6 +57,23 @@ def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
                 source["failing_since"] = unavailable_since
             else:
                 source["skipped"] = True
+        observed_at = source.pop("raw_scan_at", now)
+        raw = source.pop("raw_postings", None)
+        source.pop("empty_since", None)
+        empty_since = previous.get("empty_since")
+        if (isinstance(empty_since, bool) or not isinstance(empty_since, (int, float))
+                or not 0 <= empty_since <= now):
+            empty_since = None
+        if (source.get("ok") and not source.get("skipped") and type(raw) is int and raw >= 0
+                and 0 < observed_at <= now):
+            if raw:
+                empty_since = 0
+            elif empty_since == 0:
+                empty_since = observed_at
+            if empty_since is not None:
+                source["raw_scan_at"] = observed_at
+        if empty_since is not None:
+            source["empty_since"] = empty_since
         # Expected hourly throttling is not downtime. Other skipped boards
         # (blocked or absent from laptop results) still need individual monitoring,
         # without turning a partial outage into a failed pipeline run.
@@ -64,7 +91,6 @@ def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs,
             source.pop("failing_since", None)
             source.pop("issue", None)
         else:
-            previous = previous_sources.get(url, {})
             source["failing_since"] = source.get("failing_since") or previous.get("failing_since") or now
             if previous.get("issue"):
                 source["issue"] = previous["issue"]

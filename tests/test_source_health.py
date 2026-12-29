@@ -1,5 +1,10 @@
 import copy
 import unittest
+from unittest.mock import Mock, patch
+
+import watcher
+import workday_fetch
+import workday_results
 
 from source_health import (LAPTOP_RESULTS_ALERT_AFTER, MAX_STALE_SOURCES,
                            SOURCE_ALERT_AFTER, build_health,
@@ -28,6 +33,87 @@ class SourceHealthTests(unittest.TestCase):
         self.assertEqual(sources, before)
         self.assertEqual(health_exit_code(health), 1)
         self.assertIn("2 failed (1 down 5h+)", health_summary(health))
+
+    def test_quiet_timer_requires_a_previous_nonempty_scan_and_survives_unknown(self):
+        def scan(record, previous, now):
+            return self.health({"board": record}, previous, now=now)["sources"]
+
+        unseen = scan({"ok": True, "raw_postings": 0}, {}, 100)
+        self.assertNotIn("empty_since", unseen["board"])
+        populated = scan({"ok": True, "raw_postings": 4}, unseen, 200)
+        self.assertEqual(populated["board"]["empty_since"], 0)
+        empty = scan({"ok": True, "raw_postings": 0}, populated, 300)
+        self.assertEqual(empty["board"]["empty_since"], 300)
+        for record in ({"ok": True}, {"ok": False}, {"ok": False, "skipped": True}):
+            empty = scan({**empty["board"], "raw_postings": None, **record}, empty, 400)
+            self.assertEqual(empty["board"]["empty_since"], 300)
+            self.assertNotIn("raw_scan_at", empty["board"])
+        still_empty = scan({"ok": True, "raw_postings": 0}, empty, 500)
+        self.assertEqual(still_empty["board"]["empty_since"], 300)
+        self.assertEqual(still_empty["board"]["raw_scan_at"], 500)
+        recovered = scan({"ok": True, "raw_postings": 1}, still_empty, 600)
+        self.assertEqual(recovered["board"]["empty_since"], 0)
+
+    def test_board_and_feeds_record_raw_counts_before_filters(self):
+        board = watcher.board_url("lever", "shieldai")
+        feed = watcher.SIMPLIFY_URL
+        with patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher.requests, "get", side_effect=[
+                 Mock(status_code=200, headers={}, json=lambda: [{"id": "a"}]),
+                 Mock(status_code=200, headers={}, json=lambda: [{"id": "b", "active": False}]),
+             ]):
+            watcher.fetch_lever("shieldai")
+            self.assertEqual(watcher.fetch_simplify({}), [])
+            self.assertEqual(watcher.SOURCE_HEALTH[board].get("raw_postings"), 1)
+            self.assertEqual(watcher.SOURCE_HEALTH[feed].get("raw_postings"), 1)
+
+    def test_jobright_page_without_rows_is_a_failure(self):
+        repo = "https://raw.githubusercontent.com/jobright-ai/example/master/README.md"
+        for text in ("| Company | Title | Location | Date |", "<html>Error</html>", ""):
+            with self.subTest(text=text), patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+                 patch.object(watcher.requests, "get", return_value=Mock(status_code=200, headers={}, text=text)):
+                watcher.fetch_jobright({"jobright": {"repos": ["example"]}})
+                self.assertFalse(watcher.SOURCE_HEALTH[repo]["ok"])
+
+    def test_empty_pages_count_as_empty_even_when_the_total_is_positive(self):
+        with patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher.requests, "post", return_value=Mock(
+                 status_code=200, headers={}, json=lambda: {"total": 80, "jobPostings": []})), \
+             patch.object(watcher.requests, "get", return_value=Mock(
+                 status_code=200, headers={}, json=lambda: {"totalFound": 80, "content": []})):
+            watcher.fetch_workday("example/External/wd1")
+            watcher.fetch_smartrecruiters("Example")
+            counts = {url: (r["ok"], r.get("raw_postings")) for url, r in watcher.SOURCE_HEALTH.items()}
+        self.assertEqual(list(counts.values()), [(True, 0), (True, 0)], counts)
+
+    def test_workday_counts_raw_search_results_and_preserves_laptop_observation_time(self):
+        board = "example/External/wd1"
+        url = watcher.board_url("workday", board)
+        company = {"name": "Example", "ats": "workday", "tenant": "example", "site": "External", "host": "wd1"}
+        snapshot = {"fetched_at": "2026-12-22T12:00:00Z", "boards": {
+            board: {"ok": True, "jobs": [], "truncated": True, "total": 0},
+        }}
+        with patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher.requests, "post", return_value=Mock(
+                 status_code=200, headers={}, json=lambda: {"total": 1, "jobPostings": [{}]})):
+            self.assertEqual(watcher.fetch_workday(board), [])
+            self.assertEqual(watcher.SOURCE_HEALTH[url].get("raw_postings"), 1)
+        with patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher, "WORKDAY_RESULTS_LOADER", return_value=snapshot):
+            watcher.discover({"companies": [company], "simplify": {"enabled": False}})
+            record = watcher.SOURCE_HEALTH[url]
+            self.assertEqual(record.get("raw_postings"), 0)
+            self.assertEqual(record.get("raw_scan_at"), watcher.parse_fetched_at(snapshot["fetched_at"]).timestamp())
+
+    def test_laptop_collector_hands_off_empty_raw_count(self):
+        board = "example/External/wd1"
+        cfg = {"companies": [{"name": "Example", "ats": "workday", "tenant": "example",
+                              "site": "External", "host": "wd1"}]}
+        with patch.object(watcher.requests, "post", return_value=Mock(
+                 status_code=200, headers={}, json=lambda: {"total": 0, "jobPostings": []})):
+            snapshot = workday_fetch.collect(cfg, dry_run=True)
+        self.assertEqual(snapshot["boards"][board].get("total"), 0)
+        workday_results.validate_results(snapshot, [board])
 
     def test_short_outage_succeeds_but_pending_delivery_or_sync_error_fails(self):
         sources = {"new": {"ok": False, "error": "HTTP 503"}}
