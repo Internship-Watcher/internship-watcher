@@ -288,7 +288,7 @@ test("laptop outage only hides real Workday hosts, not lookalike sources", async
     "workday:laptop-results": { ok: false, laptop_unavailable_since: (BASE - 30 * MIN) / 1000 } });
   await h.tick(); await h.tick(10);
   assert.ok(h.messages.some((m) => m.includes("https://evil.example/?myworkdayjobs.com has been down")));
-  assert.ok(!h.messages.some((m) => m.includes("acme.wd5.myworkdayjobs.com")));
+  assert.ok(!h.messages.some((m) => m.includes("acme")));
 });
 
 test("missing or stale pipeline health is explicit; unavailable health never clears source outage", async () => {
