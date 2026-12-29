@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -19,12 +20,64 @@ import watcher
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
 
 
+class CountingCursor(psycopg.Cursor):
+    """Count result tuples buffered by libpq, even when Python never fetches them."""
+
+    def execute(self, *args, **kwargs):
+        super().execute(*args, **kwargs)
+        self.connection.returned_rows += self.pgresult.ntuples
+        return self
+
+
+def reference_feed_scan(source, jobs, state, now, present, inactive, excluded, live,
+                        checked_at, grace_days):
+    """The feed closure rules in plain Python, to compare with the SQL."""
+    live = live if source == "jobright" and checked_at is not None else set()
+    if not present and not inactive and not live:
+        return state
+    state = state if state is not None else {}
+    stamp = now.timestamp()
+    for job_id in jobs.keys() & live:
+        last_seen, closed_at = jobs[job_id]
+        if closed_at is None and last_seen < checked_at:
+            jobs[job_id] = (checked_at, None)
+    prior = dict(state.get("missing", {}))
+    for job_id in prior.keys() & live:
+        prior[job_id] = max(prior[job_id], checked_at.timestamp())
+    if state.get("checked_at", 0) >= stamp or not (present or inactive):
+        return {**state, "missing": prior} if "missing" in state else state
+    previous = {job_id: last_seen for job_id, (last_seen, closed_at) in jobs.items()
+                if closed_at is None and job_id.startswith(source + ":")}
+    if source != "jobright" and len(previous.keys() & (present | inactive)) < len(previous) * 0.5:
+        return state
+    present = present - excluded
+    for job_id in jobs.keys() & present:
+        last_seen, closed_at = jobs[job_id]
+        if closed_at is None and last_seen <= now - timedelta(hours=1):
+            jobs[job_id] = (now, None)
+    grace = (grace_days if source == "jobright" else 1) * 86400
+    pending = {}
+    for job_id in previous.keys() - present:
+        since = prior.get(job_id, stamp)
+        if previous[job_id].timestamp() > since:
+            since = stamp
+        if job_id in live:
+            since = max(since, checked_at.timestamp())
+        if job_id not in live and (job_id in inactive or stamp - since >= grace):
+            if previous[job_id] <= now:
+                jobs[job_id] = (previous[job_id], now)
+        else:
+            pending[job_id] = since
+    return {"checked_at": stamp, "missing": pending}
+
+
 class RecordingBoardConnection:
     """Small in-memory cursor for closure decisions and statement counts."""
     def __init__(self, jobs, states=None):
         self.jobs = jobs
         self.states = states or {}
         self.statements = []
+        self.returned_open_rows = 0
 
     def __enter__(self):
         return self
@@ -43,9 +96,14 @@ class RecordingBoardConnection:
         elif "select name, value from public.state_docs" in statement:
             return [(key, self.states[key]) for key in params[0]]
         elif "select boards.source, job.id" in statement:
-            return [(source, job_id, last_seen) for source in params[0]
+            sources, seen, confirmed_sources, confirmed_ids = params
+            confirmed = set(zip(confirmed_sources, confirmed_ids))
+            rows = [(source, job_id, last_seen) for source in sources
                     for job_id, (last_seen, closed) in self.jobs.items()
-                    if job_id.startswith(source + ":") and closed is None]
+                    if job_id.startswith(source + ":") and closed is None and job_id not in seen
+                    and (source, job_id) not in confirmed]
+            self.returned_open_rows += len(rows)
+            return rows
         elif "select id, title, location, terms" in statement:
             return Mock(fetchall=lambda: [(job_id, "Intern", "Remote", []) for job_id in params[0]])
         elif "as sightings" in statement:
@@ -167,6 +225,15 @@ class BoardClosureUnitTests(unittest.TestCase):
                 self.assertEqual(pipeline.main(), 0)
                 self.assertEqual(conn.jobs[empty + ":gone"][1], observed if hour == 96 else None)
                 self.assertEqual(conn.jobs[partial + ":gone"][1], now + timedelta(hours=24) if hour else None)
+    def test_only_absent_board_jobs_are_returned(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        source = "workday:example/Careers/wd5"
+        missing, seen, live = [f"{source}:/job/Seattle/Intern_{i}" for i in range(3)]
+        conn = RecordingBoardConnection({i: (now, None) for i in (missing, seen, live)})
+        with patch.object(db, "connect", return_value=conn):
+            db.close_missing_jobs({source}, {seen}, now, workday_present_ids={live})
+        self.assertEqual(conn.states[f"missing-board:{source}"]["missing"], {missing: now.timestamp()})
+        self.assertEqual(conn.returned_open_rows, 1)
 
     def test_every_workday_board_uses_grace_and_reappearance_resets_it(self):
         now = datetime(2026, 12, 18, tzinfo=timezone.utc)
@@ -391,6 +458,186 @@ class JobsDatabaseTests(unittest.TestCase):
             "location": "Remote", "url": "https://boards.greenhouse.io/acme/jobs/123",
             "terms": ["Summer 2027"], "category": "Software", **changes,
         }
+
+    def test_feed_closing_returns_only_checkpoint_gate_at_scale(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        ids = [f"simplify:{i}" for i in range(3000)]
+        db.upsert_jobs([self.job(id=job_id) for job_id in ids], now - timedelta(days=3))
+        db.close_missing_feed_jobs({"simplify": set(ids[1:])}, now - timedelta(days=1))
+        with psycopg.connect(TEST_URL, cursor_factory=CountingCursor) as conn:
+            conn.returned_rows = 0
+            db.close_missing_feed_jobs({"simplify": set(ids[1:])}, now, conn=conn)
+            self.assertLessEqual(conn.returned_rows, 3)
+            self.assertEqual(conn.execute("select id from public.jobs where closed_at = %s",
+                                          (now,)).fetchall(), [(ids[0],)])
+
+    def test_feed_retention_guard_uses_raw_presence(self):
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        ids = [f"simplify:{i}" for i in range(4)]
+        present, excluded = {"simplify": set(ids)}, {"simplify": set(ids[:3])}
+        with db.connect() as conn:
+            db.upsert_jobs([self.job(id=i) for i in ids], now, conn=conn)
+            db.close_missing_feed_jobs(present, now, title_excluded_ids=excluded, conn=conn)
+            state, = conn.execute("select value from public.state_docs "
+                                  "where name = 'missing-feed:simplify'").fetchone()
+            self.assertEqual(state["missing"], dict.fromkeys(ids[:3], now.timestamp()))
+            later = now + timedelta(days=1)
+            db.close_missing_feed_jobs(present, later, title_excluded_ids=excluded, conn=conn)
+            self.assertEqual(set(conn.execute("select id from public.jobs where closed_at = %s",
+                                               (later,))), {(i,) for i in ids[:3]})
+
+    def test_all_inactive_feed_closes_every_listed_job(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        ids = {f"simplify:{i}" for i in range(4)}
+        db.upsert_jobs([self.job(id=i) for i in ids], now - timedelta(hours=1))
+        db.close_missing_feed_jobs({"simplify": set()}, now, {"simplify": ids})
+        with db.connect() as conn:
+            self.assertEqual(set(conn.execute("select id from public.jobs where closed_at = %s", (now,))),
+                             {(i,) for i in ids})
+
+    def test_live_check_counts_even_when_the_jobright_scan_cannot_close(self):
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        checked = now - timedelta(minutes=10)
+        live, filtered, unknown = "jobright:ab", "jobright:cd", "jobright:bc"
+        old = (checked - timedelta(days=31)).timestamp()
+        key, seen = "missing-feed:jobright", now - timedelta(days=40)
+        for scan, checkpoint in (({}, now.timestamp() - 60), ({"jobright": {"jobright:ef"}}, now.timestamp())):
+            with self.subTest(scan=scan), db.connect() as conn:
+                conn.execute("delete from public.jobs")
+                conn.execute("delete from public.state_docs")
+                db.upsert_jobs([self.job(id=i) for i in (live, filtered, unknown)], seen, conn=conn)
+                conn.execute("insert into public.state_docs (name, kind, value) values (%s, 'value', %s)",
+                             (key, db.Jsonb({"checked_at": checkpoint,
+                                             "missing": dict.fromkeys((live, filtered, unknown), old)})))
+                db.close_missing_feed_jobs(scan, now, jobright_live_ids={live, filtered},
+                                           jobright_checked_at=checked, live_eligible_ids={live}, conn=conn)
+                self.assertEqual(dict((i, (s, c)) for i, s, c in conn.execute(
+                    "select id, last_seen, closed_at from public.jobs")),
+                    {live: (checked, None), filtered: (seen, None), unknown: (seen, None)})
+                state, = conn.execute("select value from public.state_docs where name = %s", (key,)).fetchone()
+                self.assertEqual(state, {"checked_at": checkpoint, "missing": {
+                    live: checked.timestamp(), filtered: checked.timestamp(), unknown: old}})
+
+    def test_malformed_timers_restart_instead_of_closing_or_failing(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        ids = [f"simplify:{i}" for i in range(5)]
+        db.upsert_jobs([self.job(id=i) for i in ids], now - timedelta(days=3))
+        with db.connect() as conn:
+            conn.execute("insert into public.state_docs (name, kind, value) values (%s, 'value', %s)",
+                         ("missing-feed:simplify", db.Jsonb({"missing": {
+                             ids[0]: str(now.timestamp() - 90000), ids[1]: "bad", ids[2]: None}})))
+        db.close_missing_feed_jobs({"simplify": set(ids[2:])}, now)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null")
+                             .fetchone(), (0,))
+            state, = conn.execute("select value from public.state_docs "
+                                  "where name = 'missing-feed:simplify'").fetchone()
+        self.assertEqual(state["missing"], dict.fromkeys(ids[:2], now.timestamp()))
+
+    def test_ids_postgres_cannot_store_do_not_stop_closing(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        board, bad = "greenhouse:acme", ("\ud800", "\x00")
+        db.upsert_jobs([self.job(id="simplify:1"), self.job(id="simplify:2"), self.job(id=f"{board}:1")],
+                       now - timedelta(hours=2))
+        db.close_missing_feed_jobs({"simplify": {"simplify:1"}}, now,
+                                   {"simplify": {"simplify:2", *(f"simplify:{b}" for b in bad)}})
+        db.close_missing_jobs({board}, {f"{board}:{b}" for b in bad}, now)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select id from public.jobs where closed_at = %s", (now,)).fetchall(),
+                             [("simplify:2",)])
+            state, = conn.execute("select value from public.state_docs where name = %s",
+                                  (f"missing-board:{board}",)).fetchone()
+        self.assertEqual(state["missing"], {f"{board}:1": now.timestamp()})
+
+    def test_board_closing_returns_only_absent_jobs_at_scale(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        # The established prefix rule also supports board names containing a colon.
+        source = "greenhouse:acme:engineering"
+        ids = [f"{source}:{i}" for i in range(3000)]
+        db.upsert_jobs([self.job(id=job_id) for job_id in ids], now - timedelta(days=3))
+        db.close_missing_jobs({source}, set(ids[1:]), now - timedelta(days=1))
+        with patch.object(db, "connect", return_value=psycopg.connect(TEST_URL,
+                                                                      cursor_factory=CountingCursor)) as connect:
+            conn = connect.return_value
+            conn.returned_rows = 0
+            db.close_missing_jobs({source}, set(ids[1:]), now)
+            self.assertEqual(conn.returned_rows, 2)  # checkpoint plus one absent job
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select id from public.jobs where closed_at = %s",
+                                          (now,)).fetchall(), [(ids[0],)])
+
+    def test_hourly_upsert_returns_only_new_rows_at_scale(self):
+        now = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        refreshed_at = now + timedelta(hours=1)
+        jobs = [self.job(id=f"greenhouse:acme:{i}") for i in range(3000)]
+        added = self.job(id="greenhouse:acme:new")
+        db.upsert_jobs(jobs, now)
+        with psycopg.connect(TEST_URL, cursor_factory=CountingCursor) as conn:
+            conn.returned_rows = 0
+            self.assertEqual(db.upsert_jobs([*jobs, added], refreshed_at, conn=conn), {added["id"]})
+            self.assertEqual(conn.returned_rows, 1)
+            self.assertEqual(conn.execute("select count(*) from public.jobs where first_seen = %s "
+                                          "and last_seen = %s", (now, refreshed_at)).fetchone(), (3000,))
+
+    def test_feed_closing_matches_python_reference(self):
+        randomizer = random.Random(49138)
+        now = datetime(2026, 12, 18, 12, 0, 0, 123457, tzinfo=timezone.utc)
+        stamp = now.timestamp()
+        with db.connect() as conn:
+            for source in ("simplify", "vanshb03", "jobright"):
+                key = f"missing-feed:{source}"
+                ids = [f"{source}:{i}" for i in range(13)] + [f"alias:{source}"]
+                for case in range(20):
+                    with self.subTest(source=source, case=case):
+                        conn.execute("delete from public.jobs")
+                        conn.execute("delete from public.state_docs")
+                        grace_days = randomizer.choice([1, 2, 30])
+                        grace = (grace_days if source == "jobright" else 1) * 86400
+                        jobs = {job_id: (now + randomizer.choice([
+                            -timedelta(days=40), -timedelta(hours=1),
+                            -timedelta(microseconds=1), timedelta(microseconds=1),
+                        ]), now if job_id == ids[12] else None) for job_id in ids}
+                        # These open rows are excluded from closure by ID prefix but can refresh.
+                        jobs[ids[-1]] = (now - timedelta(days=2), None)
+                        db.upsert_jobs([self.job(id=i, source=source) for i in ids], now, conn=conn)
+                        conn.execute("""
+                            update public.jobs as j set last_seen = v.last_seen, closed_at = v.closed_at
+                            from unnest(%s::text[], %s::timestamptz[], %s::timestamptz[])
+                              as v(id, last_seen, closed_at)
+                            where j.id = v.id
+                            """, (ids, [jobs[i][0] for i in ids], [jobs[i][1] for i in ids]))
+                        state = None
+                        if case > 0:
+                            state = {
+                                "checked_at": (stamp if case == 1 else stamp + 1 if case == 2
+                                               else stamp - 1),
+                                "missing": {i: stamp - grace + randomizer.choice([-1e-6, 0, 1e-6])
+                                            for i in ids if randomizer.random() < 0.8},
+                            }
+                            conn.execute("insert into public.state_docs (name, kind, value) "
+                                         "values (%s, 'value', %s)", (key, db.Jsonb(state)))
+                        present = set(randomizer.sample(ids[:12], case % 13)) | {ids[-1]}
+                        inactive = set(randomizer.sample(ids[:12], 3))
+                        if case in (3, 4):
+                            # Just below and exactly at 50% retention.
+                            present, inactive = set(ids[:case + 2]), set()
+                        excluded = set(randomizer.sample(ids[:12], 3))
+                        live = set(randomizer.sample(ids[:12], 3))
+                        checked_at = randomizer.choice([
+                            None, now - timedelta(days=2, microseconds=7),
+                            now - timedelta(hours=1, microseconds=3), now + timedelta(hours=1),
+                        ])
+                        expected = reference_feed_scan(source, jobs, state, now, present,
+                                                       inactive, excluded, live, checked_at, grace_days)
+                        db.close_missing_feed_jobs(
+                            {source: present}, now, {source: inactive}, grace_days, {source: excluded},
+                            jobright_live_ids=live, jobright_checked_at=checked_at, conn=conn,
+                        )
+                        rows = conn.execute("select id, last_seen, closed_at from public.jobs")
+                        self.assertEqual({i: (seen, closed) for i, seen, closed in rows}, jobs)
+                        row = conn.execute("select value from public.state_docs where name = %s",
+                                           (key,)).fetchone()
+                        self.assertEqual(row[0] if row else None, expected)
 
     def test_committed_workday_listing_resets_grace_after_checkpoint_failure(self):
         start = datetime(2026, 12, 18, tzinfo=timezone.utc)
