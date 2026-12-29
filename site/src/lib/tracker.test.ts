@@ -63,16 +63,16 @@ for (const removed of [true, false]) {
       requests.push([new URL(String(input)).pathname, init?.method, JSON.parse(String(init?.body))]);
       return Response.json(removed);
     });
-    assert.equal(await removeTrackedJob(db, removalRow), removed);
+    assert.equal(await removeTrackedJob(db, "viewer", removalRow), removed);
     assert.deepEqual(requests, [["/rest/v1/rpc/remove_tracked_job", "POST", {
-      p_job_id: removalRow.jobId, p_updated_at: removalRow.updatedAt,
+      p_viewer_id: "viewer", p_job_id: removalRow.jobId, p_updated_at: removalRow.updatedAt,
     }]]);
   });
 }
 
 test("removeTrackedJob throws RPC errors", async () => {
   const db = mockDb(async () => Response.json({ code: "42501", message: "Sign in" }, { status: 403 }));
-  await assert.rejects(async () => removeTrackedJob(db, removalRow), { code: "42501" });
+  await assert.rejects(async () => removeTrackedJob(db, "viewer", removalRow), { code: "42501" });
 });
 
 test("stale status and note writes require the precise version and never retry unconditionally", async () => {

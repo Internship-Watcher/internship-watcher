@@ -51,7 +51,7 @@ export type Database = {
     };
     Functions: {
       remove_tracked_job: {
-        Args: { p_job_id: string; p_updated_at: string };
+        Args: { p_viewer_id: string; p_job_id: string; p_updated_at: string };
         Returns: boolean;
       };
       save_job: {

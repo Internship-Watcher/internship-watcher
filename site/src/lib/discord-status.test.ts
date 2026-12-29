@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractDiscordStatus, findDiscordUnlink } from "./discord-status.ts";
+import { extractDiscordStatus, findDiscordUnlink, sameDiscord } from "./discord-status.ts";
 
 test("Discord can only be disconnected when Google can still sign the person in", () => {
   const discord = { provider: "discord" };
@@ -23,4 +23,11 @@ test("a current Discord identity supplies its label even without a stored profil
   assert.deepEqual(extractDiscordStatus({ identities: [{ provider: "discord" }] }), {
     connected: true, label: "Connected",
   });
+});
+
+test("only the Discord account shown can be disconnected", () => {
+  const shown = [{ provider: "google" }, { provider: "discord", identity_id: "old" }];
+  assert.equal(sameDiscord(shown, [{ provider: "discord", identity_id: "old" }]), true);
+  assert.equal(sameDiscord(shown, [{ provider: "discord", identity_id: "new" }]), false);
+  assert.equal(sameDiscord(shown, [{ provider: "google" }]), false);
 });

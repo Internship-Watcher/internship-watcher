@@ -312,7 +312,7 @@ begin
     returning updated_at into strict current_version;
   assert (select status = 'applied' and notes = 'Interview notes' from public.user_jobs
     where job_id = 'greenhouse:acme:1'), 'fixture is applied with notes';
-  assert public.remove_tracked_job('greenhouse:acme:1', stale_version) is false, 'stale removal rejected';
+  assert public.remove_tracked_job(auth.uid(), 'greenhouse:acme:1', stale_version) is false, 'stale removal rejected';
   assert exists (select from public.user_jobs where job_id = 'greenhouse:acme:1' and updated_at = current_version),
     'stale removal keeps the tracker row';
   assert (select count(*) from public.user_job_events where job_id = 'greenhouse:acme:1') = 2,
@@ -320,12 +320,12 @@ begin
 
   select job_id into strict saved_id from public.save_job('simplify:acme:1', 'saved');
   assert saved_id = 'greenhouse:acme:1', 'saving a feed copy returns the actual tracked job ID';
-  assert public.remove_tracked_job('simplify:acme:1', current_version) is false, 'the other copy has no tracker row';
-  assert public.remove_tracked_job(saved_id, current_version) is true, 'removes the applied role with notes';
+  assert public.remove_tracked_job(auth.uid(), 'simplify:acme:1', current_version) is false, 'the other copy has no tracker row';
+  assert public.remove_tracked_job(auth.uid(), saved_id, current_version) is true, 'removes the applied role with notes';
   assert not exists (select from public.user_jobs where job_id = saved_id), 'tracker row removed';
   assert not exists (select from public.user_job_events where job_id = saved_id), 'tracker history removed';
   assert exists (select from public.user_job_events where job_id = 'lever:beta:2'), 'unrelated job history remains';
-  assert public.remove_tracked_job(saved_id, current_version) is false, 'repeat removal finds no row';
+  assert public.remove_tracked_job(auth.uid(), saved_id, current_version) is false, 'repeat removal finds no row';
 
   perform public.save_job(saved_id, 'saved');
   assert (select array_agg(status::text) from public.user_job_events where job_id = saved_id) = array['saved'],
@@ -337,27 +337,33 @@ do $$ begin
     'B keeps its tracker row for the same job';
   assert (select array_agg(status::text) from public.user_job_events where job_id = 'greenhouse:acme:1') = array['saved'],
     'B keeps its history for the same job';
+  begin
+    perform public.remove_tracked_job('00000000-0000-0000-0000-00000000000a', job_id, updated_at)
+      from public.user_jobs where job_id = 'greenhouse:acme:1';
+    raise exception 'FAIL: a page showing A removed a role from B';
+  exception when insufficient_privilege then null; end;
+  assert exists (select from public.user_jobs where job_id = 'greenhouse:acme:1'), 'B keeps the role';
 end $$;
 
 select set_config('request.jwt.claim.sub', '', true);
 do $$ begin
   begin
-    perform public.remove_tracked_job('greenhouse:acme:1', now());
+    perform public.remove_tracked_job(auth.uid(), 'greenhouse:acme:1', now());
     raise exception 'FAIL: tracker removal without a caller';
   exception when insufficient_privilege then null; end;
 end $$;
 set local role anon;
 do $$ begin
   begin
-    perform public.remove_tracked_job('greenhouse:acme:1', now());
+    perform public.remove_tracked_job(auth.uid(), 'greenhouse:acme:1', now());
     raise exception 'FAIL: anon executed tracker removal';
   exception when insufficient_privilege then null; end;
 end $$;
 rollback;
 do $$ begin
-  assert has_function_privilege('authenticated', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
-  assert not has_function_privilege('anon', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
-  assert not has_function_privilege('service_role', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
+  assert has_function_privilege('authenticated', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
+  assert not has_function_privilege('anon', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
+  assert not has_function_privilege('service_role', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
 end $$;
 
 -- Date edits preserve deliberate clears and default only on a newly set applied date.

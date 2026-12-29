@@ -106,8 +106,9 @@ export async function trackerWithHistory(db: DB, userId: string, query: TrackerQ
 }
 export type TrackerPage = Awaited<ReturnType<typeof trackerWithHistory>>;
 
-export async function removeTrackedJob(db: DB, row: { jobId: string; updatedAt: string }) {
+export async function removeTrackedJob(db: DB, userId: string, row: { jobId: string; updatedAt: string }) {
   const { data, error } = await db.rpc("remove_tracked_job", {
+    p_viewer_id: userId,
     p_job_id: row.jobId,
     p_updated_at: row.updatedAt,
   });

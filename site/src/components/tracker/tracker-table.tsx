@@ -102,7 +102,7 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
     let removed = false;
     try {
       focusRow.current = index;
-      if (!await removeTrackedJob(db, row)) {
+      if (!await removeTrackedJob(db, userId, row)) {
         setMessage(changedMessage);
         return;
       }
@@ -112,7 +112,10 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
       setStatusCounts(next.statusCounts);
       setPage(current => ({ rows: current.rows.filter(item => item.jobId !== row.jobId), total: Math.max(0, current.total - 1) }));
       setAnnouncement(`Removed ${row.title} at ${row.company}`);
-      setPage(await refetch(db, page.rows.length - 1));
+      const fresh = await refetch(db, page.rows.length - 1);
+      setPage(fresh);
+      // The feed may have saved more roles since this page loaded.
+      if (filter === "all" && posting === "all") setTotalCount(fresh.total);
     } catch {
       setMessage(removed ? "Removed, but the tracker couldn’t reload. Please refresh." : "We couldn’t remove that role. Please try again.");
     } finally {

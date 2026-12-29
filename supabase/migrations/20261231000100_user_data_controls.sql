@@ -1,13 +1,14 @@
 set local lock_timeout = '3s';
 
-create function public.remove_tracked_job(p_job_id text, p_updated_at timestamptz)
+-- p_viewer_id is the account the page shows, which can differ from a session another tab changed.
+create or replace function public.remove_tracked_job(p_viewer_id uuid, p_job_id text, p_updated_at timestamptz)
 returns boolean
 language plpgsql security definer set search_path = '' as $$
 declare
   caller_id uuid := auth.uid();
 begin
-  if caller_id is null then
-    raise exception 'Sign in to remove a tracked job' using errcode = '42501';
+  if caller_id is null or p_viewer_id is distinct from caller_id then
+    raise exception 'Sign in to the account shown to remove a tracked job' using errcode = '42501';
   end if;
 
   -- Serialize with save_job so a concurrent re-save keeps its new history.
@@ -23,9 +24,9 @@ begin
 end;
 $$;
 
-revoke execute on function public.remove_tracked_job(text, timestamptz)
+revoke execute on function public.remove_tracked_job(uuid, text, timestamptz)
   from public, anon, authenticated, service_role;
-grant execute on function public.remove_tracked_job(text, timestamptz) to authenticated;
+grant execute on function public.remove_tracked_job(uuid, text, timestamptz) to authenticated;
 
 grant update (applied_at, follow_up_on) on public.user_jobs to authenticated;
 
