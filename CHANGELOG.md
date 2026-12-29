@@ -32,6 +32,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- SmartRecruiters boards with changing page totals or fewer unique postings than reported no longer count as complete scans for closure.
+- SmartRecruiters posting IDs outside 1–32 ASCII digits are rejected as a board schema error before jobs reach the database.
 - The same job listed by two sources with links that differ only by `www.` or an end slash now appears once. Links and saved jobs are unchanged.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
 - Jobright detail-closure database errors and Workday detail-candidate read errors no longer interrupt the rest of their respective runs.

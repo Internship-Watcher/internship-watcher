@@ -255,7 +255,7 @@ def _smartrecruiters_page(url, search, offset):
     items = feed_items(data, "content")
     total = data.get("totalFound") if isinstance(data, dict) else None
     if (items is None or type(total) is not int or total < 0
-            or any(not isinstance(job["id"], str) or not job["id"]
+            or any(not isinstance(job["id"], str) or not re.fullmatch(r"[0-9]{1,32}", job["id"])
                    or not isinstance(job.get("name"), str) for job in items)):
         raise ValueError("Unexpected feed schema")
     return items, total
@@ -271,9 +271,13 @@ def fetch_smartrecruiters(company_id: str):
     try:
         for search in ("intern", "co-op"):
             seen = set()
+            highest_total = 0
             for page in range(SMARTRECRUITERS_MAX_PAGES):
                 offset = page * SMARTRECRUITERS_PAGE_SIZE
                 items, total = _smartrecruiters_page(url, search, offset)
+                if page and total != highest_total:
+                    truncated = True
+                highest_total = max(highest_total, total)
                 for job in items:
                     posting_id = job["id"]
                     seen.add(posting_id)
@@ -296,8 +300,8 @@ def fetch_smartrecruiters(company_id: str):
                     })
                 if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
                     break
-            truncated = truncated or len(seen) < total
-            all_searches_empty = all_searches_empty and total == 0
+            truncated = truncated or len(seen) < highest_total
+            all_searches_empty = all_searches_empty and highest_total == 0
     except (requests.RequestException, ValueError) as exc:
         error = type(exc).__name__ if isinstance(exc, requests.RequestException) else str(exc)
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "error": error}
