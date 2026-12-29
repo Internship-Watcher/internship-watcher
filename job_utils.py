@@ -1,9 +1,6 @@
-"""Shared job identity, preferences, and crash-safe JSON storage."""
-import hashlib
+"""Shared job identity, cleaning, and season matching."""
 import json
-import os
 import re
-import tempfile
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -12,23 +9,8 @@ def load_json(path, default):
     path = Path(path)
     if not path.exists():
         return default
-    # Corrupt state must stop the run, never masquerade as an empty history.
+    # A corrupt file must stop the run, never look like a missing one.
     return json.loads(path.read_text())
-
-
-def save_json(path, data):
-    path = Path(path)
-    fd, temp = tempfile.mkstemp(prefix=path.name + '.', dir=path.parent)
-    try:
-        with os.fdopen(fd, 'w') as stream:
-            json.dump(data, stream, indent=1, sort_keys=True)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, path)
-    finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
 
 
 _CONTROL_CHARS = re.compile(r'[\x00-\x1f\x7f]+')
@@ -41,7 +23,7 @@ def clean_text(value):
 
 def clean_job(job):
     """Normalize untrusted feed fields so one odd posting cannot crash a run
-    or produce an invalid Discord payload. Non-http(s) URLs are blanked."""
+    or store an unusable value. Non-http(s) URLs are blanked."""
     cleaned = dict(job)
     for field in ('company', 'title', 'location', 'url'):
         cleaned[field] = clean_text(job.get(field))
@@ -128,31 +110,3 @@ def term_matches(job, terms, keep_unknown=True):
     if years and wanted_years and not years & wanted_years:
         return False
     return keep_unknown
-
-
-def fingerprint(job):
-    fields = [job.get('company', ''), job.get('title', ''),
-              job.get('location', ''), '|'.join(job_terms(job))]
-    normalized = [re.sub(r'[^a-z0-9]+', '', field.lower()) for field in fields]
-    return hashlib.sha256(json.dumps(normalized).encode()).hexdigest()
-
-
-def preference_matches(job, preferences):
-    """All configured dimensions must match; empty lists impose no restriction.
-    `categories` matches the SimplifyJobs category (for example Hardware, Quant);
-    `exclude_roles` rejects titles containing any listed word."""
-    for key, field in (('roles', 'title'), ('companies', 'company'),
-                       ('locations', 'location')):
-        wanted = preferences.get(key, [])
-        if wanted and not any(re.search(r'\b' + re.escape(s.lower()) + r'\b',
-                                         job.get(field, '').lower()) for s in wanted):
-            return False
-    blocked = preferences.get('exclude_roles', [])
-    if any(re.search(r'\b' + re.escape(s.lower()) + r'\b', job.get('title', '').lower())
-           for s in blocked):
-        return False
-    categories = {c.lower() for c in preferences.get('categories', [])}
-    if categories and (job.get('category') or '').lower() not in categories:
-        return False
-    return term_matches(job, preferences.get('terms', []),
-                        preferences.get('keep_unknown_terms', True))

@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 import unittest
 from datetime import datetime, timezone
@@ -25,43 +24,7 @@ class CompanyKeywordTests(unittest.TestCase):
         self.assertFalse(watcher.company_matches("Cursor Technologies", keys))
 
 
-class FeedReseedTests(unittest.TestCase):
-    def test_changed_and_missing_digests_seed_old_but_deliver_new(self):
-        cfg = {"simplify": {"include_categories": ["Software"]}}
-        for stored in (None, "old-digest"):
-            with self.subTest(stored=stored):
-                ledger = {"feed_filters": {} if stored is None else {"simplify": stored}}
-                jobs = [{"id": "simplify:" + name, "feed": "simplify", "agg": True,
-                         "date_posted": date, "company": name, "title": "Intern",
-                         "url": "https://example.com/" + name}
-                        for name, date in (("old", 99), ("new", 101), ("unknown", None))]
-                seen = set()
-                self.assertEqual(watcher.seed_feed_changes(jobs, seen, ledger, cfg, 100, {"simplify"}), 2)
-                self.assertEqual([j["id"] for j in watcher.select_new(jobs, seen, ledger, 102)],
-                                 ["simplify:new"])
-                self.assertEqual(ledger["feed_filters"]["simplify"], watcher._filter_digest(cfg))
-
-    def test_unchanged_digest_delivers_old_and_missing_scan_seeds(self):
-        cfg = {"vanshb03": {}}
-        job = {"id": "vanshb03:1", "feed": "vanshb03", "date_posted": 99}
-        ledger = {"feed_filters": {"vanshb03": watcher._filter_digest(cfg, "vanshb03")}}
-        seen = set()
-        self.assertEqual(watcher.seed_feed_changes([job], seen, ledger, cfg, 100, {"vanshb03"}), 0)
-        self.assertFalse(seen)
-        ledger["feed_filters"].clear()
-        # A fresh install (no completed scan) has no history to protect: deliver normally.
-        self.assertEqual(watcher.seed_feed_changes([job], seen, ledger, cfg, None, set()), 0)
-        self.assertNotIn("vanshb03", ledger["feed_filters"])
-
-    def test_board_filter_change_seeds_open_board_postings(self):
-        cfg = {"exclude_keywords": ["sales"]}
-        job = {"id": "greenhouse:acme:1", "feed": "boards", "title": "Sales Engineer Intern"}
-        ledger = {"feed_filters": {"boards": watcher._filter_digest(cfg, "boards")}}
-        cfg["exclude_keywords"] = []
-        seen = set()
-        self.assertEqual(watcher.seed_feed_changes([job], seen, ledger, cfg, 100, {"boards"}), 1)
-        self.assertIn("greenhouse:acme:1", seen)
-        self.assertEqual(ledger["feed_filters"]["boards"], watcher._filter_digest(cfg, "boards"))
+class FeedSuccessTests(unittest.TestCase):
 
     def test_failed_or_skipped_feed_is_not_successful(self):
         cfg = {"simplify": {"enabled": True, "url": "feed"}}
@@ -74,7 +37,7 @@ class FeedReseedTests(unittest.TestCase):
                 with patch.object(watcher, "fetch_simplify", side_effect=fetch):
                     self.assertNotIn("simplify", watcher.discover(cfg).feeds)
 
-    def test_partial_jobright_failure_does_not_commit_digest(self):
+    def test_partial_jobright_failure_keeps_its_jobs_but_is_not_successful(self):
         cfg = {"simplify": {"enabled": False}, "jobright": {"enabled": True, "repos": ["one", "two"]}}
         today = datetime.now(timezone.utc).strftime("%b %d")
         row = "| **[Acme](https://acme.example)** | **[SWE Intern](https://jobright.ai/jobs/info/abc123)** | Austin, TX | x | " + today + " |"
@@ -86,10 +49,6 @@ class FeedReseedTests(unittest.TestCase):
             jobs = watcher.discover(cfg)
         self.assertEqual(len(jobs), 1)
         self.assertNotIn("jobright", jobs.feeds)
-        ledger, seen = {}, set()
-        watcher.seed_feed_changes(jobs, seen, ledger, cfg, time.time() + 1, jobs.feeds)
-        self.assertEqual(seen, {"jobright:abc123"})
-        self.assertNotIn("jobright", ledger["feed_filters"])
 
 
 class FeedFetcherTests(unittest.TestCase):
@@ -183,21 +142,6 @@ class FilteringAndRoutingTests(unittest.TestCase):
         self.assertFalse(watcher.location_excluded("Dublin, OH", ["dublin", "ireland"]))
         self.assertTrue(watcher.location_excluded("Dublin, Ireland", ["dublin", "ireland"]))
 
-    def test_profile_webhook_routes_only_matching_profile_and_no_substring_company_match(self):
-        cfg = {"companies": [{"name": "Acme", "ats": "greenhouse", "board": "acme"}],
-               "simplify": {"company_keywords": ["arm"]},
-               "profiles": {"u": {"roles": ["SWE"], "companies": ["Acme"],
-                                    "locations": ["Austin"], "webhook_env": "DISCORD_WEBHOOK_PROFILE"}}}
-        acme = {"id": "jobright:1", "company": "Acme", "title": "SWE Intern",
-                "location": "Austin, TX", "url": "u"}
-        farmers = {**acme, "id": "jobright:2", "company": "Farmers"}
-        with patch.dict(os.environ, {"DISCORD_WEBHOOK_URL": "default", "DISCORD_WEBHOOK_URL_TOP": "top",
-                                     "DISCORD_WEBHOOK_PROFILE": "profile"}, clear=True):
-            self.assertEqual(watcher.destinations(acme, cfg),
-                             ["discord:DISCORD_WEBHOOK_URL_TOP", "discord:DISCORD_WEBHOOK_PROFILE"])
-            self.assertEqual(watcher.destinations(farmers, cfg), ["discord:DISCORD_WEBHOOK_URL"])
-
-
 class Vanshb03Tests(unittest.TestCase):
     def listing(self, jid, **overrides):
         return {"id": jid, "active": True, "is_visible": True, "date_posted": time.time(),
@@ -231,13 +175,6 @@ class Vanshb03Tests(unittest.TestCase):
         old = self.fetch(data, max_age_days=60)
         self.assertIn("vanshb03:old", [j["id"] for j in old])
 
-    def test_matches_a_simplify_listing_for_cross_feed_dedup(self):
-        from job_utils import fingerprint
-        simplify = {"company": "Rockwell", "title": "Firmware Intern", "terms": ["Summer 2027"],
-                    "location": "Austin, TX, Dallas, TX, Plano, TX"}
-        self.assertEqual(fingerprint(self.fetch([self.listing("a")])[0]), fingerprint(simplify))
-
-
 class CategoryTests(unittest.TestCase):
     def listing(self, jid, company, category):
         return {"id": jid, "active": True, "date_posted": time.time(), "company_name": company,
@@ -255,8 +192,6 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual(set(self.fetch()), {"simplify:1"})
         found = self.fetch(include_categories=["hardware", "Quant"])
         self.assertEqual(set(found), {"simplify:1", "simplify:2", "simplify:4"})
-        self.assertNotIn("via_category", found["simplify:1"])
-        self.assertTrue(found["simplify:2"]["via_category"])
         self.assertEqual(found["simplify:2"]["category"], "Hardware")
 
     def test_category_roles_filter_only_category_pulls(self):
@@ -285,34 +220,6 @@ class CategoryTests(unittest.TestCase):
         with patch.object(watcher, "source_items", return_value=data):
             ids = {j["id"] for j in watcher.fetch_simplify(cfg)}
         self.assertEqual(ids, {"simplify:1", "simplify:2", "simplify:4"})
-
-    def test_category_jobs_skip_top_channel_and_feed_category_channels(self):
-        cfg = {"companies": [], "simplify": {"company_keywords": ["google"]},
-               "alert_channels": [{"name": "hw", "webhook_env": "DISCORD_WEBHOOK_HW",
-                                   "categories": ["hardware"]}]}
-        env = {"DISCORD_WEBHOOK_URL": "d", "DISCORD_WEBHOOK_URL_TOP": "t", "DISCORD_WEBHOOK_HW": "h"}
-        hardware = {"id": "simplify:2", "company": "Rockwell", "title": "x", "location": "", "url": "u",
-                    "category": "Hardware", "via_category": True}
-        software = {**hardware, "id": "simplify:3", "category": "Software"}
-        with patch.dict(os.environ, env, clear=True):
-            self.assertEqual(watcher.destinations(hardware, cfg),
-                             ["discord:DISCORD_WEBHOOK_URL", "discord:DISCORD_WEBHOOK_HW"])
-            self.assertEqual(watcher.destinations(software, cfg), ["discord:DISCORD_WEBHOOK_URL"])
-            tracked = {**hardware, "company": "Google", "via_category": False}
-            self.assertEqual(watcher.destinations(tracked, cfg)[0], "discord:DISCORD_WEBHOOK_URL_TOP")
-
-    def test_non_top_boards_post_to_main_channel(self):
-        cfg = {"companies": [{"name": "Broad Co", "ats": "greenhouse", "board": "b", "top": False},
-                             {"name": "Star Co", "ats": "greenhouse", "board": "s"}],
-               "simplify": {"company_keywords": []}}
-        env = {"DISCORD_WEBHOOK_URL": "d", "DISCORD_WEBHOOK_URL_TOP": "t"}
-        broad = {"id": "greenhouse:b:1", "company": "Broad Co", "title": "SWE Intern", "location": "", "url": "u"}
-        star = {**broad, "id": "greenhouse:s:1", "company": "Star Co"}
-        feed_copy = {**broad, "id": "simplify:9", "via_category": True}
-        with patch.dict(os.environ, env, clear=True):
-            self.assertEqual(watcher.destinations(broad, cfg), ["discord:DISCORD_WEBHOOK_URL"])
-            self.assertEqual(watcher.destinations(feed_copy, cfg), ["discord:DISCORD_WEBHOOK_URL"])
-            self.assertEqual(watcher.destinations(star, cfg), ["discord:DISCORD_WEBHOOK_URL_TOP"])
 
     def test_non_top_boards_keep_only_configured_roles(self):
         cfg = {"companies": [{"name": "Broad Co", "ats": "greenhouse", "board": "b", "top": False},
@@ -349,79 +256,14 @@ class AlertChannelTests(unittest.TestCase):
         {"name": "ml-nyc", "webhook_env": "DISCORD_WEBHOOK_MLNYC", "roles": ["machine learning", "ml"],
          "locations": ["New York"], "terms": ["Summer 2027"]}]}
 
-    def job(self, **kw):
-        return {"id": "jobright:1", "company": "Acme", "title": "SWE Intern",
-                "location": "Austin, TX", "url": "u", **kw}
-
-    def route(self, job, env=None):
-        env = {"DISCORD_WEBHOOK_URL": "d", "DISCORD_WEBHOOK_QUANT": "q", "DISCORD_WEBHOOK_MLNYC": "m",
-               **(env or {})}
-        with patch.dict(os.environ, env, clear=True):
-            return watcher.destinations(job, self.CFG)
-
-    def test_each_channel_gets_only_matching_jobs_in_addition_to_the_default(self):
-        self.assertEqual(self.route(self.job()), ["discord:DISCORD_WEBHOOK_URL"])
-        self.assertEqual(self.route(self.job(company="Jane Street")),
-                         ["discord:DISCORD_WEBHOOK_URL", "discord:DISCORD_WEBHOOK_QUANT"])
-        ml = self.job(title="Machine Learning Intern", location="New York, NY",
-                      terms=["Summer 2027"])
-        self.assertEqual(self.route(ml), ["discord:DISCORD_WEBHOOK_URL", "discord:DISCORD_WEBHOOK_MLNYC"])
-        self.assertEqual(self.route({**ml, "location": "Austin, TX"}), ["discord:DISCORD_WEBHOOK_URL"])
-        both = {**ml, "company": "Citadel"}
-        self.assertEqual(len(self.route(both)), 3)
-
-    def test_channel_without_a_configured_webhook_is_skipped(self):
-        env = {"DISCORD_WEBHOOK_URL": "d"}
-        with patch.dict(os.environ, env, clear=True):
-            self.assertEqual(watcher.destinations(self.job(company="Citadel"), self.CFG),
-                             ["discord:DISCORD_WEBHOOK_URL"])
-
-    def test_config_validation_and_alert_channel_webhook_enables_notifications(self):
-        from project_config import notifications_enabled, validate_config
+    def test_alert_channels_are_validated(self):
+        from project_config import validate_config
         validate_config(self.CFG)
         for bad in ("quant", [{"webhook_env": "DISCORD_WEBHOOK_X"}],
                     [{"name": "x", "webhook_env": "SECRET"}],
                     [{"name": "x", "webhook_env": "DISCORD_WEBHOOK_X", "roles": "ml"}]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_config({"companies": [], "alert_channels": bad})
-        self.assertFalse(notifications_enabled(self.CFG, {}))
-        self.assertTrue(notifications_enabled(self.CFG, {"DISCORD_WEBHOOK_QUANT": "q"}))
-
-
-class RoleChannelTests(unittest.TestCase):
-    CFG = {"companies": [], "alert_channels": [
-        {"name": "embedded", "webhook_env": "DISCORD_WEBHOOK_EMBEDDED", "roles": ["embedded", "firmware"]},
-        {"name": "swe", "webhook_env": "DISCORD_WEBHOOK_SWE", "roles": ["software"],
-         "exclude_roles": ["embedded", "firmware"]},
-        {"name": "hw", "webhook_env": "DISCORD_WEBHOOK_HW", "categories": ["Hardware"],
-         "exclude_roles": ["embedded", "firmware"]},
-        {"name": "hw-title", "webhook_env": "DISCORD_WEBHOOK_HW", "roles": ["optical"],
-         "exclude_roles": ["embedded", "firmware"]},
-        {"name": "watchlist", "webhook_env": "DISCORD_WEBHOOK_WATCH", "companies": ["Nvidia", "Jane Street"]}]}
-    ENV = {name: "x" for name in ("DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_EMBEDDED", "DISCORD_WEBHOOK_SWE",
-                                  "DISCORD_WEBHOOK_HW", "DISCORD_WEBHOOK_WATCH")}
-
-    def route(self, title, **kw):
-        job = {"id": "ashby:a:1", "company": "Acme", "title": title, "location": "", "url": "u", **kw}
-        with patch.dict(os.environ, self.ENV, clear=True):
-            return [d.split("_")[-1] for d in watcher.destinations(job, self.CFG)
-                    if d != "discord:DISCORD_WEBHOOK_URL"]
-
-    def test_embedded_and_other_hardware_and_software_are_split(self):
-        self.assertEqual(self.route("Embedded Software Intern"), ["EMBEDDED"])
-        self.assertEqual(self.route("Firmware Intern", category="Hardware"), ["EMBEDDED"])
-        self.assertEqual(self.route("Analog Intern", category="Hardware"), ["HW"])
-        self.assertEqual(self.route("Optical Engineer Intern"), ["HW"])
-        self.assertEqual(self.route("Software Engineer Intern"), ["SWE"])
-
-    def test_two_entries_for_one_webhook_post_once(self):
-        self.assertEqual(self.route("Optical Intern", category="Hardware"), ["HW"])
-
-    def test_watchlist_matches_companies_and_other_channels_still_apply(self):
-        self.assertEqual(self.route("Marketing Intern", company="NVIDIA Corp"), ["WATCH"])  # whole word, any case
-        self.assertEqual(self.route("Marketing Intern", company="Nvidiax Labs"), [])
-        self.assertEqual(self.route("Sales Intern", company="Jane Street"), ["WATCH"])
-        self.assertEqual(self.route("Software Intern", company="Nvidia"), ["SWE", "WATCH"])
 
     def test_a_channel_with_no_filter_is_rejected(self):
         from project_config import validate_config
@@ -442,9 +284,6 @@ class SimplifyCacheTests(unittest.TestCase):
 
     def setUp(self):
         watcher.SOURCE_HEALTH.clear()
-        patcher = patch.object(watcher, "CONDITIONAL_FETCH", True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
         self.addCleanup(watcher.SOURCE_HEALTH.clear)
 
     def ok(self, etag="v1"):
@@ -487,10 +326,8 @@ class SimplifyCacheTests(unittest.TestCase):
         watcher.SOURCE_HEALTH[self.URL]["full_fetch"] = time.time() - watcher.FULL_FETCH_INTERVAL - 1
         self.assertIsNone(self.fetch(self.ok(), cfg=changed)[1])
 
-    def test_dry_run_and_failed_source_never_use_the_cache(self):
+    def test_failed_source_never_uses_the_cache(self):
         self.fetch(self.ok())
-        with patch.object(watcher, "CONDITIONAL_FETCH", False):
-            self.assertIsNone(self.fetch(self.ok())[1])
         with patch.object(watcher.time, "sleep"):
             self.fetch(*[Mock(status_code=500, headers={})] * 3)
             self.assertFalse(watcher.SOURCE_HEALTH[self.URL]["ok"])

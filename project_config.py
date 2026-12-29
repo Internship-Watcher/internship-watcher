@@ -1,16 +1,9 @@
-"""Configuration validation and optional notification credentials."""
+"""Configuration validation and shared defaults."""
 
-import json
-import os
 import re
 
 from job_feeds import BOARD_APIS
 
-DEFAULT_DISCORD_LIMIT = 50
-DEFAULT_DEDUP_DAYS = 30
-DEFAULT_MAX_DELIVERY_ATTEMPTS = 20  # about 3 hours of 10-minute runs; 0 disables
-DEFAULT_FOLLOW_UP_DAYS = 14
-DEFAULT_SITE_EXPORT_DAYS = 45
 DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS = 30
 
 
@@ -81,10 +74,9 @@ def validate_config(cfg):
                 raise ValueError("Workday host must look like wd5")
         elif not isinstance(company.get("board"), str) or not company["board"].strip():
             raise ValueError("Every company needs a board string")
-    _non_negative_integers(cfg, ("max_discord_per_run", "dedup_days", "follow_up_days",
-                               "max_delivery_attempts", "site_export_days"))
+    _non_negative_integers(cfg, ("dedup_days",))
     _string_lists(cfg, ("terms", "include_keywords", "exclude_keywords", "exclude_locations",
-                          "allowed_user_ids", "title_exclude"))
+                          "title_exclude"))
     for pattern in cfg.get("title_exclude", []):
         try:
             re.compile(pattern, re.IGNORECASE)
@@ -114,19 +106,6 @@ def validate_config(cfg):
     if type(grace) is not int or grace < 1:
         raise ValueError("jobright.missing_grace_days must be a positive integer")
 
-    profiles = cfg.get("profiles", {})
-    if not isinstance(profiles, dict):
-        raise ValueError("profiles must map Discord user IDs to preferences")
-    for profile in profiles.values():
-        if not isinstance(profile, dict):
-            raise ValueError("Each profile must be an object")
-        _string_lists(profile, ("roles", "exclude_roles", "companies", "locations", "terms", "categories"),
-                      "Profile ")
-        _non_negative_integers(profile, ("follow_up_days",), "Profile ")
-        _booleans(profile, ("keep_unknown_terms",), "Profile ")
-        if "webhook_env" in profile and (not isinstance(profile["webhook_env"], str)
-                                         or not profile["webhook_env"].startswith("DISCORD_WEBHOOK_")):
-            raise ValueError("Profile webhook_env must begin DISCORD_WEBHOOK_")
     if cfg.get("workday_source", "direct") not in ("direct", "laptop"):
         raise ValueError("workday_source must be direct or laptop")
     _validate_alert_channels(cfg.get("alert_channels", []))
@@ -152,45 +131,6 @@ def _validate_alert_channels(channels):
         _booleans(channel, ("keep_unknown_terms",), "Alert channel ")
 
 
-def load_personal_webhooks(environ=None):
-    """Validate the whole secret before importing any optional webhook variables."""
-    environ = os.environ if environ is None else environ
-    hooks = json.loads(environ.get("PERSONAL_WEBHOOKS_JSON") or "{}")
-    if not isinstance(hooks, dict):
-        raise ValueError("PERSONAL_WEBHOOKS_JSON must be an object")
-    if not all(name.startswith("DISCORD_WEBHOOK_") and isinstance(value, str)
-               for name, value in hooks.items()):
-        raise ValueError("Personal webhook keys must begin DISCORD_WEBHOOK_")
-    for name, value in hooks.items():
-        environ.setdefault(name, value)
-
-
-def notifications_enabled(cfg, environ=None):
-    environ = os.environ if environ is None else environ
-    return bool(
-        any(environ.get(key) for key in ("DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL_TOP"))
-        or (environ.get("SMTP_USER") and environ.get("SMTP_PASS"))
-        or any(environ.get(profile.get("webhook_env", ""))
-               for profile in [*cfg.get("profiles", {}).values(), *cfg.get("alert_channels", [])])
-    )
-
-
-def follow_up_days(cfg, user_id):
-    return cfg.get("profiles", {}).get(user_id, {}).get(
-        "follow_up_days", cfg.get("follow_up_days", DEFAULT_FOLLOW_UP_DAYS))
-
-
-_CORPORATE_SUFFIXES = {"inc", "llc", "ltd", "co", "corp", "corporation", "company", "international"}
-
-
-def _company_key(name):
-    words = re.sub(r"\([^)]*\)", " ", str(name).lower())
-    words = re.sub(r"[^a-z0-9&]+", " ", words).split()
-    while len(words) > 1 and words[-1] in _CORPORATE_SUFFIXES:
-        words.pop()
-    return " ".join(words)
-
-
 def _same_company(keyword, name):
     """Config-to-config match: a keyword and a company name, either one a longer form."""
     keyword, name = keyword.lower().strip(), name.lower().strip()
@@ -198,23 +138,8 @@ def _same_company(keyword, name):
     return bool(short) and (long_ == short or long_.startswith(short + " "))
 
 
-def _job_company_matches(company, name):
-    """A job's company is a configured company: same name after dropping corporate
-    suffixes, or a longer form of a multi-word name ("Booz Allen" -> "Booz Allen
-    Hamilton"). Never the reverse, so "Sierra" is not "Sierra Nevada Corporation"."""
-    company, name = _company_key(company), _company_key(name)
-    if not company or not name:
-        return False
-    return company == name or (" " in name and company.startswith(name + " "))
-
-
 def _top_false_names(cfg):
     return [str(c.get("name", "")) for c in cfg.get("companies", []) if not c.get("top", True)]
-
-
-def is_excluded_top(name, cfg):
-    """True when a job's company `name` is a configured `"top": false` company."""
-    return any(_job_company_matches(name, n) for n in _top_false_names(cfg))
 
 
 def default_top_names(cfg):

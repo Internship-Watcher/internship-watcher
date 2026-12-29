@@ -10,7 +10,7 @@ import watcher
 import workday_fetch
 from job_feeds import board_url
 from source_health import (LAPTOP_RESULTS_ALERT_AFTER, build_health,
-                           health_exit_code, health_summary)
+                           health_exit_code)
 from workday_results import check_fresh, validate_results
 
 BOARD = 'nvidia/NVIDIAExternalCareerSite/wd5'
@@ -36,11 +36,10 @@ class HandoffTests(unittest.TestCase):
             watcher.discover({**CFG, 'companies': [COMPANY, other]})
         self.assertEqual(post.call_count, 1)
         self.assertGreater(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['retry_at'], watcher.time.time() + 7000)
-        health = build_health(watcher.SOURCE_HEALTH, {}, now=watcher.time.time()+20000, matching_jobs=0, new_jobs=0, pending_deliveries=0, sync_error=None)
+        health = build_health(watcher.SOURCE_HEALTH, {}, now=watcher.time.time()+20000, matching_jobs=0, new_jobs=0)
         self.assertEqual(health['stale_failed_sources'], 0)
         self.assertEqual(health['skipped_sources'], 2)
         self.assertEqual(health_exit_code(health), 0)
-        self.assertIn('skipped', health_summary(health))
 
     def test_throttle(self):
         response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
@@ -318,12 +317,11 @@ class LaptopDatabaseSourceTests(unittest.TestCase):
         watcher.discover(self.cfg)
         health = build_health(
             watcher.SOURCE_HEALTH, {}, now=now, matching_jobs=0, new_jobs=0,
-            pending_deliveries=0, sync_error=None,
         )
         self.assertEqual(health["failed_sources"], 1)
         self.assertEqual(health["stale_failed_sources"], 1)
         self.assertEqual(health_exit_code(health), 0)
-        self.assertIn("workday:laptop-results", health_summary(health))
+        self.assertFalse(health["sources"][url]["ok"])
 
     def test_stale_results_start_alert_clock_after_freshness_window(self):
         from workday_results import StaleResultsError, check_fresh

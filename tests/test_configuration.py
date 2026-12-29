@@ -1,8 +1,7 @@
 import json
 import unittest
 
-from project_config import (default_top_names, follow_up_days, is_excluded_top, load_personal_webhooks,
-                            notifications_enabled, validate_config)
+from project_config import default_top_names, validate_config
 
 
 class TopRoutingTests(unittest.TestCase):
@@ -16,21 +15,6 @@ class TopRoutingTests(unittest.TestCase):
         keywords = {k.lower() for k in cfg["simplify"]["company_keywords"]}
         self.assertIn("rockwell automation", keywords)
         self.assertTrue({"kla", "google", "garmin"} <= names)
-        self.assertTrue(is_excluded_top("Motorola Solutions", cfg))
-        self.assertFalse(is_excluded_top("Metalenz Inc", {"companies": [{"name": "Meta"}]}))
-
-    def test_job_company_exclusion_does_not_catch_other_companies(self):
-        # Real live-feed company names (Dec 15) against the real config.
-        with open("config.json") as f:
-            cfg = json.load(f)
-        for other in ("Sierra", "General Dynamics", "Pivotal", "Inversion",
-                      "APEX Analytix", "Apex Technology, Inc."):
-            self.assertFalse(is_excluded_top(other, cfg), other)
-        for same in ("Motorola Solutions", "Rockwell Automation", "Booz Allen Hamilton",
-                     "CACI International Inc", "DV Trading LLC", "Perpay Inc.", "Apex",
-                     "Schweitzer Engineering Laboratories (SEL)", "Sierra Nevada Corporation"):
-            self.assertTrue(is_excluded_top(same, cfg), same)
-
 
 class ConfigurationTests(unittest.TestCase):
     def test_smartrecruiters_requires_a_board_string(self):
@@ -112,38 +96,6 @@ class ConfigurationTests(unittest.TestCase):
         for options, message in invalid:
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
                 validate_config({"companies": [], **options})
-
-    def test_invalid_webhook_mapping_does_not_partially_modify_environment(self):
-        environ = {"PERSONAL_WEBHOOKS_JSON": json.dumps({
-            "DISCORD_WEBHOOK_MEMBER": "https://discord.test/member", "OTHER_TOKEN": "bad",
-        })}
-        before = dict(environ)
-        with self.assertRaises(ValueError):
-            load_personal_webhooks(environ)
-        self.assertEqual(environ, before)
-
-    def test_webhook_mapping_preserves_explicit_environment_override(self):
-        environ = {
-            "PERSONAL_WEBHOOKS_JSON": '{"DISCORD_WEBHOOK_MEMBER":"mapped"}',
-            "DISCORD_WEBHOOK_MEMBER": "explicit",
-        }
-        load_personal_webhooks(environ)
-        self.assertEqual(environ["DISCORD_WEBHOOK_MEMBER"], "explicit")
-
-    def test_partial_credentials_do_not_enable_delivery(self):
-        self.assertFalse(notifications_enabled({}, {"SMTP_USER": "member"}))
-        self.assertFalse(notifications_enabled(
-            {}, {"NOTION_TOKEN": "token", "NOTION_PARENT_PAGE_ID": "parent"}))
-        self.assertTrue(notifications_enabled({}, {"SMTP_USER": "member", "SMTP_PASS": "password"}))
-        cfg = {"profiles": {"u": {"webhook_env": "DISCORD_WEBHOOK_MEMBER"}}}
-        self.assertTrue(notifications_enabled(cfg, {"DISCORD_WEBHOOK_MEMBER": "hook"}))
-
-    def test_zero_follow_up_days_overrides_both_defaults(self):
-        cfg = {"follow_up_days": 21, "profiles": {"u": {"follow_up_days": 0}}}
-        self.assertEqual(follow_up_days(cfg, "u"), 0)
-        self.assertEqual(follow_up_days(cfg, "other"), 21)
-        self.assertEqual(follow_up_days({}, "other"), 14)
-
 
 class JobrightGraceDefaultTests(unittest.TestCase):
     def test_default_missing_grace_is_thirty_days(self):

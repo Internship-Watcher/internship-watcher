@@ -242,7 +242,6 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         observed = t0
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=cfg), \
              patch.object(watcher, "WORKDAY_RESULTS_LOADER", None), \
-             patch.object(watcher, "CONDITIONAL_FETCH", False), \
              patch.object(watcher, "get", side_effect=get), \
              patch.object(pipeline.time, "time", side_effect=lambda: observed.timestamp()), \
              patch.object(pipeline, "publish_monitor_health", return_value=True):
@@ -336,7 +335,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         scan = watcher.DiscoveredJobs([replacement], {}, feed_present_ids=present)
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text",
                           return_value='{"companies":[],"jobright":{"missing_grace_days":1}}'), \
-             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.object(pipeline, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
              patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(pipeline.time, "time", return_value=self.board_seen.timestamp() + 1), \
              patch.object(db, "refresh_feed_snapshot", wraps=db.refresh_feed_snapshot) as refresh, \
@@ -363,7 +362,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute('select 1 / 0')
 
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value='{"companies":[]}'), \
-             patch.object(watcher, 'validate_config'), patch.object(watcher, 'discover', return_value=scan), \
+             patch.object(pipeline, 'validate_config'), patch.object(watcher, 'discover', return_value=scan), \
              patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(db, 'close_confirmed_jobright_jobs', side_effect=fail_in_sql), \
              redirect_stderr(StringIO()):

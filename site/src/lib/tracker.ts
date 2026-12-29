@@ -11,7 +11,7 @@ export type SortKey = keyof typeof columns;
 export type PostingFilter = "all" | "open" | "closed";
 export type TrackerQuery = { filter: ApplicationStatus | "all"; posting?: PostingFilter; sort: SortKey; ascending: boolean };
 export const defaultQuery: TrackerQuery = { filter: "all", sort: "appliedAt", ascending: false };
-export const pageSize = 100;
+const pageSize = 100;
 // The company's own boards, as in the feed_jobs view.
 const BOARD_SOURCES = new Set(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
 type Copy = Pick<Database["public"]["Tables"]["jobs"]["Row"], "identity" | "id" | "source" | "url" | "first_seen" | "last_seen" | "closed_at">;

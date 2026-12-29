@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type Ranked = { key: string; visitors: number };
+type Ranked = { key: string; visitors: number };
 export type Totals = { visitors: number; visits: number; views: number; bounce_rate: number; avg_duration_s: number };
 export type AnalyticsSummary = Totals & {
   prev: Totals;
