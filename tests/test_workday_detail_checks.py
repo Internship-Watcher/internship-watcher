@@ -299,6 +299,42 @@ class PublishedCheckTests(unittest.TestCase):
         self.assertEqual(recovered['boards'][BOARD]['checks'], {JOB_ID: 'removed'})
         self.assertIn('after publishing', output.getvalue())
 
+    def test_successful_checks_keep_removals_from_a_failed_board(self):
+        other_board = 'example/Careers/wd5'
+        other_company = {'name': 'Example', 'ats': 'workday', 'tenant': 'example',
+                         'site': 'Careers', 'host': 'wd5'}
+        other_id = f'workday:{other_board}:/job/USA/Intern_JR2'
+        self.cursor.write_text(json.dumps({'cursor': JOB_ID, 'removed': [JOB_ID]}))
+        self.workday.return_value = [(other_board, other_id)]
+        self.probe_workday.return_value = ('live', None)
+
+        def fetch(company, *args):
+            if company['tenant'] == 'nvidia':
+                return BOARD, {'ok': False, 'error': 'HTTP 503', 'jobs': []}, {}
+            return other_board, {'ok': True, 'error': None, 'jobs': [], 'truncated': True}, {}
+
+        with patch.object(workday_fetch, '_fetch_board', side_effect=fetch):
+            pending = {}
+            data = workday_fetch.collect({**CFG, 'companies': CFG['companies'] + [other_company]},
+                database_url='unused', check_path=self.cursor, published_workday_state=pending,
+                backoff_path=self.cursor.with_name('backoff.json'))
+        self.assertEqual(data['boards'][other_board]['checks'], {other_id: 'live'})
+        self.assertEqual(pending['removed'], [JOB_ID])
+
+    def test_workday_removal_queue_drops_oldest_at_200(self):
+        removed = [f'{JOB_ID}{i:03}' for i in range(200)]
+        new_id = JOB_ID + 'new'
+        self.cursor.write_text(json.dumps({'cursor': JOB_ID, 'removed': removed}))
+        self.workday.return_value = [(BOARD, job_id) for job_id in removed] + [(BOARD, new_id)]
+        payload = self.scan(0)
+        self.assertEqual(payload['boards'][BOARD].get('checks', {}).get(new_id), 'removed')
+        self.assertEqual(json.loads(self.cursor.read_text())['removed'], removed[50:] + removed[:49] + [new_id])
+
+    def test_closed_workday_candidate_is_removed_from_the_queue(self):
+        self.cursor.write_text(json.dumps({'cursor': JOB_ID, 'removed': [JOB_ID]}))
+        self.scan(0)
+        self.assertEqual(json.loads(self.cursor.read_text())['removed'], [])
+
 
 class DetailBudgetTests(unittest.TestCase):
     def setUp(self):
@@ -424,6 +460,23 @@ class DetailBudgetTests(unittest.TestCase):
             workday_fetch.check_missing(self.boards(), 'unused', state, threading.Event())
             self.assertEqual(read.call_args.args[3], candidates[49][1])
             self.assertFalse(self.path.exists())
+
+    def test_fifty_workday_removals_leave_half_the_slots_for_rotation(self):
+        import threading
+        removed = [f'{JOB_ID}{i:03}' for i in range(50)]
+        fresh = [f'{JOB_ID}new{i:03}' for i in range(25)]
+        boards = self.boards()
+        state = {'cursor': '', 'removed': removed}
+        with patch.object(workday_results, '_connect') as connect, \
+             patch.object(workday_fetch, 'probe_job', return_value=('removed', None)), \
+             patch.object(workday_fetch.time, 'sleep'):
+            def execute(sql, params):
+                limit = params[-1]
+                return Mock(fetchall=lambda: [(BOARD, job_id) for job_id in (removed + fresh)[:limit]])
+            connect.return_value.__enter__.return_value.execute.side_effect = execute
+            workday_fetch.check_missing(boards, 'unused', state, threading.Event())
+        self.assertEqual(set(boards[BOARD]['checks']), set(removed[:25] + fresh))
+        self.assertEqual(state['cursor'], fresh[-1])
 
     def test_block_stops_probes_and_dry_run_does_not_write(self):
         import threading
