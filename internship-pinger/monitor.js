@@ -96,7 +96,11 @@ function enqueue(incident, key, kind, now) {
 export async function deliverPending(state, env, now, save) {
   let ok = true;
   let attempted = 0;
-  const incidents = Object.values(state.incidents);
+  // Slots are limited, so new alerts and all-clears go before reminders, and each kind
+  // goes oldest first. Otherwise a long outage's reminders could hold back a new alert.
+  const incidents = Object.values(state.incidents).filter(({ outbox }) => outbox.length).sort((a, b) =>
+    (a.outbox[0].kind === "Reminder") - (b.outbox[0].kind === "Reminder") ||
+    a.outbox[0].createdAt - b.outbox[0].createdAt);
   const deferred = new Set();
   for (const incident of incidents) {
     while (incident.outbox.length) {

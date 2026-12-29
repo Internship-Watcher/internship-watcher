@@ -1193,3 +1193,33 @@ test("stuck run beyond history stays open until its attempt is definitively comp
   await h.tick(60); await h.tick(70);
   assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
 });
+
+test("hourly reminders from many failures never hold back a new alert", async () => {
+  const h = harness();
+  const incidents = {};
+  // 84 open incidents fill all 14 slots of all six ticks in an hour with reminders.
+  for (let i = 0; i < 84; i++) incidents[`source/board-${i}`] = {
+    scope: "health-summary", firstSeen: BASE - 180 * MIN, lastSeen: BASE, seen: 2, sequence: 2, confirmed: true,
+    message: `board ${i} failing`, closedAt: null, healthySince: null, lastSent: BASE - 60 * MIN,
+    outbox: [{ id: `r${i}`, kind: "Reminder", message: `board ${i} failing`, createdAt: BASE - 10 * MIN, durationMs: 60 * MIN }] };
+  incidents["source/new"] = { ...incidents["source/board-0"], message: "new problem", lastSent: null,
+    outbox: [{ id: "new", kind: "Alert", message: "new problem", createdAt: BASE }] };
+  h.data.set("state", { incidents, lastTick: null, result: null });
+  await h.tick();
+  assert.equal(h.messages.length, 14);
+  assert.match(h.messages[0], /new problem/);
+});
+
+test("queued reminders are sent oldest first, so none is skipped forever", async () => {
+  const h = harness();
+  const incidents = {};
+  for (let i = 0; i < 20; i++) incidents[`source/board-${i}`] = {
+    scope: "health-summary", firstSeen: BASE - 180 * MIN, lastSeen: BASE, seen: 2, sequence: 2, confirmed: true,
+    message: `board ${i} failing`, closedAt: null, healthySince: null, lastSent: BASE - 60 * MIN,
+    outbox: [{ id: `r${i}`, kind: "Reminder", message: `board ${i} failing`, createdAt: BASE - (i + 1) * MIN, durationMs: 60 * MIN }] };
+  h.data.set("state", { incidents, lastTick: null, result: null });
+  await h.tick();
+  assert.equal(h.messages.length, 14);
+  assert.match(h.messages[0], /board 19 failing/);
+  assert.ok(!h.messages.some((m) => /board 0 failing/.test(m)));
+});
