@@ -1,87 +1,100 @@
-# Windows Workday fetcher
+# Workday laptop
 
-GitHub runners are blocked by Workday's Cloudflare (HTTP 429), so a home Windows laptop fetches Workday and hands the results to the pipeline through Supabase.
+Workday blocks GitHub's servers (HTTP 429), so a Windows laptop at home reads the Workday boards and passes the results to the pipeline through Supabase.
 
 ## How it works
 
-- `laptop\run_workday.ps1` runs `workday_fetch.py --db`. It fetches every `workday` board in `config.json` and writes the scan to `public.workday_results` through the restricted `workday_laptop` database role (`WORKDAY_DATABASE_URL`) if its fetch timestamp is newer than the stored scan.
-- `pipeline.py` reads that row (using its own `DATABASE_URL`) when `config.json` sets `"workday_source": "laptop"`, which it does now. Results older than 3 hours are not used and Workday is skipped quietly; a longer outage shows up as a down source in the health summary.
-- Capped boards (those that hit the page cap) are not closed just because a job is missing. The laptop reads open IDs from `public.workday_check_candidates` (migration `20261214000400`), probes at most 50 per run one second apart, and reports each as live, removed or unknown. Only a confirmed removal closes a job. The rotation position lives in `laptop\.workday_checks.json`.
-- The laptop needs Python, Git, this public code, and the session-pooler URL for the `workday_laptop` role. It needs no Discord, Notion or watcher secrets. Never commit that URL or password.
+1. Every 30 minutes, Task Scheduler runs `laptop\run_workday.ps1`. It pulls the latest code from `main` and runs `workday_fetch.py --db`.
+2. The script reads every `workday` board in `config.json` and checks missing jobs (below).
+3. It saves the scan to `public.workday_results`, unless a newer scan is already there. It signs in as `workday_laptop`, a restricted database role.
+4. `pipeline.py` uses that scan on its next run, because `config.json` sets `"workday_source": "laptop"`. Results older than 3 hours are not used.
 
-Local state files (all git-ignored): `laptop\.workday_backoff.json` (block cooldown), `laptop\.workday_checks.json` (detail-check rotation), `laptop\workday.log*`.
+A normal run takes about 3 minutes. Windows stops the task after 20.
+
+### Checking missing jobs
+
+A board is **capped** when we can't be sure we read all of it: it has more results than we read, its search came back empty, or it uses `workday_facets` or `workday_searches`. A job missing from a capped board may still be open, so the laptop opens the posting itself.
+
+| | Workday | Jobright |
+| --- | --- | --- |
+| Checks per run | Up to 50 | Up to 40 |
+| Which jobs | Open jobs missing from capped boards | Open jobs missing from the Jobright lists |
+| Remembers its place in | `laptop\.workday_checks.json` | `laptop\.jobright_checks.json` |
+
+Checks run one second apart, and none start later than 14 minutes into a run. Each job is reported as live, removed or unknown. Only a confirmed removal can close it.
+
+### Files on the laptop
+
+Git ignores all of these: `laptop\.workday_backoff.json` (pause after a block), the two check files above, and `laptop\workday.log*` (1 MB each, five backups).
 
 ## Setup
 
-1. Install Python 3.12 from python.org (enable the Python launcher) and Git for Windows from git-scm.com. Open PowerShell and check `py -3.12 --version` and `git --version`.
-2. Clone the watcher and install its dependencies:
+The laptop needs Python, Git, this public code and one database URL. It needs no Discord or GitHub secrets.
+
+1. Install Python 3.12 from python.org (with the Python launcher) and Git for Windows. Check with `py -3.12 --version` and `git --version`.
+2. Get the code:
    ```powershell
    git clone https://github.com/Internship-Watcher/internship-watcher.git
    py -3.12 -m pip install -r .\internship-watcher\requirements.txt
    ```
-3. Add the session-pooler URL for the restricted `workday_laptop` role as the user environment variable `WORKDAY_DATABASE_URL`. Use Start → **Edit environment variables for your account** → **New**; do not enter the URL in a PowerShell command. The URL has the form `postgresql://workday_laptop.<project-ref>:<password>@<session-pooler-host>:5432/postgres`. Keep the role password private.
-4. Set Windows power settings to **never sleep while plugged in** and set closing the lid to **do nothing** on AC. In Dell Power Manager or My Dell, select **Primarily AC Use** for battery charging if available. Keep the laptop plugged in and connected to home Wi-Fi.
-5. Test the Supabase write and install the scheduled task (no watcher notification secrets required):
+3. Add the user environment variable `WORKDAY_DATABASE_URL` through Start → **Edit environment variables for your account** → **New**. Don't type the URL into PowerShell, and never commit it. Its form is `postgresql://workday_laptop.<project-ref>:<password>@<session-pooler-host>:5432/postgres`.
+4. In Windows power settings, set **never sleep while plugged in** and lid close to **do nothing**. In Dell Power Manager or My Dell, choose **Primarily AC Use** if available. Keep the laptop plugged in and online.
+5. Test it once, then install the task with one of the commands below:
    ```powershell
    cd .\internship-watcher
    py -3.12 workday_fetch.py --dry-run
-   py -3.12 workday_fetch.py --db --workers 1
    .\laptop\run_workday.ps1
-   .\laptop\install_task.ps1
    ```
-   `--db` needs `WORKDAY_DATABASE_URL`; `--workers` takes 1 to 4 (default 3). The task runs every 30 minutes by default. It starts through `conhost --headless` and has a 20-minute limit. After a day or two, if the log shows no 429s or Cloudflare blocks, reinstall with `.\laptop\install_task.ps1 -IntervalMinutes 15`. The allowed interval is 10–60 minutes. A block stops the remaining requests and activates a persistent cooldown; dry runs do not modify that state.
+6. In Task Scheduler, run **InternshipWatcherWorkday** once. Check its Last Run Result and `laptop\workday.log`.
 
-   For a different checkout path, pass `-WatcherDir` to the scripts. Task Scheduler prompts for the Windows account password for running while logged off. Use an account permitted to log on as a batch job.
-6. In Task Scheduler, run **InternshipWatcherWorkday** once, inspect Last Run Result and `laptop\workday.log`, and confirm a recent successful Supabase write. Logs rotate at 1 MB with five backups. Run `laptop\uninstall_task.ps1` to remove the task.
+### Installing the task
 
-Quick connectivity check (a response other than 429/Cloudflare HTML indicates a reachable endpoint; this sends one real search request):
-```powershell
-Invoke-WebRequest -Method Post -Uri 'https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs' -ContentType 'application/json' -Body '{"appliedFacets":{},"limit":20,"offset":0,"searchText":"intern"}'
-```
+| Command | Runs when signed out | Survives a restart | Needs |
+| --- | --- | --- | --- |
+| `install_task.ps1 -NoPassword` | Yes | Yes | PowerShell as administrator, once |
+| `install_task.ps1` | Yes | Yes | The Windows account password |
+| `install_task.ps1 -LoggedOnOnly` | No | Only after you sign in again | Nothing |
 
-## Resource use
-
-Each task runs one short Python process at below-normal priority, typically using tens of MB of RAM and a few hundred KB of network traffic (actual use varies with the boards and results). It should have little noticeable effect on gaming.
-
-## Gaming mode
-
-`run_workday.ps1` checks for VALORANT before each run. If it is running, the fetch uses one company at a time at idle priority (about 1–3 minutes); otherwise it fetches 3 companies in parallel at below-normal priority (well under a minute). Edit `$games` in the script to add other games.
-
-## Installing the task without a stored password
-
-Open PowerShell **as administrator** once (over RDP is fine) and run:
+For example, from an administrator PowerShell:
 
 ```powershell
-cd C:\watcher\internship-watcher
 powershell -ExecutionPolicy Bypass -File laptop\install_task.ps1 -NoPassword
 ```
 
-This registers the task with Windows' S4U logon: it runs every 30 minutes whether or not you are signed in, survives reboots, and stores no password. Add `-Disabled` to register it switched off (for example before the database login exists), then enable it later with `Enable-ScheduledTask InternshipWatcherWorkday`.
+- With `-LoggedOnOnly`, a remote desktop session you close with **Disconnect** still counts as signed in.
+- `-Disabled` installs the task switched off. Turn it on with `Enable-ScheduledTask InternshipWatcherWorkday`.
+- `-WatcherDir` sets a different code folder.
+- `laptop\uninstall_task.ps1` removes the task.
 
-No admin rights? Use `-LoggedOnOnly` instead of `-NoPassword`: the task runs while you are signed in (an RDP session closed with **Disconnect** stays signed in) and needs no password or elevation, but after a reboot it waits until you sign in again.
+## Daily use
 
-## Missed-run alerts (optional)
+**Updates:** the laptop updates itself from `main` at the start of each run. If a change alters what the laptop sends, the pipeline must understand it first. Merge between laptop runs, and see the release's rollout note in `CHANGELOG.md`.
 
-Workday is skipped quietly when the laptop stops writing, so add a dead-man's switch:
+**Gaming:** if VALORANT is running, the script reads one company at a time at idle priority. Otherwise it reads three at a time at below-normal priority. Add other games to `$games` in `run_workday.ps1`.
 
-1. Create a free account at healthchecks.io and add a check with **Period 30 minutes** and **Grace 1 hour**.
-2. Copy its ping URL (`https://hc-ping.com/<uuid>`). Anyone with the URL can ping it, so keep it out of the repo.
-3. On the laptop, add the user environment variable `WORKDAY_HEALTHCHECK_URL` with that URL (Start → "Edit environment variables for your account" → New).
+**Alerts:** the alert Worker posts to Discord once the laptop's results are over 3 hours old. healthchecks.io is an optional extra that also emails you when a single run fails:
 
-Each run pings `/start`, then the URL on success or `/fail` on error. healthchecks.io emails you when a run fails or when no ping arrives within period plus grace (laptop off, asleep, signed out, or the task broken). A ping that cannot be sent is logged and never fails the run.
+1. Create a check with **Period 30 minutes** and **Grace 1 hour**.
+2. Add its ping URL as the user environment variable `WORKDAY_HEALTHCHECK_URL`. Anyone with the URL can ping it, so keep it out of the repository.
 
-## Debugging
+A ping that can't be sent is logged and never fails the run.
 
-`workday_fetch.py` requires one of `--db`, `--out` or `--dry-run`:
+## Running it by hand
 
-- `--dry-run` fetches and prints the results without writing the database, the local files, the backoff state or the check rotation. Detail checks need a database URL, so `--dry-run` alone skips them (they run only when `--db` is also given).
-- `--out <file>` also writes the results to a local JSON file. It combines with `--db` and does not replace it.
-- `--workers 1` fetches one company at a time (quiet mode).
+**Don't test or measure on the production laptop.** Use a development machine, so a Workday block can't stop the live scan.
+
+`workday_fetch.py` needs one of these:
+
+- `--dry-run` reads and prints, and saves nothing. On its own it skips the missing-job checks.
+- `--out <file>` saves the results to a local file.
+- `--db` saves to Supabase and needs `WORKDAY_DATABASE_URL`.
+
+`--workers` sets how many companies to read at once, from 1 to 4 (default 3).
 
 ## Troubleshooting
 
-- **`WORKDAY_DATABASE_URL is not set`** in `laptop\workday.log`: add the user environment variable (setup step 3). The script also reads the saved user value if the task's environment is stale.
-- **`Watcher git pull failed`**: `run_workday.ps1` runs `git pull --ff-only` each time, so local edits or a diverged checkout stop the run.
-- **`Workday backoff active until ...` or `Workday block: cooling down`**: Workday returned 429 or a Cloudflare page. Cooldown starts at 30 minutes and doubles per consecutive block up to 6 hours. Delete `laptop\.workday_backoff.json` only if you are sure the block is over.
-- **Pipeline skips Workday**: the last write is more than 3 hours old. Check Task Scheduler's Last Run Result, `laptop\workday.log` and the optional healthchecks.io alert below.
-- **Detail checks report only `unknown`**: probes return unknown on a 429, an HTML challenge or any reply that is not a recognized Workday live or removed answer, and never close a job. The log line `Workday detail check unknown` gives the HTTP status and Workday error code. A block during checks also triggers the cooldown.
+- **`WORKDAY_DATABASE_URL is not set`:** add the variable (setup step 3).
+- **`Watcher git pull failed`:** the laptop's copy has local edits or has drifted from `main`, which stops the run.
+- **`Workday backoff active until ...` or `Workday block: cooling down`:** Workday blocked us. The pause starts at 30 minutes and doubles with each block, up to 6 hours. Delete `laptop\.workday_backoff.json` only if you are sure the block is over.
+- **The pipeline skips Workday:** the last save is over 3 hours old. Check the task's Last Run Result and `laptop\workday.log`.
+- **Checks only say `unknown`:** Workday answered with something we don't recognize, or blocked us. The `Workday detail check unknown` log line has the HTTP status and error code. A block here also starts the pause.
