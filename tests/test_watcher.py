@@ -18,6 +18,13 @@ def job(jid='greenhouse:example:123', **kwargs):
 
 
 class UnknownSeasonTests(unittest.TestCase):
+    def test_year_first_season_is_checked_before_unknown_year_fallback(self):
+        wanted = ["Fall 2026", "Summer 2027"]
+        for title in ("Software Intern Summer 2026", "2026 Summer Software Intern"):
+            with self.subTest(title=title):
+                self.assertFalse(term_matches({"title": title}, wanted))
+        self.assertTrue(term_matches({"title": "2026/Autumn Software Intern"}, wanted, keep_unknown=False))
+
     def test_na_is_an_unknown_season_not_a_mismatch(self):
         j = {'title': 'Firmware Intern', 'terms': ['N/A']}
         self.assertEqual(job_terms(j), [])
