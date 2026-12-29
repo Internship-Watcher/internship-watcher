@@ -321,7 +321,7 @@ function checkHealth(health, env, now, state) {
     const laptop = source === "workday:laptop-results";
     const since = (laptop ? record.laptop_unavailable_since : record.failing_since ?? record.unavailable_since) * 1000;
     // Avoid one duplicate incident per Workday board for the same laptop outage.
-    if (laptopDown && !laptop && source.includes("myworkdayjobs.com")) continue;
+    if (laptopDown && !laptop && isWorkdayHost(source)) continue;
     // Throttling is not failure, but laptop unavailability always is. Per-board
     // laptop skips are tracked too (pipeline preserves a failure start for them).
     if (record.skipped && !laptop && record.failing_since == null && record.unavailable_since == null) continue;
