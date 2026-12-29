@@ -119,12 +119,13 @@ class WorkdayPageCapTests(unittest.TestCase):
             with self.subTest(later_total=later_total):
                 watcher.SOURCE_HEALTH.clear()
                 pages = [{'total': 40, 'jobPostings': postings[:20]},
-                         {'total': later_total, 'jobPostings': postings[20:]},
-                         {'total': later_total, 'jobPostings': []}]
+                         {'total': later_total, 'jobPostings': postings[20:]}]
                 with patch.object(watcher.requests, 'post', side_effect=[
-                        Mock(status_code=200, headers={}, json=lambda page=page: page) for page in pages]), \
+                        Mock(status_code=200, headers={}, json=lambda page=page: page) for page in pages]) as post, \
                      patch.object(watcher.time, 'sleep'):
                     self.assertEqual(len(watcher.fetch_workday(BOARD, max_pages=5)), 40)
+                # An extra request that fails would discard the jobs already read.
+                self.assertEqual(post.call_count, 2)
                 health = watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]
                 self.assertEqual(health.get('truncated', False), truncated)
 

@@ -411,7 +411,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
             total = data["total"]
         elif type(data.get("total")) is int and data["total"] > total:
             # Later pages often report 0, but a higher total means jobs were added mid-scan.
-            total, total_grew = data["total"], True
+            total_grew = True
         items = data["jobPostings"]
         raw_postings += len(items)
         valid = [j for j in items if isinstance(j, dict) and isinstance(j.get("title"), str)
