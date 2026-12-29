@@ -438,6 +438,19 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute("update public.jobs set closed_at = now() where id = %s", (moved[1]["id"],))
         self.assertEqual(self.anon_rows(query), [])
 
+    def test_outdated_open_listing_does_not_revive_a_job_closed_after_moving(self):
+        base = "https://acme.wd5.myworkdayjobs.com/Careers/job/"
+        old, new = [{**self.board_copy, "id": f"workday:acme/Careers/wd5:/job/{place}/Engineer_123",
+                     "source": "workday", "title": "Engineer Intern", "url": f"{base}{place}/Engineer_123"}
+                    for place in ("USA", "Remote")]
+        feed = {**self.feed_copy, "id": "simplify:moved", "title": "Engineer Intern", "url": old["url"]}
+        db.upsert_jobs([old], self.feed_seen)
+        db.upsert_jobs([new, feed], self.board_seen)
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (new["id"],))
+        self.assertEqual(self.anon_rows(
+            f"select id from public.{main_feed_relation()} where title = 'Engineer Intern'"), [])
+
     def test_closed_feed_copy_preserves_board_terms(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("update public.jobs set closed_at = now() where id = %s", (self.feed_copy["id"],))
