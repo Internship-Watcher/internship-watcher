@@ -151,6 +151,7 @@ function tickBudget(env, targets, state, now) {
   const headers = githubHeaders(env);
   return {
     get remaining() { return remaining; },
+    get extraReads() { return Math.max(0, remaining - deliveries - dispatches.size - primaryReads); },
     health: () => take(deliveries + dispatches.size),
     read: (url, primary = false) => {
       if (primary) primaryReads--;
@@ -172,15 +173,12 @@ function tickBudget(env, targets, state, now) {
   };
 }
 
-async function checkTarget(target, budget, now, state) {
+async function readTarget(target, budget, now, state) {
   const observations = [], checked = new Set();
   let monitorOk = true;
-  let coverageKey;
   const prefix = target.key;
   const add = (kind, reason, scope = `${prefix}/runs`, extra = {}) =>
     observations.push(observation(`${prefix}/${kind}`, scope, target.name, reason, extra));
-  const noTime = "GitHub sent no valid time";
-  const completion = (run) => timestamp(run.completed_at, now) ?? timestamp(run.updated_at, now);
   const base = `https://api.github.com/repos/${target.repo}/actions/workflows/${target.workflow}`;
   for (const name of ["workflow-api", "runs-api", "dispatch"]) checked.add(`${prefix}/${name}`);
   try {
@@ -198,29 +196,63 @@ async function checkTarget(target, budget, now, state) {
     if (!enabled) add("disabled", `workflow is turned off in GitHub (${workflow.state})`, `${prefix}/workflow`);
   } catch (e) { monitorOk = false; add("workflow-api", `couldn't check the workflow (${githubTrouble(e.message)})`, `${prefix}/workflow-api`); }
   const healthyDispatch = target.dispatch && enabled && monitorOk;
+  let runError, coverageGap;
+  const readRuns = async (filter, paginate = false, primary = true) => {
+    const group = await getRuns(base, target, budget.read, now, filter, paginate, primary);
+    if (group.incomplete) {
+      const reason = `couldn't read all workflow runs (${githubTrouble(group.incomplete)})`;
+      if (group.partial) coverageGap ??= reason;
+      else runError ??= reason;
+    }
+    return group;
+  };
+  const [history, successes, schedules, queued] = await Promise.all([
+    readRuns({}, true),
+    readRuns({ status: "success" }),
+    target.scheduled ? readRuns({ event: "schedule" }) : { runs: [] },
+    readRuns({ status: "queued" }, true),
+  ]);
+  return { target, observations, checked, add, monitorOk, healthyDispatch, enabled, readRuns, history, successes, schedules,
+    queued, older: [], runError, get coverageGap() { return coverageGap; } };
+}
+
+async function readOlderRuns(scans, budget, now, state) {
+  const lastChecked = state.olderRunChecks ?? {};
+  const work = scans.filter(({ history }) => history.olderRuns).flatMap((scan) =>
+    IN_FLIGHT.slice(1).map((status) => ({ scan, status, key: `${scan.target.key}/${status}` })));
+  // Give the stalest status lists the first slots. A deferred list has no read result.
+  work.sort((a, b) => (lastChecked[a.key] ?? -1) - (lastChecked[b.key] ?? -1));
+  // Leave room for exact attempts as well as searches for new incidents.
+  const rechecks = Object.entries(state.incidents).filter(([key, incident]) => incident.closedAt == null &&
+    !incident.attemptCompleted && (key.includes("/stuck/") ||
+      (key.includes("/failed/") && incident.confirmed && incident.historicalAt == null && !incident.attemptRecovered)));
+  const reserve = Math.min(4, rechecks.length);
+  const limit = Math.max(0, budget.extraReads - reserve);
+  state.olderRunChecks = {};
+  for (const { key } of work) {
+    if (lastChecked[key] != null) state.olderRunChecks[key] = lastChecked[key];
+  }
+  await Promise.all(work.slice(0, limit).map(async ({ scan, status, key }) => {
+    const group = await scan.readRuns({ status }, true, false);
+    if (!group.incomplete) state.olderRunChecks[key] = now;
+    scan.older.push(group);
+  }));
+}
+
+async function checkTarget(scan, budget, now, state) {
+  const { target, observations, checked, add, healthyDispatch, enabled, history, successes,
+    schedules, queued, older, runError } = scan;
+  let { monitorOk, coverageGap } = scan;
+  let coverageKey;
+  const prefix = target.key;
+  const noTime = "GitHub sent no valid time";
+  const completion = (run) => timestamp(run.completed_at, now) ?? timestamp(run.updated_at, now);
   try {
-    let runError, coverageGap;
-    const readRuns = async (filter, paginate = false, primary = true) => {
-      const group = await getRuns(base, target, budget.read, now, filter, paginate, primary);
-      if (group.incomplete) {
-        const reason = `couldn't read all workflow runs (${githubTrouble(group.incomplete)})`;
-        if (group.partial) coverageGap ??= reason;
-        else runError ??= reason;
-      }
-      return group;
-    };
-    const [history, successes, schedules, queued] = await Promise.all([
-      readRuns({}, true),
-      readRuns({ status: "success" }),
-      target.scheduled ? readRuns({ event: "schedule" }) : { runs: [] },
-      readRuns({ status: "queued" }, true),
-    ]);
     const recent = history.runs;
-    const older = history.olderRuns ? await Promise.all(IN_FLIGHT.slice(1).map((status) =>
-      readRuns({ status }, true, false))) : [];
     const runs = new Map();
     for (const run of [...recent, ...queued.runs, ...older.flatMap((group) => group.runs)]) {
-      runs.set(`${run.id}:${run.run_attempt || 1}`, run);
+      const key = `${run.id}:${run.run_attempt || 1}`;
+      if (runs.get(key)?.status !== "completed") runs.set(key, run);
     }
     const successfulRuns = [...successes.runs, ...recent.filter((r) => r.status === "completed" && r.conclusion === "success")];
     const successTimes = successfulRuns.map(completion).filter((at) => at !== null);
@@ -229,26 +261,46 @@ async function checkTarget(target, budget, now, state) {
     // attempt had already failed by firstSeen.
     const laterSuccess = (at) => successAt !== null && at != null && successAt > at;
     const recoveredAttempts = new Set();
+    const incidents = Object.entries(state.incidents).filter(([key, incident]) =>
+      incident.closedAt == null && key.startsWith(`${prefix}/`));
+    incidents.sort(([, a], [, b]) => (a.lastAttemptCheck ?? -1) - (b.lastAttemptCheck ?? -1));
     let rechecks = 0;
-    for (const [key, incident] of Object.entries(state.incidents)) {
-      if (incident.closedAt != null) continue;
-      if (!key.startsWith(`${prefix}/`)) continue;
+    let unresolvedStuck = false;
+    for (const [key, incident] of incidents) {
       const match = /^(stuck|failed)\/(\d+):(\d+)$/.exec(key.slice(prefix.length + 1));
       if (!match) continue;
       const [, kind, id, attempt] = match;
       const runKey = `${id}:${attempt}`;
       const listed = runs.get(runKey);
-      if (kind === "stuck" && listed) continue;
+      if (kind === "stuck") {
+        incident.scope = key;
+        if (listed?.status === "completed") incident.attemptCompleted = true;
+        if (incident.attemptCompleted) {
+          checked.add(key);
+          continue;
+        }
+        if (listed) continue;
+      }
       if (kind === "failed" && (!incident.confirmed || incident.attemptRecovered || incident.historicalAt != null ||
           (listed && completion(listed) !== null) || laterSuccess(incident.firstSeen))) continue;
+      if (rechecks >= 10 || !budget.extraReads) {
+        unresolvedStuck ||= kind === "stuck" && incident.confirmed;
+        continue;
+      }
+      rechecks++;
+      incident.lastAttemptCheck = now;
       try {
-        if (++rechecks > 10) throw new Error("run attempt recheck limit reached; coverage incomplete");
         const run = await budget.read(`https://api.github.com/repos/${target.repo}/actions/runs/${id}/attempts/${attempt}`);
         if (String(run?.id) !== id || String(run.run_attempt || 1) !== attempt ||
             !(IN_FLIGHT.includes(run.status) || (run.status === "completed" && typeof run.conclusion === "string"))) {
           throw new Error("malformed workflow run data");
         }
         runs.set(runKey, run);
+        if (kind === "stuck" && run.status === "completed") {
+          // Completion of this exact attempt is permanent, even when the next scan skips it.
+          incident.attemptCompleted = true;
+          checked.add(key);
+        }
         if (kind === "failed" && run.status === "completed" && ["success", "neutral", "skipped"].includes(run.conclusion)) {
           recoveredAttempts.add(key);
         }
@@ -281,7 +333,7 @@ async function checkTarget(target, budget, now, state) {
     const completedAt = (r) => completion(r) ?? -Infinity;
     const completedRun = recent.filter((r) => r.status === "completed")
       .reduce((last, r) => (!last || completedAt(r) > completedAt(last) ? r : last), undefined);
-    let overdue = false, unknownStart = false;
+    let overdue = unresolvedStuck, unknownStart = false;
     for (const run of runs.values()) {
       if (!IN_FLIGHT.includes(run.status) || isGhostQueue(prefix, run)) continue;
       const running = run.status === "in_progress";
@@ -350,7 +402,8 @@ async function checkTarget(target, budget, now, state) {
         const limit = (run.status === "in_progress" ? target.runningMinutes : target.queueMinutes) * MINUTE;
         const doing = { queued: "waiting to start", in_progress: "running", waiting: "waiting for approval" }[run.status] ?? run.status;
         if (started === null) add(`timestamp/${id}`, `can't tell when a ${doing} run started (${noTime})`, undefined, { link, unknown: true });
-        else if (now - started >= limit) add(`stuck/${id}`, `run has been ${doing} for ${formatDuration(now - started)}`, undefined, { link });
+        else if (now - started >= limit) add(`stuck/${id}`, `run has been ${doing} for ${formatDuration(now - started)}`,
+          `${prefix}/stuck/${id}`, { link });
       } else add(`status/${id}`, "run is in an unrecognised state", undefined, { link, unknown: true });
     }
     // A failure can outlive the initial history window. Use positive recovery
@@ -517,7 +570,9 @@ async function checkAll(event, env, state, storage) {
       healthResult = checkHealth(health, env, now, state);
     }
   }
-  const results = await Promise.all(targets.map((target) => checkTarget(target, budget, now, state)));
+  const scans = await Promise.all(targets.map((target) => readTarget(target, budget, now, state)));
+  await readOlderRuns(scans, budget, now, state);
+  const results = await Promise.all(scans.map((scan) => checkTarget(scan, budget, now, state)));
   if (healthResult) results.push(healthResult);
   for (const result of results) {
     observations.push(...result.observations);
