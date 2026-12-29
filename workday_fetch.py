@@ -67,7 +67,7 @@ def load_jobright_state(path) -> dict[str, Any] | None:
                 not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id) for job_id in ids
             ):
                 raise ValueError('Invalid Jobright check history')
-        if len(removed) > MAX_PENDING_REMOVALS:
+        if isinstance(removed, list) and len(removed) > MAX_PENDING_REMOVALS:
             raise ValueError('Invalid Jobright removal history')
         return {key: state[key] for key in ('blocks', 'retry_at', 'checked', 'removed') if key in state}
     except (OSError, ValueError, RecursionError):
