@@ -36,6 +36,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- A Workday job that moves to a new location stays visible when its old listing closes.
 - The same job listed by two sources with links that differ only by `www.` or an end slash now appears once. Links and saved jobs are unchanged.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
 - Jobright detail-closure database errors and Workday detail-candidate read errors no longer interrupt the rest of their respective runs.

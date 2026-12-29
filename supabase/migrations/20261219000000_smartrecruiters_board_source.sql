@@ -15,7 +15,10 @@ with identity_terms as (
                     (j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters')) desc,
                     j.first_seen, j.id))[1] as preferred_id,
          bool_or(j.closed_at is null) as has_open,
+         -- A moved Workday job closes one row and opens another, so an open board row wins.
          bool_or(j.closed_at is not null and
+                 j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters'))
+           and not bool_or(j.closed_at is null and
                  j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters')) as has_closed_board,
          min(j.first_seen) as first_seen,
          max(j.last_seen) filter (where j.closed_at is null) as last_seen,
