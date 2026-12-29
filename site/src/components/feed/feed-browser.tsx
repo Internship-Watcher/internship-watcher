@@ -65,7 +65,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
 
   useEffect(() => {
     function restore() {
-      if (location.pathname === "/") void navigate(parseFilters(Object.fromEntries(new URLSearchParams(location.search))), false);
+      if (location.pathname === "/") void navigate(parseFilters(new URLSearchParams(location.search)), false);
     }
     window.addEventListener("popstate", restore);
     return () => {
@@ -84,7 +84,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
     const link = (event.target as Element).closest("a");
     if (!link || link.target || link.hasAttribute("download") || link.origin !== location.origin || link.pathname !== "/" || link.hash) return;
     event.preventDefault();
-    void navigate(parseFilters(Object.fromEntries(new URL(link.href).searchParams)), true);
+    void navigate(parseFilters(new URL(link.href).searchParams), true);
   }
 
   const { counts, coverage, topCompanies, userId, rows, digest, now, lastVisit, state } = page;

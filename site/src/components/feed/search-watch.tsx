@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type FeedFilters } from "@/lib/feed";
-import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, WATCH_ID_BATCH_SIZE, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
+import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, WATCH_ID_BATCH_SIZE, type LateCursor, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
 import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError } from "@/lib/watch-poll";
 import { lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
 
@@ -31,11 +31,16 @@ function readPermission(): Permission {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 }
 
-function watchUrl(query: string, since: number | null, cursor?: WatchCursor | null, indexAt?: number) {
+function watchUrl(query: string, since: number | null, cursor?: WatchCursor | null, indexAt?: number, lateAfter?: LateCursor) {
   const params = new URLSearchParams(query.slice(1));
   if (since !== null) params.set("since", String(since));
   if (cursor) { params.set("cursorFirstSeen", cursor.firstSeen); params.set("cursorId", cursor.id); }
   if (indexAt !== undefined) params.set("indexAt", String(indexAt));
+  if (lateAfter) {
+    params.set("lateFirstSeen", lateAfter.firstSeen);
+    params.set("lateId", lateAfter.id);
+    params.set("lateIndex", String(lateAfter.index));
+  }
   return "/api/feed/watch?" + params;
 }
 
@@ -43,9 +48,9 @@ async function fetchHits(url: string, signal: AbortSignal) {
   const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
   const failure = checkResponse(response, Date.now());
   if (failure) throw failure;
-  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown; late?: unknown; indexAt?: unknown };
+  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown; late?: unknown; lateMore?: unknown; indexAt?: unknown };
   const tip = cleanHits([body.tip])[0];
-  return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
+  return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), lateMore: body.lateMore === true, indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
 }
 
 async function resolveLegacyIds(ids: string[], signal: AbortSignal) {
@@ -68,13 +73,13 @@ async function check(account: string | null, minGap: number, signal: AbortSignal
   const watch = readWatch(account);
   if (!watch || Date.now() - lastPolled(account) < minGap) return "skip" as const;
   markPolled(account, Date.now());
-  const batch = await checkWatchBatch(watch, (cursor, indexAt) => fetchHits(watchUrl(watch.query, watch.startedAt, cursor, indexAt), signal),
+  const batch = await checkWatchBatch(watch, (cursor, indexAt, lateAfter) => fetchHits(watchUrl(watch.query, watch.startedAt, cursor, indexAt, lateAfter), signal),
     ids => resolveLegacyIds(ids, signal));
   // Re-read: another tab may have recorded these hits, or the watch may have been stopped or replaced.
   const latest = readWatch(account);
   if (signal.aborted || !latest || !sameWatch(watch, latest) || JSON.stringify(latest.cursor ?? null) !== JSON.stringify(watch.cursor ?? null)) return "skip" as const;
   const recorded = recordHits(latest, batch.fresh, batch.aliases);
-  const next = { ...recorded.watch, cursor: batch.watch.cursor, indexAt: batch.watch.indexAt, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
+  const next = { ...recorded.watch, cursor: batch.watch.cursor, indexAt: batch.watch.indexAt, lateAfter: batch.watch.lateAfter, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
   writeWatch(account, next);
   if (recorded.fresh.length) onFresh(next, recorded.fresh);
   return "ok" as const;
@@ -122,7 +127,7 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
   function openWatched() {
     const latest = readWatch(account);
     if (!latest) return;
-    writeWatch(account, { ...latest, unread: [], unreadOverflow: false });
+    // The alerts clear once the watched list has loaded (see clearReadOnPage).
     navigate(watchFilters(latest), true);
   }
   const openRef = useRef(openWatched);
@@ -176,9 +181,9 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
   useEffect(() => {
     const latest = readWatch(account);
     if (!latest?.unread.length) return;
-    const next = clearReadOnPage(latest, filters, pageNow);
+    const next = clearReadOnPage(latest, filters, pageNow, showToggle);
     if (next.unread.length !== latest.unread.length || next.unreadOverflow !== latest.unreadOverflow) writeWatch(account, next);
-  }, [account, filters, pageNow]);
+  }, [account, filters, pageNow, showToggle]);
 
   async function start() {
     if (starting) return;

@@ -19,16 +19,21 @@ export type FeedFilters = SignalFilters & { forYou: boolean; q: string; level: L
 export const DEFAULT_FILTERS: FeedFilters = { forYou: false, pay: false, sponsor: "", q: "", level: "bs", cats: [], posted: "45d", term: "", loc: "", remote: false, top: false, company: "" };
 
 type Params = Record<string, string | string[] | undefined>;
-function one(params: Params, key: string) {
-  const value = params[key];
-  return (Array.isArray(value) ? value[0] : value) ?? "";
+// A repeated key reads the same from a server render's object and a URL's params.
+function all(params: Params | URLSearchParams, key: string) {
+  if (params instanceof URLSearchParams) return params.getAll(key);
+  return [params[key] ?? []].flat();
+}
+
+function one(params: Params | URLSearchParams, key: string) {
+  return all(params, key)[0] ?? "";
 }
 
 function cleanText(value: string) {
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().replace(/\s+/g, " ");
 }
 
-export function parseFilters(params: Params): FeedFilters {
+export function parseFilters(params: Params | URLSearchParams): FeedFilters {
   const sponsor = one(params, "sponsor");
   const posted = one(params, "posted");
   const term = one(params, "term").trim();
@@ -38,7 +43,7 @@ export function parseFilters(params: Params): FeedFilters {
     sponsor: sponsor === "mentioned" || sponsor === "welcome" ? sponsor : "",
     q: sanitizeSearch(one(params, "q")).slice(0, 120),
     level: one(params, "level") === "grad" ? "grad" : "bs",
-    cats: [...new Set(one(params, "cat").split(",").map((value) => value.trim()).filter(isCategory))],
+    cats: [...new Set(all(params, "cat").join(",").split(",").map((value) => value.trim()).filter(isCategory))],
     posted: Object.hasOwn(POSTED, posted) ? (posted as Posted) : "45d",
     term: TERM_OPTIONS.includes(term) ? term : "",
     loc: cleanText(one(params, "loc")).slice(0, 80),

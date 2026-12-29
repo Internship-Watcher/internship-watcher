@@ -62,7 +62,7 @@ test('a pay-filtered watch alerts once on a job whose pay details arrive in a la
   let index = { updated: t0 + 30_000, paid: new Set(['b']) }; // built before job a appeared
   const fetchPage = async (cursor: { firstSeen: string; id: string } | null, indexAt?: number) => {
     const matches = jobs.filter(hit => index.paid.has(hit.id));
-    return { ...pageWatchHits(matches, t0, cursor), late: lateWatchHits(matches, t0, cursor, indexAt ?? null, index.updated), indexAt: index.updated };
+    return { ...pageWatchHits(matches, t0, cursor), ...lateWatchHits(matches, t0, cursor, indexAt ?? null, index.updated), indexAt: index.updated };
   };
   const first = await checkWatchBatch(startWatch('/?pay=1', t0, [], false, false), fetchPage);
   assert.deepEqual(first.fresh.map(hit => hit.id), ['b']);

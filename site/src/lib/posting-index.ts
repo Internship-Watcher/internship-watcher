@@ -22,17 +22,25 @@ export function feedIndex(snapshot: Snapshot | null, now: number) {
   const simplify = status(snapshot?.simplify, "simplify", now);
   const vansh = status(snapshot?.vanshb03, "vanshb03", now);
   const closed = [...(simplify?.closed ?? []), ...(vansh?.closed ?? [])];
+  // Status rows carry no observation time of their own, so each takes its snapshot's.
+  const closedAt = Object.fromEntries([simplify, vansh].flatMap(source => source?.closed.map(id => [id, source.updated]) ?? []));
+  const observed = closed.length ? { closedAt } : {};
   const posting = fresh(snapshot?.posting, now);
   if (!posting?.checked || !posting.jobs || typeof posting.jobs !== "object" || Array.isArray(posting.jobs)) {
-    return { index: null, closed };
+    return { index: null, closed, ...observed };
   }
   // Do not mutate the cached index: aggregate evidence can expire before the board scan.
   const jobs = { ...posting.jobs };
   for (const id of [...(simplify?.offers ?? []), ...(vansh?.offers ?? [])]) {
     if (!jobs[id]?.sponsorship) jobs[id] = { ...jobs[id], sponsorship: "welcome", viaFeed: true };
   }
-  for (const id of closed) delete jobs[id];
-  return { index: { ...posting, jobs }, closed };
+  // Kept aside in case the pipeline has seen a closed job since (see reopenSeen).
+  const hidden: PostingIndex["jobs"] = {};
+  for (const id of closed) {
+    if (jobs[id]) hidden[id] = jobs[id];
+    delete jobs[id];
+  }
+  return { index: { ...posting, jobs, hidden }, closed, ...observed };
 }
 
 async function localFile(path: string) {
