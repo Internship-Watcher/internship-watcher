@@ -669,8 +669,9 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
             conn.execute("drop role if exists authenticated")
             conn.execute("drop role if exists service_role")
             conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
-            for name in ("20261126000000_init.sql", "20261129000000_workday_results.sql"):
-                conn.execute((root / "supabase/migrations" / name).read_text())
+            for migration in sorted((root / "supabase/migrations").glob("*.sql")):
+                with conn.transaction():
+                    conn.execute(migration.read_text())
 
     def results(self):
         board = "nvidia/NVIDIAExternalCareerSite/wd5"
@@ -690,16 +691,47 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workday_results.read_results_db(TEST_URL, [board], now=datetime.now(timezone.utc) + timedelta(hours=4))
 
-    def test_laptop_role_can_only_touch_workday_results(self):
-        board, data = self.results()
+    def test_laptop_role_public_privilege_allowlist(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("set role workday_laptop")
+            allowed = conn.execute("""
+                with checked as (
+                    select c.relname, p.privilege,
+                           case when c.relkind = 'S' then has_sequence_privilege(c.oid, p.privilege)
+                                else has_table_privilege(c.oid, p.privilege) end as relation_grant,
+                           case when c.relkind <> 'S' and p.privilege in ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')
+                                then has_any_column_privilege(c.oid, p.privilege)
+                                else false end as column_grant
+                      from pg_class c
+                      join pg_namespace n on n.oid = c.relnamespace
+                      cross join lateral unnest(
+                        case when c.relkind = 'S' then array['SELECT', 'UPDATE', 'USAGE']
+                             else array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']
+                                  || case when current_setting('server_version_num')::int >= 170000
+                                          then array['MAINTAIN'] else array[]::text[] end
+                        end
+                      ) p(privilege)
+                     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+                )
+                select relname, privilege, relation_grant from checked where relation_grant or column_grant
+            """).fetchall()
+            self.assertEqual(set(allowed), {
+                ("workday_results", "SELECT", True),
+                ("workday_results", "INSERT", True),
+                ("workday_results", "UPDATE", True),
+                ("workday_check_candidates", "SELECT", True),
+                ("jobright_check_candidates", "SELECT", True),
+            })
+
             conn.execute("insert into public.workday_results (id, fetched_at, data) values (1, now(), '{}')")
+            self.assertEqual(conn.execute("select id from public.workday_results").fetchall(), [(1,)])
+            self.assertEqual(conn.execute("select board, id from public.workday_check_candidates").fetchall(), [])
+            self.assertEqual(conn.execute("select id from public.jobright_check_candidates").fetchall(), [])
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("select count(*) from public.jobs")
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("select count(*) from public.state_docs")
-            with self.assertRaises(psycopg.Error):
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("delete from public.workday_results")
 
     def test_laptop_role_keeps_newest_results(self):
