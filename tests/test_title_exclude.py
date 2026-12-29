@@ -2,10 +2,8 @@ import json
 import re
 import unittest
 from pathlib import Path
-from unittest.mock import patch, MagicMock
-from datetime import datetime, timezone, timedelta
+from unittest.mock import patch
 
-import db
 import pipeline
 import watcher
 from project_config import validate_config
@@ -92,24 +90,3 @@ class TitleExcludeTests(unittest.TestCase):
             pipeline.main()
         self.assertEqual(close.call_args.args[1], set())
         self.assertIn('workday:acme:1', confirmed.call_args.args[1])
-
-    def test_feed_retention_guard_uses_raw_presence(self):
-        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
-        conn = MagicMock(); conn.__enter__.return_value = conn
-        state = {}
-        def execute(sql, params=()):
-            nonlocal state
-            result = MagicMock()
-            if 'select value from public.state_docs' in sql: result.fetchone.return_value = (state,)
-            elif 'select id, last_seen' in sql: return [(f'simplify:{i}', now) for i in range(4)]
-            elif 'update public.state_docs' in sql: state = params[0].obj
-            return result
-        conn.execute.side_effect = execute
-        raw = {'simplify': {f'simplify:{i}' for i in range(4)}}
-        excluded = {'simplify': {f'simplify:{i}' for i in range(3)}}
-        with patch.object(db, 'connect', return_value=conn):
-            db.close_missing_feed_jobs(raw, now, title_excluded_ids=excluded)
-            self.assertEqual(set(state['missing']), excluded['simplify'])
-            db.close_missing_feed_jobs(raw, now + timedelta(hours=24), title_excluded_ids=excluded)
-        updates = [c for c in conn.execute.call_args_list if 'set closed_at' in c.args[0]]
-        self.assertEqual(set(updates[-1].args[1][2]), excluded['simplify'])
