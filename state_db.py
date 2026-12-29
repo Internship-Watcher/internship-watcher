@@ -1,8 +1,13 @@
 """Read and write private pipeline value documents in the existing state store."""
+import json
 import os
 
 import psycopg
 from psycopg.types.json import Jsonb
+
+from compressed_json import compress_json, decompress_json
+
+MAX_SHORTLINK_BYTES = 16 * 1024 * 1024
 
 
 def _connect():
@@ -39,15 +44,18 @@ def load_shortlinks():
         row = conn.execute(
             "select value from public.state_docs where name = 'vansh_shortlinks' and kind = 'value'"
         ).fetchone()
-    return row[0] if row else {}
+    return decompress_json(row[0], MAX_SHORTLINK_BYTES) if row else {}
 
 
 def save_shortlinks(value):
+    raw = json.dumps(value, separators=(',', ':')).encode('ascii')
+    # Keep accepting large legacy caches while bounding every compressed read.
+    stored = compress_json(raw) if len(raw) <= MAX_SHORTLINK_BYTES else value
     with _connect() as conn:
         conn.execute(
             """insert into public.state_docs (name, kind, value)
                values ('vansh_shortlinks', 'value', %s)
                on conflict (name) do update set kind = 'value', value = excluded.value,
                    updated_at = now()""",
-            (Jsonb(value),),
+            (Jsonb(stored),),
         )

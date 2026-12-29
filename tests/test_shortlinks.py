@@ -1,8 +1,10 @@
 """Shortlinks must acquire the same exact identity as the original posting."""
+import json
 import unittest
 from unittest.mock import Mock, patch
 
 import pipeline
+import state_db
 import watcher
 from job_utils import job_identity
 
@@ -10,6 +12,26 @@ from job_utils import job_identity
 SHORT = 'https://go.vansh.nyc/1Im'
 # Public feed and Location header observed on 2026-12-14.
 TARGET = 'https://jobs.nvidia.com/careers/job/893398824101'
+
+
+class ShortlinkStorageTests(unittest.TestCase):
+    def test_writes_compressed_and_reads_both_formats(self):
+        cache = {'links': {str(i): {'url': TARGET} for i in range(100)}, 'retry_at': 0}
+        connection = Mock()
+        connection.__enter__ = Mock(return_value=connection)
+        connection.__exit__ = Mock(return_value=False)
+        result = connection.execute.return_value
+        with patch.object(state_db, '_connect', return_value=connection):
+            result.fetchone.return_value = (cache,)
+            self.assertEqual(state_db.load_shortlinks(), cache)
+            state_db.save_shortlinks(cache)
+            stored = connection.execute.call_args.args[1][0].obj
+            self.assertLess(len(json.dumps(stored)), len(json.dumps(cache)) // 2)
+            result.fetchone.return_value = (stored,)
+            self.assertEqual(state_db.load_shortlinks(), cache)
+            result.fetchone.return_value = ({'zlib_b64': '!!!!'},)
+            with self.assertRaises(ValueError):
+                state_db.load_shortlinks()
 
 
 class ShortlinkPipelineTests(unittest.TestCase):
