@@ -10,6 +10,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Changed
 
+- The pipeline downloads far less from Supabase, to stay within the free plan's 5 GB a month: an estimated 1.5 GB, down from about 7.9. The laptop's results and the short link cache are stored compressed, and list and board jobs are compared inside the database. Which jobs open and close is unchanged.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
 - Walmart is read to 5 pages instead of 20. Its other internships are in the first three pages; the rest were pharmacy listings.

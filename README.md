@@ -26,6 +26,8 @@ The Python modules have separate responsibilities:
 | `source_health.py` | Calculate scan health and choose the run's exit status |
 | `job_utils.py` | Job identities, preferences, and atomic JSON storage |
 
+**Download limit:** Supabase's free plan allows 5 GB of downloads a month, and the pipeline runs about 4,300 times a month. Data sent to the database doesn't count; data read from it does. So a pipeline step must not read a whole table or a large document every run: compare in the database and return only the rows or counts needed.
+
 The workflow is `.github/workflows/pipeline.yml`. To run it manually, use the Actions tab's workflow dispatch button. For a local run, install dependencies and set `DATABASE_URL` to a development database before running `python pipeline.py`.
 
 The sections below about Discord, delivery queues, and private JSON state describe the legacy bot's behavior. The active bot and its state live in the legacy repository.

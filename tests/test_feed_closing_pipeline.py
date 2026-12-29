@@ -1,4 +1,5 @@
 from contextlib import contextmanager, redirect_stderr
+from datetime import datetime, timezone
 from io import StringIO
 import json
 import unittest
@@ -12,77 +13,37 @@ import db
 
 
 class FeedClosureEligibilityTests(unittest.TestCase):
-    def test_jobright_missing_waits_thirty_days_by_default_and_reappearance_resets(self):
-        from datetime import datetime, timezone
-        from unittest.mock import MagicMock
+    def test_empty_or_stale_feed_skips_job_writes(self):
         now = datetime(2026, 12, 1, tzinfo=timezone.utc)
         conn = MagicMock()
-        conn.__enter__.return_value = conn
-        def run(stamp, state, present):
-            conn.reset_mock()
-            conn.execute.side_effect = [None, MagicMock(fetchone=lambda: (state,)),
-                [("jobright:old", now)], None, None, None]
-            with patch.object(db, "connect", return_value=conn):
-                db.close_missing_feed_jobs({"jobright": present}, stamp)
-            return [c for c in conn.execute.call_args_list if "set closed_at" in c.args[0]]
-        self.assertEqual(run(now.timestamp(), {}, {"jobright:current"}), [])
-        self.assertEqual(run(now.timestamp() + 29 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"}), [])
-        self.assertEqual(len(run(now.timestamp() + 30 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:current"})), 1)
-        self.assertEqual(run(now.timestamp() + 31 * 86400, {"missing": {"jobright:old": now.timestamp()}}, {"jobright:old"}), [])
-        checkpoint = conn.execute.call_args_list[-1].args[1][0].obj
-        self.assertEqual(checkpoint["missing"], {})
-        with patch.object(db, "connect") as connect:
-            db.close_missing_feed_jobs({}, now)
-            db.close_missing_feed_jobs({"jobright": set()}, now)
-            connect.return_value.__enter__.return_value.execute.assert_not_called()
+        db.close_missing_feed_jobs({}, now, conn=conn)
+        db.close_missing_feed_jobs({"jobright": set()}, now, conn=conn)
+        conn.execute.assert_not_called()
 
-    def test_inactive_ids_count_toward_coverage_including_all_inactive(self):
-        from datetime import datetime, timezone
-        from unittest.mock import MagicMock
+        conn.execute.return_value.fetchone.return_value = (False,)
+        db.close_missing_feed_jobs({"jobright": {"jobright:present"}}, now, conn=conn)
+        insert, lock = conn.execute.call_args_list
+        self.assertIn("insert into public.state_docs", insert.args[0])
+        self.assertIn("for update", lock.args[0])
+
+    def test_passes_raw_coverage_and_retains_only_nonexcluded_presence(self):
         now = datetime(2026, 12, 1, tzinfo=timezone.utc)
-        ids = {f"simplify:{i}" for i in range(100)}
-        for active in (set(list(sorted(ids))[:40]), set()):
-            inactive = ids - active
+        present, excluded, inactive = "simplify:present", "simplify:excluded", "simplify:inactive"
+        for raw in ({present, excluded}, set()):
             conn = MagicMock()
-            conn.__enter__.return_value = conn
-            conn.execute.side_effect = [None, MagicMock(fetchone=lambda: ({},)),
-                                        [(job_id, now) for job_id in ids], None, None, None]
-            with patch.object(db, "connect", return_value=conn):
-                db.close_missing_feed_jobs({"simplify": active}, now, {"simplify": inactive})
-            updates = [c for c in conn.execute.call_args_list if "set closed_at" in c.args[0]]
-            self.assertEqual(len(updates), 1)
-            self.assertEqual(set(updates[0].args[1][2]), inactive)
-
-    def test_refresh_only_present_nonexcluded_rows_after_coverage_check(self):
-        from datetime import datetime, timezone, timedelta
-        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
-        old = now - timedelta(days=46)
-        for source, present, excluded, expected in (
-            ('jobright', {'jobright:present', 'jobright:excluded'}, {'jobright:excluded'}, {'jobright:present'}),
-            ('simplify', {'simplify:present'}, set(), None),
-        ):
-            with self.subTest(source=source):
-                conn = MagicMock()
-                def execute(sql, params=()):
-                    if 'select value from public.state_docs' in sql:
-                        return MagicMock(fetchone=lambda: ({},))
-                    if 'select id, last_seen' in sql:
-                        return [(f'{source}:{name}', old) for name in ('present', 'excluded', 'missing', 'other')]
-                    return MagicMock()
-                conn.execute.side_effect = execute
-                db.close_missing_feed_jobs({source: present}, now,
-                    title_excluded_ids={source: excluded}, conn=conn)
-                updates = [c for c in conn.execute.call_args_list if 'set last_seen' in c.args[0]]
-                if expected is None:
-                    self.assertEqual(updates, [])
-                else:
-                    self.assertEqual(len(updates), 1)
-                    sql, params = updates[0].args
-                    self.assertIn("interval '1 hour'", sql)
-                    self.assertIn('closed_at is null', sql)
-                    self.assertIn(source, params)
-                    self.assertIn(now, params)
-                    self.assertTrue(any(set(v) == expected for v in params if isinstance(v, (list, set))))
+            conn.execute.return_value.fetchone.return_value = (True,)
+            db.close_missing_feed_jobs(
+                {"simplify": raw}, now, {"simplify": {inactive}},
+                title_excluded_ids={"simplify": {excluded}}, conn=conn,
+            )
+            _, _, write = conn.execute.call_args_list
+            params = write.args[1]
+            self.assertEqual({i for i, flag in zip(params["ids"], params["retained"]) if flag},
+                             raw | {inactive})
+            self.assertEqual({i for i, flag in zip(params["ids"], params["present"]) if flag},
+                             raw - {excluded})
+            self.assertEqual({i for i, flag in zip(params["ids"], params["inactive"]) if flag},
+                             {inactive})
 
     def test_partial_jobright_repo_cannot_supply_closure_snapshot(self):
         cfg = {"jobright": {"repos": ["one", "two"]}}
@@ -221,28 +182,23 @@ class RawFeedPresenceTests(unittest.TestCase):
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
 
 class FeedSnapshotTests(unittest.TestCase):
-    def test_fresh_live_jobright_check_vetoes_absence_closure(self):
-        from datetime import datetime, timedelta, timezone
-
+    def test_fresh_live_jobright_check_is_passed_to_sql(self):
         close_missing = db.close_missing_feed_jobs
-        old = datetime.now(timezone.utc) - timedelta(days=31)
-        live, unknown, missing = 'jobright:1', 'jobright:2', 'jobright:3'
+        live, unknown = 'jobright:1', 'jobright:2'
         with self.pipeline_calls() as calls:
             scan = watcher.discover.return_value
             scan.feed_present_ids = {'jobright': {'jobright:4'}}
             scan.jobright_checks = {live: 'live', unknown: 'unknown'}
             scan.workday_checked_at = datetime.now(timezone.utc)
             conn = calls.transaction.return_value.__enter__.return_value
-            conn.execute.side_effect = [
-                None, MagicMock(fetchone=lambda: ({'missing': dict.fromkeys(
-                    (live, unknown, missing), old.timestamp())},)),
-                [(job_id, old) for job_id in (live, unknown, missing)], None, None, None,
-            ]
+            conn.execute.return_value.fetchone.return_value = (True,)
             calls.feed.side_effect = close_missing
             self.assertEqual(pipeline.main(), 0)
-        closed, = [call.args[1][2] for call in conn.execute.call_args_list
-                   if 'set closed_at' in call.args[0]]
-        self.assertEqual(set(closed), {unknown, missing})
+        _, _, write = conn.execute.call_args_list
+        params = write.args[1]
+        self.assertEqual({i for i, flag in zip(params["ids"], params["live"]) if flag}, {live})
+        self.assertEqual(params["checked_at"], str(scan.workday_checked_at.timestamp()))
+        self.assertEqual(params["grace"], 30 * 86400)
 
     def test_jobright_closure_database_error_does_not_abort_upsert(self):
         with self.pipeline_calls() as calls, redirect_stderr(StringIO()) as stderr:
