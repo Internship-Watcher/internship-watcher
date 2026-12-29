@@ -68,7 +68,7 @@ New or changed company boards are seeded silently on their first successful fetc
 
 To find boards you don't track yet, `discover_boards.py` tries likely Greenhouse, Lever, and Ashby slugs for a list of company names (`--names file.txt`) or for the open Y Combinator list of companies that are hiring (`--yc --min-team 10`). It prints boards with matching internship postings for you to review and never edits `config.json`; verify each pick with `verify_boards.py --candidate ATS BOARD` before adding it. A board listed under `[NAME DIFFERS - check]` may belong to a different company with a similar name.
 
-Jobright closes a missing listing only after it remains absent for `jobright.missing_grace_days` (positive integer, default 30) between complete snapshots. Every configured repository must yield at least 100 distinct parseable rows; failed, empty, malformed, or smaller snapshots do not advance closure. Reappearance resets the timer. The rolling window can omit still-open jobs, so this is a conservative age-based approximation.
+Jobright can close a missing listing after `jobright.missing_grace_days` (positive integer, default 30) of absence across complete snapshots. A fresh laptop check that confirms the listing is live defers this closure, and a check that confirms removal can close it after one day of absence. Every configured repository must yield at least 100 distinct parseable rows; failed, empty, malformed, or smaller snapshots do not advance closure. Reappearance resets the timer.
 
 Wayve is fetched directly from its Ashby board. Postman is not configured as a direct board; it is included in the SimplifyJobs company filter and remains eligible for Jobright routing. Postman alerts depend on those feeds publishing matching jobs within the configured age window.
 
@@ -182,14 +182,11 @@ The verifier uses the same endpoints and feed-shape checks as the watcher, repor
 
 Run the tests with `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`. The pipeline workflow does not upload private state artifacts; jobs and the compact health summary are stored in Supabase. Do not assume the scheduled workflow runs exactly every ten minutes.
 
-Prioritized maintenance suggestions are in `avy_docs/IMPROVEMENTS.md` on the [`avy-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/avy-dev/avy_docs) (Avy's planning docs, not on main).
-
 ## Branches
 
 - `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` check).
 - Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
-- Planning and research docs live only on the owner's dev branch: `sai_docs/` on `sai-dev`, `avy_docs/` on `avy-dev`. `.gitignore` keeps every top-level `*_docs/` folder untracked, so they never reach `dev` or `main`; don't force-add them.
-- Docs on `dev`/`main` may only point to planning docs on the owner's dev branch (for example "`avy_docs/dbplan.md` on `avy-dev`"), not copy them.
+- Planning and research docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked; don't force-add them, and don't link to them from tracked docs.
 
 ## Troubleshooting
 

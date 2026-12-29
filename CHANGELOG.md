@@ -10,11 +10,16 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Added
 
+- Pipeline health tracks sustained empty job sources before filtering and records 24-hour open-job highs for each source group.
+- Discord `#alerts` reports company boards empty for 72 hours, SimplifyJobs or vanshb03 empty for 5 hours, and source groups whose open jobs fall by more than half from a 24-hour high of at least 50. A laptop outage pauses both new Workday checks.
+- Jobright's Product Management internship list. The site shows matching roles under PM.
 - SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
 - SmartRecruiters boards for AbbVie, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
 - `exclude_locations` now also lists Czechia, Bulgaria, Hungary, Portugal, Vietnam, Indonesia and Thailand. Locations that name a US state or the USA are still kept.
 - Migration `20261219000000_smartrecruiters_board_source.sql` gives SmartRecruiters postings direct-board priority in the feed snapshot. Apply it before or with this release.
 
+- 76 company boards with US tech internships the site was missing: Addepar, AiDash, Antares, Appian, Arcesium, Arista Networks, Astro Mechanica, Atalanta, Bedrock Robotics, Bestow, Biohub, Bobyard, Clera, Cowboy Space, Cypherpunk Technologies, Cyvl, Datacor, Dynamic Catholic, Ekimetrics, Engramme, Firework, Flagship Pioneering, Formlabs, FUTO, Geneva Trading, Genmd, Hasbro, HeartFlow, Heron Power, Human Computer Lab, InfiniteQuant, Integra FEC, Intuitive, Judi Health, Keenfinity, Kitware, Matic Robots, N1, Neptune Medical, Nexus One, OpenSesame, OpusClip, Overview Energy, Pangram Labs, Panther Life Sciences, Parallel, Parspec, Peak Energy, Plot Technologies, Pluralis Research, Powertown, Protagonist, Qumulo, Relling, Resultant, Resurgent Industries, Rhoda AI, RoboForce, Rosaic Labs, Seven Research, SingleStore, SiTime, Smartsheet, Solidigm, SoloPulse, Subtotal, Tacit, Talos, Tevora, Trace, Two Six Technologies, USAFacts, Voloridge Investment Management, Voyager Technologies, Western Digital and Workshop.
+- Workday boards for Leidos and Radiance Technologies, read by the laptop.
 - Company boards for Raft, Base Power, Emerson Collective, Quest Analytics, Trace3, Reflect Orbital, iCapital, QuEra Computing, Austin Sensing Company, Starfish Space, HP IQ, Xcimer Energy, Contoro Robotics and Kira (each has US tech internships missing from SimplifyJobs, vanshb03 and Jobright).
 
 - Company boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower and Tanium (each has US tech internships missing from all three feeds).
@@ -26,15 +31,40 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Changed
 
+- The feed groups repeated titles from the same company into one role, with a link and tracker actions for each opening. Openings in the same place collapse to the newest, and titles that differ only by Engineer/Engineering, Jr./Junior or Sr./Senior count as the same role. Counts, For You, and search watches use grouped roles.
+- The season filter also reads seasons written in job titles, so "Summer 2027" finds roles whose source has no season tag. Top companies, company links and counts treat names such as "Trimble" and "Trimble Inc." as one company, and titles no longer include "Job Details" page text.
+
+- The pipeline checks 24 company boards at once instead of 16, to offset the added boards.
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
 - Every Workday board now requires at least 24 hours of confirmed absence before closing a missing job, like other company boards. A Workday search that returns no jobs no longer counts as a complete scan, so an empty result closes a job only after a laptop detail check confirms removal.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
+- Block many more locations outside the US, including three-letter country codes such as `SGP`, and military-only SkillBridge postings. Roles that also list a US location stay. "NYC" and "SF" now count as US locations, so roles like "London, UK, NYC" are no longer dropped.
+
+### Removed
+
+- The unused Source Doctor workflow (`source-doctor.yml`). Nothing in this repository triggered it, and it was switched off; the legacy Discord bot repository keeps its own copy. Before this reaches `main`, remove its entry from the alert Worker’s live `TARGETS`, or the Worker will report a workflow it can’t check.
 
 ### Fixed
 
+- SmartRecruiters boards with changing page totals or fewer unique postings than reported no longer count as complete scans for closure.
+- SmartRecruiters posting IDs outside 1–32 ASCII digits are rejected as a board schema error before jobs reach the database.
+- A Workday job that moves to a new location stays visible when its old listing closes.
 - The same job listed by two sources with links that differ only by `www.` or an end slash now appears once. Links and saved jobs are unchanged.
+- Removed Deel’s Ashby board (`deel`), which has returned HTTP 404 since Dec 21, 2026; no replacement board was found.
+- Workday rate-limit handling and the Worker’s laptop-outage grouping match the URL host (`*.myworkdayjobs.com`) instead of a substring, so a lookalike URL is not treated as Workday.
+- Missing jobs on Workday boards with custom facets or searches require laptop detail confirmation before closing.
+- The laptop stops starting optional Workday and Jobright detail probes after 14 minutes of collection and publishes the results it has.
+- Apply `20261228000100_smartrecruiters_identities.sql` before releasing SmartRecruiters boards. It migrates existing feed copies and recommendation dismissals to the board identity while preserving jobs and tracker history.
+- The laptop warns and skips the affected detail checks when `.jobright_checks.json` or `.workday_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
+- Workday absence grace uses distinct laptop scan times. Capped listings, live detail checks, and sightings committed before a checkpoint failure reset pending absences. Empty laptop results count as capped even when older collectors marked them complete.
+- Jobright detail-closure errors allow the pipeline to continue only after the savepoint leaves the outer transaction active.
+- Browser search watches saved in v1.1.0 upgrade opening IDs to grouped role IDs on the first check that can resolve them.
+- Fresh Jobright checks that confirm a listing is live restart its 30-day absence wait.
+- A Workday board whose total grows while it is being read no longer counts as a complete scan for closure.
+- The laptop run fails visibly when its results are not saved, because a newer scan is stored or its clock is more than five minutes ahead.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
-- Jobright detail-closure database errors and Workday detail-candidate read errors no longer interrupt the rest of their respective runs.
+- Workday detail-candidate read errors no longer interrupt laptop collection. Invalid stored candidates are skipped with a warning while other checks continue.
+- The laptop handoff keeps the newest scan and treats a board as capped when its reported total exceeds the jobs supplied.
 - Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.
 - Exclude pharmacy intern and pharmacy grad intern listings while retaining technical roles in pharmacy.
 

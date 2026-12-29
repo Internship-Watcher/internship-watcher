@@ -7,7 +7,10 @@ import { publicFeed } from "@/lib/public-feed";
 import { createClient } from "@/lib/supabase/server";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
 import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
-import type { WatchHit } from "@/lib/watch-state";
+import { roleId } from "@/lib/feed-groups";
+import { identityFilters } from "@/lib/feed-tracking";
+import { cleanListing } from "@/lib/listing-text";
+import { isLegacyWatchId, WATCH_ID_BATCH_SIZE, type WatchHit } from "@/lib/watch-state";
 
 // New watches treat the last few minutes as baseline: those matches are returned and marked seen,
 // while jobs first seen in that span but still absent from the cached snapshot can alert later.
@@ -15,6 +18,37 @@ const BASELINE_MS = 15 * 60_000;
 const headers = { "Cache-Control": "private, no-store" };
 // The poll runs about once a minute per open tab; this leaves room for several tabs.
 const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
+
+// Resolve browser-local v1.1.0 watch state before requesting grouped results.
+export async function POST(request: NextRequest) {
+  const limited = rejectIfLimited(limiter, request);
+  if (limited) return limited;
+  const ids: unknown = await request.json().catch(() => null);
+  if (!Array.isArray(ids) || ids.length > WATCH_ID_BATCH_SIZE ||
+    !ids.every(id => typeof id === "string" && id.length <= 512 && isLegacyWatchId(id))) {
+    return new Response(null, { status: 400, headers });
+  }
+  try {
+    const wanted = new Set(ids);
+    const snapshot = await publicFeed();
+    const aliases: [string, string][] = [];
+    for (const job of snapshot.jobs) {
+      if (wanted.delete(job.id)) aliases.push([job.id, roleId(job)]);
+    }
+    if (wanted.size) {
+      // A closed or superseded opening can be absent from the public feed view.
+      const db = await createClient();
+      for (const filter of identityFilters([...wanted])) {
+        const { data, error } = await db.from("jobs").select("id,company,title").filter("id", "in", `(${filter})`);
+        if (error) throw error;
+        for (const job of data) aliases.push([job.id, roleId(cleanListing({ ...job, terms: null }))]);
+      }
+    }
+    return Response.json(aliases, { headers });
+  } catch {
+    return new Response(null, { status: 503, headers });
+  }
+}
 
 /**
  * Lightweight poll for the saved search watch: GET /api/feed/watch?<feed filters>[&since=<unix ms>].
@@ -58,11 +92,10 @@ export async function GET(request: NextRequest) {
     ]);
     // Without the posting index nothing can be judged; 503 keeps the client from recording a check.
     if (signals && !feedIndex?.index) return new Response(null, { status: 503, headers });
-    const recent = snapshot.jobs.filter(job => Date.parse(job.first_seen) >= since);
-    const { jobs } = selectFeed(recent, filters, {
+    const { jobs } = selectFeed(snapshot.jobs, filters, {
       now, topCompanies: personal ?? snapshot.companies, closed: feedIndex?.closed, listings: feedIndex?.index?.jobs, lastVisit: null,
     });
-    const all: WatchHit[] = jobs.map(job => ({ id: job.id, company: job.company, title: job.title, firstSeen: job.first_seen }));
+    const all: WatchHit[] = jobs.map(job => ({ id: job.roleId, company: job.company, title: job.title, firstSeen: job.first_seen }));
     const { hits, more, tip } = pageWatchHits(all, since, cursor);
     const updated = signals ? feedIndex?.index?.updated ?? null : null;
     const late = updated === null ? [] : lateWatchHits(all, since, cursor, indexAt, updated);

@@ -421,6 +421,29 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue((self.root/'delivery_state.json').exists())
 
 
+class WorkdayHostCheckTests(unittest.TestCase):
+    """A Workday 429 is a skip only when the host really is Workday."""
+
+    def setUp(self):
+        watcher.SOURCE_HEALTH.clear()
+
+    @patch('watcher.time.sleep')
+    @patch('watcher.requests.post')
+    def test_workday_lookalike_url_is_not_treated_as_workday(self, post, sleep):
+        post.return_value = Mock(status_code=429, headers={'Retry-After': '0'})
+        url = 'https://evil.example/.myworkdayjobs.com/wday/cxs/x/y/jobs'
+        self.assertIsNone(watcher.fetch(url, post_json={}))
+        self.assertNotIn('skipped', watcher.SOURCE_HEALTH[url])
+
+    @patch('watcher.time.sleep')
+    @patch('watcher.requests.post')
+    def test_real_workday_host_429_is_a_skip(self, post, sleep):
+        post.return_value = Mock(status_code=429, headers={'Retry-After': '0'})
+        url = 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/careers/jobs'
+        self.assertIsNone(watcher.fetch(url, post_json={}))
+        self.assertTrue(watcher.SOURCE_HEALTH[url]['skipped'])
+
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -441,3 +464,40 @@ class FetchRetryAfterTest(unittest.TestCase):
         get.side_effect = [Mock(status_code=500, headers={}), Mock(status_code=200, headers={}, json=lambda: [1])]
         self.assertEqual(watcher.fetch('https://boards-api.example/y'), [1])
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [1])
+
+
+class LocationTrimTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = json.loads(Path('config.json').read_text())
+
+    def test_foreign_locations_and_codes(self):
+        for location in ('SGP - Woodlands', 'Hsinchu City', 'CH - Adliswil', 'Penang,MYS', 'MYS - Penang',
+                         'FI Tampere', 'Heredia, Heredia, Costa Rica', 'Belgrade', 'Dresden,DEU',
+                         'NLD - North Brabant - Eindhoven', '(CAN) SK REGINA 03076 WM SUPERCENTER',
+                         'Bucharest', 'Turkey, Istanbul, Bilisim Vadisi', 'Yokneam', 'Reykjavík',
+                         'Iasi Office', 'Guadalajara Office', 'Gift City', 'Cardiff, Wales', 'Basel'):
+            with self.subTest(location=location):
+                self.assertTrue(watcher.location_excluded(location, self.cfg['exclude_locations']))
+
+    def test_us_and_unknown_locations_stay(self):
+        for location in ('London, UK, Houston, TX', 'Canada, Santa Clara, CA, United States', 'Dublin, OH',
+                         'Vancouver, Washington, United States of America', 'Vancouver, Washington',
+                         'Malta, New York', 'Jamaica, New York', 'Athens, Georgia', 'Norway, Maine',
+                         'New Mexico', 'Albuquerque, New Mexico', 'Lebanon, NH', 'Peru, IN', 'Jordan, MN',
+                         'Georgia', 'Puerto Rico', 'New Jersey', 'New England', 'Seattle AND Boston',
+                         'Remote EST', 'AUS Office', 'you can work anywhere',
+                         '2 Locations', 'Hybrid', 'In-Office', '', 'unknown'):
+            with self.subTest(location=location):
+                self.assertFalse(watcher.location_excluded(location, self.cfg['exclude_locations']))
+
+    def test_us_city_abbreviations_keep_mixed_locations(self):
+        for location in ('London, UK, NYC', 'Dubai - United Arab Emirates, NYC', 'SF, Munich, Germany',
+                         'London, UK, Remote in India, SF, Jaipur, Rajasthan, India'):
+            with self.subTest(location=location):
+                self.assertFalse(watcher.location_excluded(location, self.cfg['exclude_locations']))
+
+    def test_state_name_must_follow_a_comma(self):
+        self.assertTrue(watcher.location_excluded('Tijuana, Baja California, Mexico', self.cfg['exclude_locations']))
+
+    def test_skillbridge_is_excluded(self):
+        self.assertFalse(watcher.matches('SkillBridge Software Intern', self.cfg['include_keywords'], self.cfg['exclude_keywords']))

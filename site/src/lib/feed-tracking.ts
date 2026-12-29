@@ -30,17 +30,21 @@ export async function fetchTracking(db: SupabaseClient<Database>, userId: string
 
   const groupByMember = new Map<string, string>();
   for (const group of groups) for (const member of group.member_identities) groupByMember.set(member, group.identity);
-  const results = await Promise.all(identityFilters([...groupByMember.keys()]).map((filter) =>
-    db.from("user_jobs").select("job_id,status,updated_at,jobs!inner(identity)")
-      .eq("user_id", userId).filter("jobs.identity", "in", `(${filter})`)
-  ));
-  for (const { data, error } of results) {
-    if (error) return { tracked, error };
-    for (const row of data) {
-      const key = groupByMember.get(row.jobs.identity);
-      if (!key) continue;
-      // A legacy user can have multiple histories. Never pick one to delete or overwrite.
-      tracked.set(key, tracked.has(key) ? "multiple" : { jobId: row.job_id, status: row.status, updatedAt: row.updated_at });
+  const filters = identityFilters([...groupByMember.keys()]);
+  const concurrency = 4;
+  for (let i = 0; i < filters.length; i += concurrency) {
+    const results = await Promise.all(filters.slice(i, i + concurrency).map((filter) =>
+      db.from("user_jobs").select("job_id,status,updated_at,jobs!inner(identity)")
+        .eq("user_id", userId).filter("jobs.identity", "in", `(${filter})`)
+    ));
+    for (const { data, error } of results) {
+      if (error) return { tracked, error };
+      for (const row of data) {
+        const key = groupByMember.get(row.jobs.identity);
+        if (!key) continue;
+        // A legacy user can have multiple histories. Never pick one to delete or overwrite.
+        tracked.set(key, tracked.has(key) ? "multiple" : { jobId: row.job_id, status: row.status, updatedAt: row.updated_at });
+      }
     }
   }
   return { tracked, error: null };
