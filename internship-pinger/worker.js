@@ -8,7 +8,7 @@ const WORKFLOW = "watch.yml";
 const DEFAULT_TARGETS = [
   `${DEFAULT_REPO}:pipeline.yml`, `${DEFAULT_REPO}:postings.yml`,
   "avyukthNarra/internship-watcher-discord:watch.yml",
-  `${DEFAULT_REPO}:website.yml`, `${DEFAULT_REPO}:test.yml`, `${DEFAULT_REPO}:source-doctor.yml`,
+  `${DEFAULT_REPO}:website.yml`, `${DEFAULT_REPO}:test.yml`,
 ];
 const TARGET_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*:[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml$/;
 const HOUR = 60 * MINUTE;
