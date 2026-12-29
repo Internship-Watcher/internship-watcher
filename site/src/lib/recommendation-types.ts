@@ -10,4 +10,5 @@ export type Profile = {
   tracked: Set<string>;
   saved: { title: string; category: string | null }[];
 };
-export type PickedRole = { job: Candidate; reasons: string[] };
+/** `openings` is set for grouped roles: the ones that fit the profile, plus any already tracked. */
+export type PickedRole = { job: Candidate; reasons: string[]; openings?: Candidate[] };

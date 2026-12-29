@@ -13,7 +13,7 @@ export async function shortlist(filters: FeedFilters, ctx: FeedContext, profile:
   const { jobs } = selectFeed(snapshot.jobs, filters, { ...ctx, lastVisit: null });
   const groups = new Map(jobs.map(group => [group.roleId, group]));
   const ranked = rankRecommendations(jobs.flatMap(group => group.openings), profile, ctx.now, groups)
-    .map(({ job, reasons }) => ({ job, reasons, group: groups.get(roleId(job))! }));
+    .map(({ job, reasons, openings }) => ({ job, reasons, group: { ...groups.get(roleId(job))!, openings: openings! } }));
   const tracking = await fetchTracking(db, userId, ranked.flatMap(({ group }) => group.openings));
   return ranked.map(({ job, group, reasons }) => ({
     ...roleRow(group, job, ctx, tracking, 0),
