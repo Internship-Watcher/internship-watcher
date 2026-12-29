@@ -10,7 +10,7 @@ export async function heartbeat(url, state, reason = "") {
       fetch(`${url.replace(/\/+$/, "")}${state === "success" ? "" : `/${state}`}`, {
         method: state === "fail" ? "POST" : "GET",
         ...(state === "fail" ? { body: reason } : {}),
-        signal: controller.signal,
+        signal: controller.signal, redirect: "manual",
       }).then((response) => {
         if (!response.ok) console.log("heartbeat request failed");
       }),
