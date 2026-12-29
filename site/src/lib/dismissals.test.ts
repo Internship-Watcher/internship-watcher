@@ -2,7 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
-import { loadDismissals, setDismissed } from "./dismissals.ts";
+import { clearDismissals, loadDismissals, setDismissed } from "./dismissals.ts";
+
+test("unhide all deletes only this account's dismissals and reports failure", async () => {
+  const calls: [URL, RequestInit | undefined][] = [];
+  await clearDismissals(mock(async (url, init) => {
+    calls.push([new URL(String(url)), init]);
+    return new Response(null, { status: 204 });
+  }), "viewer");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0].pathname, "/rest/v1/recommendation_dismissals");
+  assert.equal(calls[0][1]?.method, "DELETE");
+  assert.equal(calls[0][0].search, "?user_id=eq.viewer");
+  const denied = mock(async () => Response.json({ code: "42501" }, { status: 403 }));
+  await assert.rejects(clearDismissals(denied, "viewer"));
+});
 
 function mock(fetch: typeof globalThis.fetch) {
   return createClient<Database>("https://example.test", "anon", {

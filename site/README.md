@@ -97,7 +97,7 @@ The first page and `GET /api/feed` use the same filters and order. Changing a fi
 
 Clicking a role opens a panel; the arrow beside it opens the original posting. The left and right arrow keys move between loaded roles, Escape closes the panel, and **Copy link** copies the original link.
 
-**Not interested** hides that job from **For you** for that account only. **Undo** brings back the last one while the feed stays open. Latest and the tracker don't change.
+**Not interested** hides that job from **For you** for that account only. **Undo** brings back the last one while the feed stays open. Latest and the tracker don't change. **Settings → Hidden roles** lists these and can unhide them. Settings can also disconnect Discord (if Google can still sign you in) and delete the account; deleting needs `SUPABASE_SERVICE_ROLE_KEY` on the server.
 
 Descriptions load only when someone opens a role. The server first checks that the role is in our feed, then reads it from:
 

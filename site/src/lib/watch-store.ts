@@ -40,6 +40,12 @@ export function writeWatch(account: string | null, watch: Watch | null) {
   window.dispatchEvent(new Event(EVENT));
 }
 
+/** Removes everything this browser holds about one account's watch. */
+export function clearWatch(account: string) {
+  writeWatch(account, null);
+  try { localStorage.removeItem(watchKey(account) + ":polled"); } catch { /* ignore */ }
+}
+
 /** Notifies on changes from this tab (custom event) and other tabs (storage event). */
 export function subscribeWatch(callback: () => void) {
   window.addEventListener(EVENT, callback);

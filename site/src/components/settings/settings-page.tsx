@@ -2,9 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import type { User } from "@supabase/supabase-js";
 import { CATEGORIES } from "@/lib/classify";
-import { extractDiscordStatus } from "@/lib/discord-status";
 import { COMPANY_TIERS, type CompanyTier } from "@/lib/company-tiers";
+import type { HiddenRole } from "@/lib/hidden-roles-order";
+import { DeleteAccount } from "@/components/settings/delete-account";
+import { DiscordRow } from "@/components/settings/discord-row";
+import { HiddenRoles } from "@/components/settings/hidden-roles";
 import { createClient } from "@/lib/supabase/client";
 import { ChipInput } from "@/components/settings/chip-input";
 import { CompanyPresets } from "@/components/settings/company-presets";
@@ -23,8 +27,6 @@ type Preferences = {
 
 type Profile = {
   display_name: string | null;
-  notify_dm: boolean;
-  notify_email: boolean;
 };
 
 type Override = {
@@ -50,8 +52,6 @@ const emptyPrefs: Preferences = {
 
 const emptyProfile: Profile = {
   display_name: "",
-  notify_dm: false,
-  notify_email: false,
 };
 
 function clampFollowUpDays(value: number): number {
@@ -84,16 +84,15 @@ function StatusText({ state }: { state: SaveState }) {
   return <span className="st-save-status" aria-hidden="true" />;
 }
 
-export function SettingsPage({ userId, email }: { userId: string; email: string }) {
+type SettingsPageProps = { userId: string; email: string; hiddenRoles: HiddenRole[] | null };
+
+export function SettingsPage({ userId, email, hiddenRoles }: SettingsPageProps) {
   const [profile, setProfile] = useState<Profile>(emptyProfile);
   const [prefs, setPrefs] = useState<Preferences>(emptyPrefs);
   const [followUpText, setFollowUpText] = useState("14");
   const [defaults, setDefaults] = useState<string[]>([]);
   const [overrides, setOverrides] = useState<Override[]>([]);
-  const [discordStatus, setDiscordStatus] = useState<{ connected: boolean; label: string }>({
-    connected: false,
-    label: "",
-  });
+  const [authUser, setAuthUser] = useState<User | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -120,7 +119,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
         const [p, f, d, o, authRes] = await Promise.all([
           supabase
             .from("profiles")
-            .select("display_name,notify_dm,notify_email")
+            .select("display_name")
             .eq("user_id", userId)
             .single(),
           supabase
@@ -163,7 +162,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
         setFollowUpText(String(clampFollowUpDays(f.data.follow_up_days)));
         setDefaults((d.data ?? []).map((item) => item.name));
         setOverrides(o.data ?? []);
-        setDiscordStatus(extractDiscordStatus(authRes.data.user));
+        setAuthUser(authRes.data.user);
       } catch (err) {
         if (!active) return;
         console.error("Failed to load settings", err);
@@ -189,13 +188,12 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
 
     profileTimerRef.current = setTimeout(async () => {
+      profileTimerRef.current = null;
       try {
         const { data, error } = await createClient()
           .from("profiles")
           .update({
             display_name: nextProfile.display_name?.trim() ? nextProfile.display_name : null,
-            notify_dm: nextProfile.notify_dm,
-            notify_email: nextProfile.notify_email,
           })
           .eq("user_id", userId)
           .select("user_id");
@@ -227,6 +225,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     };
 
     prefsTimerRef.current = setTimeout(async () => {
+      prefsTimerRef.current = null;
       try {
         const { data, error } = await createClient()
           .from("user_preferences")
@@ -269,16 +268,17 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     updatePrefs({ categories: next });
   }
 
-  async function connectDiscord() {
-    setAccountError("");
-    const { error } = await createClient().auth.linkIdentity({
-      provider: "discord",
-      options: { redirectTo: `${window.location.origin}/auth/callback?next=/settings` },
-    });
-    if (error) {
-      console.error("Failed to link Discord", error);
-      setAccountError("Couldn’t connect Discord right now. Please try again.");
-    }
+  function pauseSaves() {
+    const profilePending = profileTimerRef.current !== null;
+    const prefsPending = prefsTimerRef.current !== null;
+    if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
+    if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
+    profileTimerRef.current = null;
+    prefsTimerRef.current = null;
+    return () => {
+      if (profilePending) scheduleProfileSave(profileRef.current);
+      if (prefsPending) schedulePrefsSave(prefsRef.current);
+    };
   }
 
   async function signOut() {
@@ -627,41 +627,23 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
             />
           </div>
 
-          <div className="st-field">
-            <span className="st-label">Discord</span>
-            <div className="st-discord-row">
-              {discordStatus.connected ? (
-                <div className="st-discord-info">
-                  <span className="st-dot-ok" aria-hidden="true" />
-                  <span>{discordStatus.label}</span>
-                </div>
-              ) : (
-                <>
-                  <span className="muted" style={{ fontSize: 13 }}>
-                    Not connected
-                  </span>
-                  <button type="button" className="btn" onClick={() => void connectDiscord()}>
-                    Connect Discord
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+          <DiscordRow userId={userId} user={authUser} />
 
           <div className="st-switch-list">
-            <div className="st-switch-row">
+            <div className="st-switch-row" data-disabled="true">
               <div className="st-switch-meta">
                 <label className="st-switch-label" htmlFor="st-notify-dm">
                   Discord DMs for new roles at your companies
                 </label>
+                <span className="st-switch-hint">Coming soon</span>
               </div>
               <button
                 id="st-notify-dm"
                 type="button"
                 role="switch"
-                aria-checked={profile.notify_dm}
+                aria-checked={false}
+                disabled
                 className="st-switch"
-                onClick={() => updateProfile({ notify_dm: !profile.notify_dm })}
               >
                 <span className="st-switch-thumb" aria-hidden="true" />
               </button>
@@ -857,6 +839,12 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
             onReset={handleResetCompanies}
           />
         </section>
+
+        {/* 4. Hidden roles */}
+        <HiddenRoles userId={userId} initialRoles={hiddenRoles} />
+
+        {/* 5. Delete account */}
+        <DeleteAccount userId={userId} pauseSaves={pauseSaves} />
       </div>
     </div>
   );

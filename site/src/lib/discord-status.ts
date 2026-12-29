@@ -1,5 +1,11 @@
 type Identity = { provider?: string; identity_data?: Record<string, unknown> };
 
+/** The site signs people in with Discord or Google only, so without Google, Discord is the only way in. */
+export function findDiscordUnlink<T extends Identity>(identities: T[]) {
+  const identity = identities.find((id) => id.provider === "discord") ?? null;
+  return { identity, soleSignIn: identity !== null && !identities.some((id) => id.provider === "google") };
+}
+
 export function extractDiscordStatus(account: { identities?: Identity[] } | null) {
   const discord = account?.identities?.find((id) => id.provider === "discord");
   if (!discord) {
