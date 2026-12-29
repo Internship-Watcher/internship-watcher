@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+import re
+import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -14,8 +16,9 @@ from pathlib import Path
 import watcher
 from job_feeds import board_url, company_board
 from project_config import validate_config
-from workday_results import (MAX_RESULTS_BYTES, MAX_DETAIL_CHECKS, detail_path,
-                            read_check_candidates_db, validate_results, write_results_db)
+from workday_results import (JOBRIGHT_ID, MAX_RESULTS_BYTES, MAX_DETAIL_CHECKS,
+                            detail_path, read_check_candidates_db,
+                            read_jobright_check_candidates_db, validate_results, write_results_db)
 
 LAPTOP_MAX_PAGES = 5
 DEFAULT_WORKERS = 3
@@ -23,8 +26,14 @@ MAX_WORKERS = 4
 BACKOFF_INITIAL = 30 * 60
 BACKOFF_MAX = 6 * 3600
 CHECK_PATH = watcher.ROOT / "laptop" / ".workday_checks.json"
+JOBRIGHT_CHECK_PATH = watcher.ROOT / "laptop" / ".jobright_checks.json"
 DETAIL_DELAY = 1
 BACKOFF_PATH = watcher.ROOT / "laptop" / ".workday_backoff.json"
+JOBRIGHT_DETAIL = re.compile(
+    r'<script\s+id="jobright-helper-job-detail-info"\s+type="application/json"[^>]*>(.*?)</script>',
+    re.DOTALL,
+)
+CHALLENGE_PAGE = re.compile(r'<title>\s*(?:Just a moment|Access Denied)|/cdn-cgi/challenge-platform', re.I)
 
 
 def load_backoff(path):
@@ -39,6 +48,57 @@ def load_backoff(path):
     return data
 
 
+def warn_bad_check_state(path, source):
+    print(f'[warn] Could not read valid {Path(path).name} state. Skipping {source} detail checks.',
+          file=sys.stderr)
+
+
+def load_jobright_state(path):
+    try:
+        state = load_backoff(path)
+        checked = state.get('checked', [])
+        if not isinstance(checked, list) or any(
+            not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id) for job_id in checked
+        ):
+            raise ValueError('Invalid Jobright check history')
+        return state
+    except (OSError, ValueError, RecursionError):
+        warn_bad_check_state(path, 'Jobright')
+        return None
+
+
+def load_workday_cursor(path):
+    try:
+        state = json.loads(Path(path).read_text(encoding='utf-8'))
+        cursor = state.get('cursor') if isinstance(state, dict) else None
+        if not isinstance(cursor, str) or '\0' in cursor:
+            raise ValueError('Invalid detail-check cursor')
+        cursor.encode('utf-8')  # a lone surrogate would fail later, in the database query
+        if cursor:
+            # The cursor is a database sort key, including for skipped candidates.
+            ats, board, path = cursor.split(':', 2)
+            if ats != 'workday' or len(board.split('/')) != 3 or not path.startswith('/job/'):
+                raise ValueError('Invalid detail-check cursor')
+        return cursor
+    except FileNotFoundError:
+        return ''
+    except (OSError, ValueError, RecursionError):
+        warn_bad_check_state(path, 'Workday')
+        return None
+
+
+def retry_after(response):
+    retry = response.headers.get('Retry-After', '0')
+    try:
+        delay = float(retry)
+    except (TypeError, ValueError):
+        try:
+            delay = parsedate_to_datetime(retry).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            delay = 0
+    return time.time() + min(max(0, delay), BACKOFF_MAX)
+
+
 def _fetch_board(company, blocked):
     """Fetch one board unless another worker already hit a Workday block."""
     board = company_board(company)
@@ -47,14 +107,21 @@ def _fetch_board(company, blocked):
     url = board_url('workday', board)
     watcher.SOURCE_HEALTH.pop(url, None)
     try:
-        jobs = watcher.fetch_workday(board, max_pages=company.get('max_pages', LAPTOP_MAX_PAGES), page_delay=1)
+        jobs = watcher.fetch_workday(board, max_pages=company.get('max_pages', LAPTOP_MAX_PAGES),
+                                     page_delay=1, workday_facets=company.get('workday_facets'),
+                                     workday_searches=company.get('workday_searches'))
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         return board, {'ok': False, 'error': type(exc).__name__, 'jobs': []}, {}
     record = dict(watcher.SOURCE_HEALTH.get(url, {}))
     ok = bool(record.get('ok'))
     if record.get('skipped'):
         blocked.set()
-    return board, {'ok': ok, 'error': None if ok else str(record.get('error', 'Request failed')), 'jobs': jobs if ok else [], 'truncated': bool(record.get('truncated'))}, record
+    result = {'ok': ok, 'error': None if ok else str(record.get('error', 'Request failed')),
+              'jobs': jobs if ok else [], 'truncated': bool(record.get('truncated'))}
+    # Distinguish an empty search from raw results the parser could not use.
+    if ok and not jobs and 'raw_postings' in record:
+        result['total'] = record['raw_postings']
+    return board, result, record
 
 
 def probe_job(board, job_id):
@@ -71,15 +138,7 @@ def probe_job(board, job_id):
                                         timeout=10, allow_redirects=False)
         content_type = response.headers.get('Content-Type', '').lower()
         if response.status_code == 429 or 'html' in content_type:
-            retry = response.headers.get('Retry-After', '0')
-            try:
-                delay = float(retry)
-            except (TypeError, ValueError):
-                try:
-                    delay = parsedate_to_datetime(retry).timestamp() - time.time()
-                except (TypeError, ValueError, OverflowError):
-                    delay = 0
-            return 'unknown', time.time() + min(max(0, delay), BACKOFF_MAX)
+            return 'unknown', retry_after(response)
         if 'application/json' not in content_type:
             return 'unknown', None
         body = response.json()
@@ -96,23 +155,84 @@ def probe_job(board, job_id):
     return 'unknown', None
 
 
-def check_missing(boards, database_url, check_path, dry_run, blocked):
-    capped = [board for board, result in boards.items() if result['ok'] and result['truncated']]
-    if not capped or blocked.is_set():
-        return 0
+def probe_jobright(job_id):
+    """Use the embedded boolean for the requested job on the canonical page."""
+    if not JOBRIGHT_ID.fullmatch(job_id):
+        return 'unknown', None
+    public_id = job_id.split(':', 1)[1]
     try:
-        cursor = json.loads(Path(check_path).read_text(encoding='utf-8'))['cursor']
-        if not isinstance(cursor, str):
-            raise ValueError('Invalid detail-check cursor')
-    except FileNotFoundError:
-        cursor = ''
+        response = watcher.requests.get(f'https://jobright.ai/jobs/info/{public_id}',
+                                        headers=watcher.HEADERS, timeout=10, allow_redirects=False)
+        if (response.status_code in (403, 429) or response.headers.get('cf-mitigated') == 'challenge'
+                or CHALLENGE_PAGE.search(response.text)):
+            return 'unknown', max(time.time() + BACKOFF_INITIAL, retry_after(response))
+        if response.status_code == 200 and (match := JOBRIGHT_DETAIL.search(response.text)):
+            body = json.loads(match[1])
+            job = body.get('jobResult') if isinstance(body, dict) else None
+            if isinstance(job, dict) and job.get('jobId') == public_id and type(job.get('isDeleted')) is bool:
+                return ('removed' if job['isDeleted'] else 'live'), None
+    except (watcher.requests.RequestException, ValueError):
+        pass
+    return 'unknown', None
+
+
+def check_jobright(database_url, state, *, deadline=float('inf')):
+    if time.monotonic() >= deadline or time.time() < state['retry_at']:
+        return {}
+    checked = state.setdefault('checked', [])
+    candidates = read_jobright_check_candidates_db(database_url, checked)
+    if candidates == [] and checked:
+        checked.clear()  # the next pass can revisit live or inconclusive jobs
+        candidates = read_jobright_check_candidates_db(database_url, checked)
+    if candidates is None:
+        return {}
+    checks = {}
+    for job_id in candidates:
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(DETAIL_DELAY)
+        if time.monotonic() >= deadline:
+            break
+        status, retry = probe_jobright(job_id)
+        checks[job_id] = status
+        if retry is not None:
+            state['retry_at'] = retry
+            print('Jobright detail checks paused after a challenge or rate limit')
+            break
+        checked.append(job_id)
+    return checks
+
+
+def check_missing(boards, database_url, check_path, dry_run, blocked, *, deadline=float('inf')):
+    capped = [board for board, result in boards.items() if result['ok'] and result['truncated']]
+    if not capped or blocked.is_set() or time.monotonic() >= deadline:
+        return 0
+    cursor = load_workday_cursor(check_path)
+    if cursor is None:
+        return 0
     seen = {job['id'] for result in boards.values() for job in result['jobs']}
-    candidates = read_check_candidates_db(database_url, capped, seen, cursor)
+    from psycopg import Error  # only the database path needs it
+
+    try:
+        candidates = read_check_candidates_db(database_url, capped, seen, cursor)
+    except Error as exc:
+        print(f'Workday detail checks unknown: {type(exc).__name__}')
+        return 0
     retry_at = 0
     for board, job_id in candidates[:MAX_DETAIL_CHECKS]:
         if board not in capped or job_id in seen:
             continue
+        if time.monotonic() >= deadline:
+            break
+        try:
+            detail_path(board, job_id)
+        except ValueError as exc:
+            print(f'[warn] Skipping invalid Workday detail candidate for {board}: {exc}', file=sys.stderr)
+            cursor = job_id
+            continue
         time.sleep(DETAIL_DELAY)  # serial probes, including a gap after board fetching
+        if time.monotonic() >= deadline:
+            break
         status, retry = probe_job(board, job_id)
         boards[board].setdefault('checks', {})[job_id] = status
         cursor = job_id
@@ -130,10 +250,11 @@ def check_missing(boards, database_url, check_path, dry_run, blocked):
 
 
 def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT_WORKERS,
-            database_url=None, check_path=CHECK_PATH):
+            database_url=None, check_path=CHECK_PATH, jobright_state=None):
     """Fetch every Workday board. Different companies run on up to `workers`
     threads (each board still pages sequentially with a 1s gap); use 1 to keep
     the laptop quiet, for example while gaming."""
+    detail_deadline = time.monotonic() + 14 * 60  # reserve time to publish before the laptop task limit
     companies = [c for c in config['companies'] if c['ats'] == 'workday']
     state = load_backoff(backoff_path)
     if time.time() < state['retry_at']:
@@ -152,7 +273,9 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
             board, result, record = future.result()
             results[board] = (result, record)
     boards = {company_board(c): results[company_board(c)][0] for c in companies}
-    detail_retry = check_missing(boards, database_url, check_path, dry_run, blocked) if database_url else 0
+    detail_retry = 0
+    if database_url:
+        detail_retry = check_missing(boards, database_url, check_path, dry_run, blocked, deadline=detail_deadline)
     if blocked.is_set():
         retry_after = max((record.get('retry_at', 0) for _, record in results.values()), default=0)
         blocks = state['blocks'] + 1
@@ -164,6 +287,10 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
     elif all(result['ok'] for result in boards.values()) and state['blocks'] and not dry_run:
         atomic_write(backoff_path, {'blocks': 0, 'retry_at': 0})
     data = {'schema': 1, 'fetched_at': fetched_at, 'boards': boards}
+    if database_url and jobright_state is not None and config.get('jobright', {}).get('enabled'):
+        checks = check_jobright(database_url, jobright_state, deadline=detail_deadline)
+        if checks:
+            data['jobright_checks'] = checks
     validate_results(data, [company_board(c) for c in companies])
     return data
 
@@ -200,8 +327,11 @@ def main(argv=None):
         parser.error('--db needs the WORKDAY_DATABASE_URL environment variable')
     config = json.loads(watcher.CONFIG_PATH.read_text(encoding='utf-8'))
     validate_config(config)
+    jobright_state = None
+    if args.db and config.get('jobright', {}).get('enabled'):
+        jobright_state = load_jobright_state(JOBRIGHT_CHECK_PATH)
     data = collect(config, dry_run=args.dry_run, workers=args.workers,
-                   database_url=os.environ['WORKDAY_DATABASE_URL'] if args.db else None)
+                   database_url=os.environ['WORKDAY_DATABASE_URL'] if args.db else None, jobright_state=jobright_state)
     if data is None:
         return 0
     if args.dry_run:
@@ -211,6 +341,8 @@ def main(argv=None):
             atomic_write(args.out, data)
         if args.db:
             write_results_db(os.environ['WORKDAY_DATABASE_URL'], data)
+            if jobright_state is not None and 'jobright_checks' in data:
+                atomic_write(JOBRIGHT_CHECK_PATH, jobright_state)
             print('Wrote Workday results to Supabase')
     return 0
 

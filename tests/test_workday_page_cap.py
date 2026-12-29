@@ -11,7 +11,7 @@ import workday_results
 
 BOARD = 'nvidia/NVIDIAExternalCareerSite/wd5'
 COMPANY = {'name': 'NVIDIA', 'ats': 'workday', 'tenant': 'nvidia',
-           'site': 'NVIDIAExternalCareerSite', 'host': 'wd5', 'max_pages': 1}
+           'site': 'NVIDIAExternalCareerSite', 'host': 'wd5'}
 CFG = {'companies': [COMPANY], 'simplify': {'enabled': False},
        'vanshb03': {'enabled': False}, 'jobright': {'enabled': False}}
 
@@ -24,9 +24,11 @@ class WorkdayPageCapTests(unittest.TestCase):
         watcher.WORKDAY_RESULTS_LOADER = None
 
     def test_capped_board_keeps_previously_open_job_in_both_paths(self):
+        facets = {'workerSubType': ['intern']}
         postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
                     for i in range(41)]
         def response(*args, **kwargs):
+            self.assertEqual(kwargs['json']['appliedFacets'], facets)
             offset = kwargs['json']['offset']
             return Mock(status_code=200, headers={}, json=lambda: {'total': 41, 'jobPostings': postings[offset:offset + 20]})
         past_cap = f'workday:{BOARD}:/job/A/40'
@@ -34,7 +36,8 @@ class WorkdayPageCapTests(unittest.TestCase):
             with self.subTest(laptop=laptop):
                 watcher.SOURCE_HEALTH.clear()
                 watcher.WORKDAY_RESULTS_LOADER = None
-                cfg = {**CFG, **({'workday_source': 'laptop'} if laptop else {})}
+                cfg = {**CFG, 'companies': [{**COMPANY, 'max_pages': 1, 'workday_facets': facets}],
+                       **({'workday_source': 'laptop'} if laptop else {})}
                 if laptop:
                     with patch.object(watcher.requests, 'post', side_effect=response):
                         data = workday_fetch.collect(cfg, dry_run=True)
@@ -45,7 +48,7 @@ class WorkdayPageCapTests(unittest.TestCase):
                 def upsert(jobs, now, *, conn):
                     open_ids.update(job['id'] for job in jobs)
                     return set()
-                def close(sources, seen, now):
+                def close(sources, seen, now, **kwargs):
                     if f'workday:{BOARD}' in sources:
                         open_ids.intersection_update(seen)
                 with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
@@ -61,7 +64,7 @@ class WorkdayPageCapTests(unittest.TestCase):
                      patch.object(watcher.requests, 'post', side_effect=response) as post, \
                      patch.object(watcher.time, 'sleep'):
                     self.assertEqual(pipeline.main(), 0)
-                self.assertEqual(post.call_count, 0 if laptop else watcher.WORKDAY_MAX_PAGES)
+                self.assertEqual(post.call_count, 0 if laptop else 1)
                 self.assertTrue(save.call_args.args[0]['sources'][watcher.board_url('workday', BOARD)]['truncated'])
                 self.assertIn(f'workday:{BOARD}:/job/A/0', open_ids)
                 self.assertIn(past_cap, open_ids)
@@ -108,8 +111,38 @@ class WorkdayPageCapTests(unittest.TestCase):
                     pipeline.main()
                     self.assertNotIn(f'workday:{BOARD}', close.call_args.args[0])
 
+    def test_total_that_changes_between_pages(self):
+        postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
+                    for i in range(40)]
+        # Workday often reports 0 after the first page; only a higher total means missed jobs.
+        for later_total, truncated in ((41, True), (40, False), (0, False), (None, False)):
+            with self.subTest(later_total=later_total):
+                watcher.SOURCE_HEALTH.clear()
+                pages = [{'total': 40, 'jobPostings': postings[:20]},
+                         {'total': later_total, 'jobPostings': postings[20:]}]
+                with patch.object(watcher.requests, 'post', side_effect=[
+                        Mock(status_code=200, headers={}, json=lambda page=page: page) for page in pages]) as post, \
+                     patch.object(watcher.time, 'sleep'):
+                    self.assertEqual(len(watcher.fetch_workday(BOARD, max_pages=5)), 40)
+                # An extra request that fails would discard the jobs already read.
+                self.assertEqual(post.call_count, 2)
+                health = watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]
+                self.assertEqual(health.get('truncated', False), truncated)
+
+    def test_empty_legacy_laptop_result_is_capped(self):
+        for metadata in ({'truncated': False}, {'total': 0}):
+            with self.subTest(metadata=metadata):
+                result = {'ok': True, 'error': None, 'jobs': [], **metadata}
+                data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(),
+                        'boards': {BOARD: result}}
+                workday_results.validate_results(data, [BOARD])
+                with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', return_value=data):
+                    found = watcher.discover(CFG)
+                self.assertEqual(found.boards[f'workday:{BOARD}'], [])
+                self.assertTrue(watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]['truncated'])
+
     def test_complete_direct_board_allows_closure_and_persists_attempt(self):
-        response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [{'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}]})
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(CFG)), \
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
              patch.object(pipeline.state_db, 'save_health') as save, \
@@ -123,6 +156,74 @@ class WorkdayPageCapTests(unittest.TestCase):
         self.assertIn(f'workday:{BOARD}', close.call_args.args[0])
         self.assertIn('last_attempt', save.call_args.args[0]['sources'][watcher.board_url('workday', BOARD)])
 
+    def test_empty_faceted_board_is_never_eligible_for_closure(self):
+        cfg = {**CFG, 'companies': [{**COMPANY, 'workday_facets': {'workerSubType': ['intern']}}]}
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
+             patch.object(pipeline.state_db, 'load_health', return_value={}), \
+             patch.object(pipeline.state_db, 'save_health'), \
+             patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
+             patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
+             patch.object(pipeline.db, 'close_missing_jobs') as close, \
+             patch.object(watcher.requests, 'post', return_value=response):
+            self.assertEqual(pipeline.main(), 0)
+        self.assertEqual(close.call_args.args[0], set())
+
+    def test_laptop_and_pipeline_use_configured_search(self):
+        cfg = {**CFG, 'workday_source': 'laptop',
+               'companies': [{**COMPANY, 'workday_searches': [{'search_text': 'internship'}]}]}
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [{'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}]})
+        missing = f'workday:{BOARD}:/job/A/1'
+        with patch.object(watcher.requests, 'post', return_value=response) as post, \
+             patch.object(workday_fetch, 'read_check_candidates_db', return_value=[(BOARD, missing)]) as candidates, \
+             patch.object(workday_fetch, 'probe_job', return_value=('live', None)) as probe, \
+             patch.object(workday_fetch.time, 'sleep'):
+            data = workday_fetch.collect(cfg, dry_run=True, database_url='unused')
+        self.assertEqual(post.call_args.kwargs['json']['searchText'], 'internship')
+        self.assertTrue(data['boards'][BOARD]['truncated'])
+        self.assertEqual(candidates.call_args.args[1], [BOARD])
+        probe.assert_called_once_with(BOARD, missing)
+        self.assertEqual(data['boards'][BOARD]['checks'], {missing: 'live'})
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
+             patch.object(pipeline.state_db, 'load_health', return_value={}), \
+             patch.object(pipeline.state_db, 'save_health') as save, \
+             patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot'), \
+             patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
+             patch.object(pipeline.db, 'close_missing_jobs') as close, \
+             patch.object(workday_results, 'read_results_db', return_value=data), \
+             patch.object(pipeline, 'os', Mock(environ={'DATABASE_URL': 'unused'})):
+            self.assertEqual(pipeline.main(), 0)
+        self.assertEqual(close.call_args.args[0], set())
+        self.assertIn(missing, close.call_args.kwargs['workday_present_ids'])
+        health = save.call_args.args[0]
+        self.assertTrue(health['sources'][watcher.board_url('workday', BOARD)]['ok'])
+        self.assertEqual(health['failed_sources'], 0)
+
+    def test_complete_faceted_result_is_truncated_but_healthy(self):
+        cfg = {**CFG, 'companies': [{**COMPANY, 'workday_facets': {'workerSubType': ['intern']}}]}
+        posting = {'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [posting]})
+        with patch.object(watcher.requests, 'post', return_value=response):
+            found = watcher.discover(cfg)
+        record = watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]
+        self.assertTrue(record.get('truncated', False))
+        self.assertTrue(record['ok'])
+        self.assertEqual(len(found.boards[f'workday:{BOARD}']), 1)
+
+    def test_narrowed_board_ignores_complete_flag_from_older_laptop(self):
+        job = {'id': f'workday:{BOARD}:/job/A/0', 'title': 'Intern', 'location': '',
+               'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/0'}
+        data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(),
+                'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [job], 'truncated': False}}}
+        cfg = {**CFG, 'companies': [{**COMPANY, 'workday_searches': [{'search_text': 'internship'}]}]}
+        with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', return_value=data):
+            watcher.discover(cfg)
+        self.assertTrue(watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]['truncated'])
+
     def test_complete_run_after_capped_run_closes_missing_jobs(self):
         postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
                     for i in range(41)]
@@ -135,11 +236,15 @@ class WorkdayPageCapTests(unittest.TestCase):
                 run = [0]
                 def response(*args, **kwargs):
                     offset = kwargs['json']['offset']
-                    items = postings[offset:offset + 20] if run[0] == 0 else []
+                    items = postings[offset:offset + 20] if run[0] == 0 else postings[:1]
                     return Mock(status_code=200, headers={}, json=lambda: {
-                        'total': 41 if run[0] == 0 else 0, 'jobPostings': items})
+                        'total': 41 if run[0] == 0 else 1, 'jobPostings': items})
                 def load_results(url, boards):
-                    return {'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [],
+                    job = {'id': f'workday:{BOARD}:/job/A/0', 'title': 'Intern', 'location': 'USA',
+                           'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/0',
+                           'posted_date': None}
+                    return {'fetched_at': datetime.now(timezone.utc).isoformat(),
+                            'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [job],
                                                 'truncated': run[0] == 0}}}
                 def save_health(value):
                     state.clear()

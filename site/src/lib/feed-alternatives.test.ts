@@ -18,7 +18,8 @@ function job(id: string, hours: number, patch: Partial<Candidate> = {}): Candida
 test("empty search offers the shortest useful window and other degree without losing filters", () => {
   const jobs = [job("grad", 0, { title: "Software Intern PhD" }), job("closed", 2),
     job("unlisted", 3, { company: "Other" }), job("local", 4, { location: "Boston" }),
-    job("first", 25), job("boundary", 72), job("older", 73)];
+    job("first", 25), job("boundary", 72, { title: "Backend Software Intern" }),
+    job("older", 73, { title: "Frontend Software Intern" })];
   const { counts } = selectFeed(jobs, filters, context);
   const choices = feedAlternatives(counts, jobs, filters, context);
   assert.deepEqual(choices.map(c => c.count), [2, 1]);

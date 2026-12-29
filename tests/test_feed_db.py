@@ -12,17 +12,37 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 
 import db
 import pipeline
 import watcher
+import workday_results
 from job_utils import job_identity
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
 ROOT = Path(__file__).resolve().parents[1]
 BOARD_URL = "https://boards.greenhouse.io/acme/jobs/123"
+SMARTRECRUITERS_LINKS = (
+    ("https://jobs.smartrecruiters.com/AcmeLabs/744000104582860-software-engineering-intern?trid=simplify",
+     "smartrecruiters:acmelabs:744000104582860"),
+    ("http://SmartRecruiters.com:8080/AcmeLabs/744000104582860/#apply", "smartrecruiters:acmelabs:744000104582860"),
+    ("https://careers.smartrecruiters.com/Acme-Labs/000174-data-intern/", "smartrecruiters:acme-labs:000174"),
+    ("https://careers.smartrecruiters.com/Acme-Labs/000175-data-intern//", "smartrecruiters:acme-labs:000175"),
+    ("https://smartrecruiters.com.evil.test/AcmeLabs/123-engineer", None),
+    ("https://jobs.smartrecruiters.com/AcmeLabs/123/extra", None),
+    ("https://jobs.smartrecruiters.com/AcmeLabs/123abc/", None),
+)
+
+
+class SmartRecruitersIdentityTests(unittest.TestCase):
+    def test_public_links_share_the_board_identity(self):
+        for url, expected in SMARTRECRUITERS_LINKS:
+            with self.subTest(url=url):
+                actual = job_identity({"url": url})
+                self.assertEqual(actual if actual.startswith("smartrecruiters:") else None, expected)
 
 
 def main_feed_relation():
@@ -77,6 +97,83 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
+
+    def test_smartrecruiters_identity_migration_preserves_history_and_old_writers(self):
+        from job_utils import canonical_url
+
+        migration = (ROOT / "supabase/migrations/20261228000100_smartrecruiters_identities.sql").read_text()
+        user_id = "00000000-0000-4000-8000-000000000101"
+        def legacy(url):
+            # The old canonicalizer did not strip a SmartRecruiters posting's slug.
+            p = urlsplit(url)
+            return "url:" + urlunsplit(p._replace(netloc=p.netloc.lower()))
+
+        links = [(f"simplify:smart-{i}", legacy(url), url) for i, (url, _) in enumerate(SMARTRECRUITERS_LINKS)]
+        feed_id, old_identity, feed_url = links[0]
+        identity = job_identity({"url": feed_url})
+        direct = {**self.board_copy, "id": identity, "url": canonical_url(feed_url), "source": "smartrecruiters"}
+        greenhouse = {**self.feed_copy, "id": "simplify:greenhouse-query", "url": feed_url + "&gh_jid=401"}
+        db.upsert_jobs([direct, greenhouse], self.board_seen)
+        with db.connect() as conn:
+            conn.execute("drop trigger normalize_smartrecruiters_job_identity on public.jobs")
+            conn.execute("drop trigger normalize_smartrecruiters_dismissal on public.recommendation_dismissals")
+            conn.execute("insert into auth.users (id) values (%s)", (user_id,))
+            with conn.cursor() as cur:
+                cur.executemany("""insert into public.jobs
+                    (id, identity, url, source, company, title, location, first_seen, last_seen, closed_at)
+                    values (%s, %s, %s, 'simplify', 'Acme', 'SWE Intern', 'Remote', %s, %s, %s)""",
+                    [(*link, self.feed_seen, self.board_seen, self.board_seen if i == 2 else None)
+                     for i, link in enumerate(links)])
+                # Simulate two formerly separate dismissals for the same role.
+                cur.executemany("insert into public.recommendation_dismissals values (%s, %s)",
+                                [(user_id, old_identity), (user_id, identity), (user_id, links[2][1])])
+            conn.execute("""insert into public.user_jobs (user_id, job_id, notes)
+                            values (%s, %s, 'Keep my notes')""", (user_id, feed_id))
+            conn.execute("select public.refresh_feed_snapshot()")
+            self.assertEqual(conn.execute("select count(*) from public.feed_jobs where identity in (%s, %s)",
+                                          (old_identity, identity)).fetchone(), (2,))
+            # Measure the migration's actual UPDATE with data present, then roll back the measurement.
+            update = re.search(r"(?ms)^update public[.]jobs\b.*?;", migration)[0]
+            with conn.transaction(force_rollback=True):
+                plan = conn.execute("explain (analyze, buffers) " + update).fetchall()
+                print("\n".join(line for (line,) in plan))
+        for _ in range(2):
+            with db.connect() as conn:
+                conn.execute(migration)
+        with db.connect() as conn:
+            for i, (job_id, old, url) in enumerate(links):
+                with self.subTest(url=url):
+                    sql_identity, = conn.execute("select public.smartrecruiters_identity_from_legacy(%s)",
+                                                 (old,)).fetchone()
+                    python_identity = job_identity({"url": url})
+                    self.assertEqual(sql_identity, python_identity if python_identity.startswith("smartrecruiters:") else None)
+                    self.assertEqual(sql_identity, SMARTRECRUITERS_LINKS[i][1])
+                    self.assertEqual(conn.execute("""select identity, first_seen, last_seen, closed_at from public.jobs
+                                                    where id = %s""", (job_id,)).fetchone(),
+                                     (sql_identity or old, self.feed_seen, self.board_seen,
+                                      self.board_seen if i == 2 else None))
+            self.assertEqual(conn.execute("select identity from public.jobs where id = %s",
+                                          (greenhouse["id"],)).fetchone(), ("greenhouse:401",))
+            self.assertEqual(conn.execute("""select member_identities from public.feed_jobs
+                                            where identity = %s""", (identity,)).fetchone(), ([identity],))
+            self.assertEqual(conn.execute("select notes from public.user_jobs where job_id = %s",
+                                          (feed_id,)).fetchone(), ("Keep my notes",))
+            self.assertEqual(set(conn.execute("select identity from public.recommendation_dismissals")),
+                             {(identity,), (SMARTRECRUITERS_LINKS[2][1],)})
+            with patch.object(db, "job_identity", return_value=old_identity):
+                # Main's older INSERT ... ON CONFLICT must neither revert an existing
+                # row nor introduce a legacy identity on a newly discovered URL.
+                old_job = {**self.feed_copy, "id": feed_id, "url": feed_url}
+                db.upsert_jobs([old_job, {**old_job, "id": "simplify:old-writer"}],
+                               self.board_seen, conn=conn)
+            self.assertEqual(conn.execute("select count(*) from public.jobs where identity = %s",
+                                          (identity,)).fetchone(), (4,))
+            conn.execute("set local role authenticated")
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (user_id,))
+            conn.execute("""insert into public.recommendation_dismissals values (%s, %s)
+                            on conflict do nothing""", (user_id, links[1][1]))
+            self.assertEqual(set(conn.execute("select identity from public.recommendation_dismissals")),
+                             {(identity,), (SMARTRECRUITERS_LINKS[2][1],)})
 
     def test_active_old_job_uses_last_seen_and_preserves_first_seen(self):
         old = self.feed_seen - timedelta(days=46)
@@ -143,6 +240,137 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                                              where name = 'missing-feed:jobright'""").fetchone(), checkpoint)
             self.assertEqual(conn.execute("select id from public.feed_jobs where source = 'jobright'").fetchall(),
                              [(old["id"],)])
+
+    def test_jobright_closure_sql_error_preserves_upserts(self):
+        job = {**self.feed_copy, 'id': 'jobright:new', 'source': 'jobright'}
+        scan = watcher.DiscoveredJobs([job], {}, feed_present_ids={'jobright': {job['id']}})
+        scan.jobright_checks = {'jobright:old': 'removed'}
+        scan.workday_checked_at = datetime.now(timezone.utc)
+
+        def fail_in_sql(*args, conn, **kwargs):
+            conn.execute('select 1 / 0')
+
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value='{"companies":[]}'), \
+             patch.object(watcher, 'validate_config'), patch.object(watcher, 'discover', return_value=scan), \
+             patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(db, 'close_confirmed_jobright_jobs', side_effect=fail_in_sql), \
+             redirect_stderr(StringIO()):
+            self.assertEqual(pipeline.main(), 0)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute('select id from public.jobs where id = %s', (job['id'],)).fetchone(),
+                             (job['id'],))
+
+    def test_jobright_handoff_closes_only_removed_without_newer_sightings(self):
+        removed, live, unknown, present, newer = [f'jobright:{i}' for i in range(5)]
+        ids = [removed, live, unknown, present, newer]
+        db.upsert_jobs([{**self.feed_copy, 'id': job_id, 'source': 'jobright'} for job_id in ids],
+                       self.feed_seen)
+        checked_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        missing_since = (checked_at - timedelta(days=1)).timestamp()
+        with db.connect() as conn:
+            conn.execute('update public.jobs set last_seen = now() where id = %s', (newer,))
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values ('missing-feed:jobright', 'value', %s)""",
+                         (db.Jsonb({'missing': dict.fromkeys(ids, missing_since)}),))
+        config = '{"companies":[],"workday_source":"laptop","jobright":{"enabled":true,"repos":["Test"]},"simplify":{"enabled":false}}'
+        data = {'schema': 1, 'fetched_at': checked_at.isoformat(), 'boards': {},
+                'jobright_checks': {removed: 'removed', live: 'live', unknown: 'unknown',
+                                    present: 'removed', newer: 'removed'}}
+
+        def feed(cfg):
+            watcher.SOURCE_HEALTH['https://raw.githubusercontent.com/jobright-ai/Test/master/README.md'] = {'ok': complete}
+            return watcher.FeedJobs(present_ids={present} if complete else None)
+
+        self.addCleanup(setattr, watcher, 'WORKDAY_RESULTS_LOADER', watcher.WORKDAY_RESULTS_LOADER)
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=config), \
+             patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher, 'fetch_jobright', side_effect=feed), \
+             patch.object(db, 'close_confirmed_jobright_jobs', wraps=db.close_confirmed_jobright_jobs) as close, \
+             patch.object(workday_results, 'read_results_db',
+                          side_effect=lambda url, boards: workday_results.check_fresh(data, boards)):
+            complete = False
+            self.assertEqual(pipeline.main(), 0)
+            close.assert_not_called()
+            with db.connect() as conn:
+                self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'")),
+                                 dict.fromkeys(ids))
+            complete = True
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(close.call_args.args[3], checked_at)
+        with db.connect() as conn:
+            rows = dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'"))
+            checkpoint, = conn.execute("""select value from public.state_docs
+                                          where name = 'missing-feed:jobright'""").fetchone()
+        self.assertIsNotNone(rows.pop(removed))
+        self.assertEqual(rows, dict.fromkeys([live, unknown, present, newer]))
+        self.assertNotIn(present, checkpoint['missing'])
+
+    def test_jobright_detail_closure_requires_a_day_old_checkpoint_entry(self):
+        absent, recent, qualifying = 'jobright:ab', 'jobright:bc', 'jobright:cd'
+        ids = [absent, recent, qualifying]
+        db.upsert_jobs([{**self.feed_copy, 'id': job_id, 'source': 'jobright'} for job_id in ids],
+                       self.feed_seen)
+        now = datetime.now(timezone.utc)
+        with db.connect() as conn:
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values ('missing-feed:jobright', 'value', %s)""",
+                         (db.Jsonb({'missing': {
+                             recent: (now - timedelta(hours=23)).timestamp(),
+                             qualifying: (now - timedelta(hours=24)).timestamp(),
+                         }}),))
+            db.close_confirmed_jobright_jobs(dict.fromkeys(ids, 'removed'), set(), now,
+                                             now - timedelta(minutes=10), conn=conn)
+            rows = dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'"))
+        self.assertEqual(rows, {absent: None, recent: None, qualifying: now})
+
+    def test_live_jobright_check_restarts_the_absence_timer(self):
+        job_id, present = 'jobright:ab', 'jobright:bc'
+        now = datetime.now(timezone.utc)
+        old, checked_at = now - timedelta(days=31), now - timedelta(minutes=20)
+        db.upsert_jobs([{**self.feed_copy, 'id': i, 'source': 'jobright'} for i in (job_id, present)], old)
+        with db.connect() as conn:
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values ('missing-feed:jobright', 'value', %s)""",
+                         (db.Jsonb({'missing': {job_id: old.timestamp()}}),))
+        def closed():
+            with db.connect() as conn:
+                return conn.execute("select closed_at from public.jobs where id = %s", (job_id,)).fetchone()[0]
+        feed = {'jobright': {present}}
+        db.close_missing_feed_jobs(feed, now, jobright_live_ids={job_id}, jobright_checked_at=checked_at)
+        # The next laptop run checks other jobs, so this one has no fresh result.
+        db.close_missing_feed_jobs(feed, now + timedelta(minutes=30))
+        self.assertIsNone(closed())
+        db.close_missing_feed_jobs(feed, checked_at + timedelta(days=30, seconds=-1))
+        self.assertIsNone(closed())
+        db.close_missing_feed_jobs(feed, checked_at + timedelta(days=30))
+        self.assertIsNotNone(closed())
+
+    def test_fresh_live_jobright_check_prevents_thirty_day_closure(self):
+        live, unknown, missing, present = (f'jobright:{i}' for i in range(4))
+        old = self.feed_seen - timedelta(days=31)
+        db.upsert_jobs([{**self.feed_copy, 'id': job_id, 'source': 'jobright'}
+                        for job_id in (live, unknown, missing, present)], old)
+        with db.connect() as conn:
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values ('missing-feed:jobright', 'value', %s)""",
+                         (db.Jsonb({'missing': dict.fromkeys((live, unknown, missing), old.timestamp())}),))
+        cfg = '{"companies":[],"workday_source":"laptop","jobright":{"enabled":true,"repos":["Test"]},"simplify":{"enabled":false}}'
+        data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(),
+                'boards': {}, 'jobright_checks': {live: 'live', unknown: 'unknown'}}
+        def feed(cfg):
+            watcher.SOURCE_HEALTH['https://raw.githubusercontent.com/jobright-ai/Test/master/README.md'] = {'ok': True}
+            return watcher.FeedJobs(present_ids={present})
+
+        self.addCleanup(setattr, watcher, 'WORKDAY_RESULTS_LOADER', watcher.WORKDAY_RESULTS_LOADER)
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=cfg), \
+             patch.object(watcher, 'fetch_jobright', side_effect=feed), \
+             patch.object(workday_results, 'read_results_db',
+                          side_effect=lambda url, boards: workday_results.check_fresh(data, boards)):
+            self.assertEqual(pipeline.main(), 0)
+        with db.connect() as conn:
+            closed = {row[0] for row in conn.execute(
+                "select id from public.jobs where source = 'jobright' and closed_at is not null")}
+        self.assertEqual(closed, {unknown, missing})
 
     def test_expired_board_does_not_match_shortlink(self):
         for closed in (False, True):
@@ -336,6 +564,37 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         self.assertEqual(sorted(r[0] for r in rows), ["greenhouse:acme:789"])
         rows = self.anon_rows("select id from public.top_jobs(45, 24, 0, null, null, null, null)")
         self.assertEqual(sorted(r[0] for r in rows), ["greenhouse:acme:789"])
+
+    def test_job_that_moved_on_its_board_stays_visible(self):
+        # Workday puts the location in the link, so a moved job closes one row and opens another.
+        base = "https://acme.wd5.myworkdayjobs.com/Careers/job/"
+        moved = [{**self.board_copy, "id": f"workday:acme/Careers/wd5:/job/{place}/Engineer_123",
+                  "source": "workday", "title": "Engineer Intern", "url": f"{base}{place}/Engineer_123"}
+                 for place in ("USA", "Remote")]
+        self.assertEqual(job_identity(moved[0]), job_identity(moved[1]))
+        feed = {**self.feed_copy, "id": "simplify:moved", "title": "Engineer Intern", "url": moved[0]["url"]}
+        db.upsert_jobs([moved[0], feed], self.feed_seen)
+        db.upsert_jobs([moved[1]], self.board_seen)
+        query = f"select id from public.{main_feed_relation()} where title = 'Engineer Intern'"
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (moved[0]["id"],))
+        self.assertEqual(self.anon_rows(query), [(moved[1]["id"],)])
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (moved[1]["id"],))
+        self.assertEqual(self.anon_rows(query), [])
+
+    def test_outdated_open_listing_does_not_revive_a_job_closed_after_moving(self):
+        base = "https://acme.wd5.myworkdayjobs.com/Careers/job/"
+        old, new = [{**self.board_copy, "id": f"workday:acme/Careers/wd5:/job/{place}/Engineer_123",
+                     "source": "workday", "title": "Engineer Intern", "url": f"{base}{place}/Engineer_123"}
+                    for place in ("USA", "Remote")]
+        feed = {**self.feed_copy, "id": "simplify:moved", "title": "Engineer Intern", "url": old["url"]}
+        db.upsert_jobs([old], self.feed_seen)
+        db.upsert_jobs([new, feed], self.board_seen)
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (new["id"],))
+        self.assertEqual(self.anon_rows(
+            f"select id from public.{main_feed_relation()} where title = 'Engineer Intern'"), [])
 
     def test_closed_feed_copy_preserves_board_terms(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:

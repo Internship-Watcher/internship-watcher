@@ -9,6 +9,9 @@ RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
 MAX_FIELD_CHARS = 500
 MAX_DETAIL_CHECKS = 50
+MAX_JOBRIGHT_CHECKS = 8
+JOBRIGHT_ID = re.compile(r'jobright:[0-9a-f]+')
+FETCHED_AT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)')
 
 
 def detail_path(board, job_id):
@@ -34,17 +37,29 @@ class StaleResultsError(ValueError):
         super().__init__('Stale results')
 
 
-def validate_results(data, boards):
-    if not isinstance(data, dict) or set(data) != {'schema', 'fetched_at', 'boards'} or type(data['schema']) is not int or data['schema'] != 1:
-        raise ValueError('Invalid results envelope')
-    if not isinstance(data['fetched_at'], str):
+def parse_fetched_at(value):
+    """Accept the UTC ISO timestamp emitted by the laptop."""
+    if not isinstance(value, str) or not FETCHED_AT.fullmatch(value):
         raise ValueError('Invalid timestamp')
     try:
-        timestamp = datetime.fromisoformat(data['fetched_at'].replace('Z', '+00:00'))
-        if timestamp.utcoffset() is None or timestamp.utcoffset().total_seconds() != 0:
-            raise ValueError('Timestamp must be UTC')
-    except (ValueError, OverflowError):
+        return datetime.fromisoformat(value.replace('Z', '+00:00'))  # Z needs Python 3.11+
+    except ValueError:
         raise ValueError('Invalid timestamp') from None
+
+
+def validate_results(data, boards):
+    required = {'schema', 'fetched_at', 'boards'}
+    if (not isinstance(data, dict) or not required <= set(data)
+            or set(data) - required - {'jobright_checks'}
+            or type(data['schema']) is not int or data['schema'] != 1):
+        raise ValueError('Invalid results envelope')
+    jobright_checks = data.get('jobright_checks', {})
+    if (not isinstance(jobright_checks, dict) or len(jobright_checks) > MAX_JOBRIGHT_CHECKS
+            or any(not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id)
+                   or status not in ('removed', 'live', 'unknown')
+                   for job_id, status in jobright_checks.items())):
+        raise ValueError('Invalid Jobright checks')
+    timestamp = parse_fetched_at(data['fetched_at'])
     if not isinstance(data['boards'], dict):
         raise ValueError('Invalid boards')
     # Boards no longer in config (for example removed while the laptop still had the old
@@ -58,6 +73,8 @@ def validate_results(data, boards):
             raise ValueError('Invalid board result metadata')
         if (result['ok'] and result['error'] is not None) or (not result['ok'] and (not result['error'] or result['jobs'])):
             raise ValueError('Invalid board status')
+        if result['ok'] and result.get('total', 0) > len(result['jobs']):
+            result['truncated'] = True
         checks = result.get('checks', {})
         if (not isinstance(checks, dict) or
                 (checks and (not result['ok'] or result.get('truncated') is not True))):
@@ -122,12 +139,19 @@ def write_results_db(url, data):
     if len(raw) > MAX_RESULTS_BYTES:
         raise ValueError('Results too large')
     with _connect(url) as conn:
-        conn.execute(
-            """insert into public.workday_results (id, fetched_at, data) values (1, %s, %s)
+        saved = conn.execute(
+            """insert into public.workday_results (id, fetched_at, data)
+               select 1, %(fetched_at)s, %(data)s
+               where %(fetched_at)s::timestamptz <= now() + make_interval(secs => %(skew)s)
                on conflict (id) do update set fetched_at = excluded.fetched_at, data = excluded.data,
-                   updated_at = now()""",
-            (data['fetched_at'], Jsonb(data)),
-        )
+                   updated_at = now()
+               where public.workday_results.fetched_at < excluded.fetched_at
+                  -- A row dated in the future came from a wrong laptop clock.
+                  or public.workday_results.fetched_at > now() + make_interval(secs => %(skew)s)""",
+            {'fetched_at': data['fetched_at'], 'data': Jsonb(data), 'skew': CLOCK_SKEW},
+        ).rowcount
+    if saved == 0:
+        raise ValueError('Results not saved: a newer scan is stored, or this clock is over 5 minutes ahead')
 
 
 def read_check_candidates_db(url, boards, seen_ids, cursor=''):
@@ -145,8 +169,20 @@ def read_check_candidates_db(url, boards, seen_ids, cursor=''):
                order by (id <= %s), id limit %s""",
             (list(boards), list(seen_ids), cursor, MAX_DETAIL_CHECKS),
         ).fetchall()
-    for board, job_id in rows:
-        if board not in boards:
-            raise ValueError('Unexpected check board')
-        detail_path(board, job_id)
     return rows
+
+
+def read_jobright_check_candidates_db(url, checked):
+    from psycopg import Error
+
+    try:
+        with _connect(url) as conn:
+            rows = conn.execute(
+                """select id from public.jobright_check_candidates
+                   where not (id = any(%s::text[])) limit %s""",
+                (checked, MAX_JOBRIGHT_CHECKS),
+            ).fetchall()
+    except Error as exc:
+        print(f'Jobright detail checks unknown: {type(exc).__name__}')
+        return None
+    return [job_id for (job_id,) in rows]

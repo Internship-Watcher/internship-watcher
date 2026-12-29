@@ -4,6 +4,8 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+import psycopg
+
 import pipeline
 import watcher
 import db
@@ -219,6 +221,69 @@ class RawFeedPresenceTests(unittest.TestCase):
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
 
 class FeedSnapshotTests(unittest.TestCase):
+    def test_fresh_live_jobright_check_vetoes_absence_closure(self):
+        from datetime import datetime, timedelta, timezone
+
+        close_missing = db.close_missing_feed_jobs
+        old = datetime.now(timezone.utc) - timedelta(days=31)
+        live, unknown, missing = 'jobright:1', 'jobright:2', 'jobright:3'
+        with self.pipeline_calls() as calls:
+            scan = watcher.discover.return_value
+            scan.feed_present_ids = {'jobright': {'jobright:4'}}
+            scan.jobright_checks = {live: 'live', unknown: 'unknown'}
+            scan.workday_checked_at = datetime.now(timezone.utc)
+            conn = calls.transaction.return_value.__enter__.return_value
+            conn.execute.side_effect = [
+                None, MagicMock(fetchone=lambda: ({'missing': dict.fromkeys(
+                    (live, unknown, missing), old.timestamp())},)),
+                [(job_id, old) for job_id in (live, unknown, missing)], None, None, None,
+            ]
+            calls.feed.side_effect = close_missing
+            self.assertEqual(pipeline.main(), 0)
+        closed, = [call.args[1][2] for call in conn.execute.call_args_list
+                   if 'set closed_at' in call.args[0]]
+        self.assertEqual(set(closed), {unknown, missing})
+
+    def test_jobright_closure_database_error_does_not_abort_upsert(self):
+        with self.pipeline_calls() as calls, redirect_stderr(StringIO()) as stderr:
+            scan = watcher.discover.return_value
+            scan.feed_present_ids = {"jobright": set()}
+            scan.jobright_checks = {"jobright:abc": "removed"}
+            connection = calls.transaction.return_value.__enter__.return_value
+            connection.info.transaction_status = psycopg.pq.TransactionStatus.INTRANS
+            with patch.object(pipeline.db, "close_confirmed_jobright_jobs",
+                              side_effect=psycopg.errors.UndefinedTable("failed")):
+                self.assertEqual(pipeline.main(), 0)
+            calls.upsert.assert_called_once()
+            connection.transaction.assert_called_once()
+            self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+
+    def test_jobright_closure_error_that_aborts_the_transaction_fails_the_run(self):
+        # A failed SAVEPOINT or ROLLBACK TO leaves the outer transaction aborted;
+        # its COMMIT would silently roll back earlier closures, so fail instead.
+        with self.pipeline_calls() as calls, redirect_stderr(StringIO()):
+            scan = watcher.discover.return_value
+            scan.feed_present_ids = {"jobright": set()}
+            scan.jobright_checks = {"jobright:abc": "removed"}
+            connection = calls.transaction.return_value.__enter__.return_value
+            connection.info.transaction_status = psycopg.pq.TransactionStatus.INERROR
+            with patch.object(pipeline.db, "close_confirmed_jobright_jobs",
+                              side_effect=psycopg.OperationalError("savepoint failed")):
+                self.assertEqual(pipeline.main(), 1)
+            calls.upsert.assert_not_called()
+
+    def test_jobright_connection_with_unknown_status_fails_the_run(self):
+        with self.pipeline_calls() as calls, redirect_stderr(StringIO()):
+            scan = watcher.discover.return_value
+            scan.feed_present_ids = {"jobright": set()}
+            scan.jobright_checks = {"jobright:abc": "removed"}
+            connection = calls.transaction.return_value.__enter__.return_value
+            connection.info.transaction_status = psycopg.pq.TransactionStatus.UNKNOWN
+            with patch.object(pipeline.db, "close_confirmed_jobright_jobs",
+                              side_effect=psycopg.OperationalError("connection lost")):
+                self.assertEqual(pipeline.main(), 1)
+            calls.upsert.assert_not_called()
+
     def test_default_config_uses_30_day_dedup_window(self):
         from pathlib import Path
         self.assertEqual(json.loads(Path("config.json").read_text())["dedup_days"], 30)

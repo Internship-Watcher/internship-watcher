@@ -25,7 +25,7 @@ from email.mime.text import MIMEText
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -38,6 +38,7 @@ from project_config import (DEFAULT_DEDUP_DAYS, DEFAULT_DISCORD_LIMIT, DEFAULT_M
 from site_export import build_jobs_export
 from source_health import (SOURCE_ALERT_AFTER, build_health,
                            health_summary, health_exit_code)
+from workday_results import parse_fetched_at
 
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
@@ -99,13 +100,14 @@ def fetch(url, as_text=False, etag=None, track_etag=False, post_json=None, retri
     """GET with retries. With `etag`, sends If-None-Match and returns
     NOT_MODIFIED on HTTP 304. With `track_etag`, the response ETag is kept
     in the source record for the next run."""
-    previous = SOURCE_HEALTH.get(url, {})
+    previous = {key: value for key, value in SOURCE_HEALTH.get(url, {}).items()
+                if key not in ("raw_postings", "raw_scan_at")}
     headers = {**HEADERS, **({"If-None-Match": etag} if etag else {})}
     for attempt in range(retries):
         try:
             r = (requests.post(url, headers=headers, timeout=TIMEOUT, json=post_json)
                  if post_json is not None else requests.get(url, headers=headers, timeout=TIMEOUT))
-            is_workday = post_json is not None and ".myworkdayjobs.com/" in url
+            is_workday = post_json is not None and (urlparse(url).hostname or "").endswith(".myworkdayjobs.com")
             cloudflare = (is_workday and "cloudflare" in str(r.headers.get("Server", "")).lower()
                           and "html" in str(r.headers.get("Content-Type", "")).lower())
             if is_workday and (r.status_code == 429 or cloudflare):
@@ -163,24 +165,43 @@ def company_matches(company: str, keywords) -> bool:
     return any(re.search(rf"\b{re.escape(k.lower())}\b", c) for k in keywords)
 
 
-# "City, ST" with a US state code (no overlap with Canadian provinces), or an
-# explicit USA mention. The (?=\W|$) stops ", IN" from matching ", India".
+# "City, ST" with a US state code (no overlap with Canadian provinces), "City, State",
+# an explicit USA mention, or the city names SimplifyJobs shortens to "NYC" and "SF".
+# The (?=\W|$) stops ", IN" from matching ", India".
 _US_HINT = re.compile(
-    r"\b(?:usa|u\.s\.|united states)\b|,\s*(?:"
+    r"\b(?:usa|u\.s\.|united states|new mexico|nyc|sf)\b|,\s*(?:"
     r"AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|"
     r"MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|"
-    r"WA|WV|WI|WY|DC)(?=\W|$)", re.IGNORECASE)
+    r"WA|WV|WI|WY|DC|"
+    r"Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|"
+    r"Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|"
+    r"Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|"
+    r"New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|"
+    r"South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|"
+    r"Wisconsin|Wyoming)(?=\W|$)", re.IGNORECASE)
+# Uppercase country codes some Workday boards use ("SGP - Woodlands", "Penang,MYS").
+# Left out because US listings use them as words: AND, ARE, AUS (Austin), COL, EST, IND, MAR, PER.
+_FOREIGN_CODE = re.compile(
+    r"\b(?:CAN|MEX|BRA|ARG|CHL|CRI|GBR|IRL|FRA|DEU|NLD|BEL|LUX|CHE|AUT|ITA|ESP|PRT|DNK|SWE|NOR|FIN|"
+    r"POL|CZE|SVK|HUN|ROU|BGR|SRB|HRV|SVN|GRC|TUR|UKR|ISR|SAU|QAT|EGY|TUN|ZAF|SGP|MYS|TWN|CHN|HKG|"
+    r"JPN|KOR|THA|VNM|PHL|IDN|NZL)\b")
+
+
+@lru_cache(maxsize=None)
+def _location_regex(patterns):
+    return re.compile(r"\b(?:" + "|".join(re.escape(p.lower()) for p in patterns) + r")\b") if patterns else None
 
 
 def location_excluded(location: str, patterns) -> bool:
     """True if the location names an excluded country/city. Word-boundary
     match so "india" doesn't hit "Indianapolis, IN", and anything carrying
-    a US state code or USA survives ("Dublin, OH" vs "Dublin"). Unknown/
+    a US state or USA survives ("Dublin, OH" vs "Dublin"). Unknown/
     empty locations are kept — better a stray ping than a missed posting."""
-    loc = (location or "").lower()
-    if not any(re.search(rf"\b{re.escape(p)}\b", loc) for p in patterns):
+    location = location or ""
+    excluded = _location_regex(tuple(patterns))
+    if excluded is None or not (excluded.search(location.lower()) or _FOREIGN_CODE.search(location)):
         return False
-    return not _US_HINT.search(location or "")
+    return not _US_HINT.search(location)
 
 
 # ------------------------------------------------------------- ATS fetchers
@@ -196,6 +217,8 @@ def source_items(url, key=None, etag=None, track_etag=False):
     if items is None:
         SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Unexpected feed schema"}
         return []
+    if SOURCE_HEALTH.get(url, {}).get("ok"):
+        SOURCE_HEALTH[url]["raw_postings"] = len(items)
     return items
 
 
@@ -241,10 +264,83 @@ def fetch_ashby(org: str):
     ]
 
 
+SMARTRECRUITERS_PAGE_SIZE = 100
+SMARTRECRUITERS_MAX_PAGES = 10
+
+
+def _smartrecruiters_page(url, search, offset):
+    response = requests.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False,
+                            params={"q": search, "limit": SMARTRECRUITERS_PAGE_SIZE, "offset": offset})
+    if response.status_code != 200:
+        raise ValueError(f"HTTP {response.status_code}")
+    data = response.json()
+    items = feed_items(data, "content")
+    total = data.get("totalFound") if isinstance(data, dict) else None
+    if (items is None or type(total) is not int or total < 0
+            or any(not isinstance(job["id"], str) or not re.fullmatch(r"[0-9]{1,32}", job["id"])
+                   or not isinstance(job.get("name"), str) for job in items)):
+        raise ValueError("Unexpected feed schema")
+    return items, total
+
+
+def fetch_smartrecruiters(company_id: str):
+    """Read bounded internship searches and record health for the whole board."""
+    url = board_url("smartrecruiters", company_id)
+    public_url = f"https://jobs.smartrecruiters.com/{quote(company_id, safe='')}"
+    jobs = {}
+    truncated = False
+    all_searches_empty = True
+    try:
+        for search in ("intern", "co-op"):
+            seen = set()
+            highest_total = 0
+            for page in range(SMARTRECRUITERS_MAX_PAGES):
+                offset = page * SMARTRECRUITERS_PAGE_SIZE
+                items, total = _smartrecruiters_page(url, search, offset)
+                if page and total != highest_total:
+                    truncated = True
+                highest_total = max(highest_total, total)
+                for job in items:
+                    posting_id = job["id"]
+                    seen.add(posting_id)
+                    location = job.get("location")
+                    location = location if isinstance(location, dict) else {}
+                    place = location.get("fullLocation")
+                    if isinstance(place, str):
+                        parts = place.split(",")
+                        nonempty_parts = [part.strip() for part in parts if part.strip()]
+                        if len(nonempty_parts) < len(parts):
+                            place = ", ".join(nonempty_parts)
+                    if not isinstance(place, str) or not place:
+                        place = ", ".join(str(location[key]) for key in ("city", "region", "country")
+                                          if location.get(key))
+                    jobs.setdefault(posting_id, {
+                        "id": f"smartrecruiters:{company_id}:{posting_id}",
+                        "title": job["name"],
+                        "location": "Remote" if location.get("remote") is True else place,
+                        "url": f"{public_url}/{quote(posting_id, safe='')}",
+                    })
+                if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
+                    break
+            truncated = truncated or len(seen) < highest_total
+            all_searches_empty = all_searches_empty and highest_total == 0
+    except (requests.RequestException, ValueError) as exc:
+        error = type(exc).__name__ if isinstance(exc, requests.RequestException) else str(exc)
+        SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "error": error}
+        print(f"  [warn] {url} -> {error}")
+        return []
+    SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time(),
+                          "raw_postings": len(jobs)}
+    # An unknown company ID can return two successful empty searches.
+    if truncated or all_searches_empty:
+        SOURCE_HEALTH[url]["truncated"] = True
+    return list(jobs.values())
+
+
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
-MAX_RETRY_AFTER = 10  # cap a server-supplied Retry-After on ordinary fetches; keeps a mass 429 inside the 15-minute job timeout (16 threads)
+MAX_RETRY_AFTER = 10  # cap a server-supplied Retry-After on ordinary fetches; keeps a mass 429 inside the 15-minute job timeout (24 threads)
 WORKDAY_MAX_RETRY_AFTER = 6 * 3600  # cap a server-supplied Retry-After
 WORKDAY_RESULTS_LOADER = None  # callable(boards) -> validated laptop results, set by pipeline.py
 
@@ -266,29 +362,59 @@ def workday_posted_date(value, now=None):
         return None
 
 
-def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
-    """Fetch up to max_pages relevance-ranked Workday pages, or fail the source."""
-    tenant, site, host = board.split("/")
+def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
+                  workday_facets=None, workday_searches=None):
+    """Fetch up to max_pages per search and return the union of listings."""
     url = board_url("workday", board)
     previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
     SOURCE_HEALTH[url] = dict(previous)
+    jobs = {}
+    # Exhausting a configured search cannot establish absence from the default search.
+    truncated = bool(workday_facets or workday_searches)
+    raw_postings = 0
+    for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
+        if index:
+            time.sleep(page_delay)
+        result = _fetch_workday_search(board, url, search["search_text"],
+                                       search.get("facets", workday_facets), max_pages, page_delay, previous)
+        if result is None:
+            return []
+        found, search_truncated, raw_total = result
+        truncated = truncated or search_truncated
+        raw_postings += raw_total
+        for job in found:
+            jobs.setdefault(job["id"], job)
+    if truncated:
+        SOURCE_HEALTH[url]["truncated"] = True
+    SOURCE_HEALTH[url]["raw_postings"] = raw_postings
+    return list(jobs.values())
+
+
+def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous):
+    tenant, site, host = board.split("/")
     jobs = []
     paths = set()
     total = None
+    raw_postings = 0
+    total_grew = False
     for page in range(max_pages):
         offset = page * WORKDAY_PAGE_SIZE
-        data = fetch(url, post_json={"appliedFacets": {}, "limit": WORKDAY_PAGE_SIZE,
-                                     "offset": offset, "searchText": "intern"}, retries=1)
+        data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
+                                     "offset": offset, "searchText": search_text}, retries=1)
         if data is None:
             SOURCE_HEALTH[url] = {**previous, **SOURCE_HEALTH[url], "ok": False, "error": SOURCE_HEALTH[url].get("error", "Request failed")}
-            return []
+            return None
         if (not isinstance(data, dict) or not isinstance(data.get("jobPostings"), list)
                 or (page == 0 and (type(data.get("total")) is not int or data["total"] < 0))):
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Unexpected feed schema"}
-            return []
+            return None
         if page == 0:
             total = data["total"]
+        elif type(data.get("total")) is int and data["total"] > total:
+            # Later pages often report 0, but a higher total means jobs were added mid-scan.
+            total_grew = True
         items = data["jobPostings"]
+        raw_postings += len(items)
         valid = [j for j in items if isinstance(j, dict) and isinstance(j.get("title"), str)
                  and isinstance(j.get("externalPath"), str)
                  and re.fullmatch(r"/job/[^?#\s]+", j["externalPath"])
@@ -296,7 +422,7 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
                  and (j.get("postedOn") is None or isinstance(j.get("postedOn"), str))]
         if valid and all(j["externalPath"] in paths for j in valid):
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Repeated pagination page"}
-            return []
+            return None
         for j in valid:
             path = j["externalPath"]
             if path in paths:
@@ -307,20 +433,19 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3):
                          "url": canonical_url(f"https://{tenant}.{host}.myworkdayjobs.com/{site}{path}"),
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
-            if len(paths) < total:
-                SOURCE_HEALTH[url]["truncated"] = True
-            return jobs
+            # An empty search is not proof of removal (a facet may have been retired).
+            return jobs, total_grew or total == 0 or len(paths) < total, raw_postings
         if page + 1 == max_pages:
-            SOURCE_HEALTH[url]["truncated"] = True
-            return jobs
+            return jobs, True, raw_postings
         time.sleep(page_delay)
-    return jobs
+    return jobs, False, raw_postings
 
 ATS_FETCHERS = {
     "workday": fetch_workday,
     "greenhouse": fetch_greenhouse,
     "lever": fetch_lever,
     "ashby": fetch_ashby,
+    "smartrecruiters": fetch_smartrecruiters,
 }
 
 
@@ -383,6 +508,8 @@ def fetch_simplify(cfg):
               and record.get("filter_digest") == digest
               and time.time() - record.get("full_fetch", 0) < FULL_FETCH_INTERVAL)
     data = source_items(url, etag=record["etag"] if cached else None, track_etag=CONDITIONAL_FETCH)
+    if "raw_postings" in SOURCE_HEALTH.get(url, {}):
+        SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if data is NOT_MODIFIED:
         # No raw snapshot was returned, so this run cannot close feed rows.
         return FeedJobs()
@@ -446,7 +573,10 @@ def fetch_vanshb03(cfg):
     cutoff = time.time() - feed.get("max_age_days", 7) * 86400
     year = feed.get("year", 2027)
     out = []
-    items = source_items(feed.get("url", VANSHB03_URL))
+    url = feed.get("url", VANSHB03_URL)
+    items = source_items(url)
+    if "raw_postings" in SOURCE_HEALTH.get(url, {}):
+        SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if items is NOT_MODIFIED:
         return FeedJobs()
     present_ids, inactive_ids = _feed_status_ids(items, "vanshb03")
@@ -491,7 +621,7 @@ def fetch_jobright(cfg):
     for repo in jr.get("repos", []):
         url = f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
         text = get_text(url)
-        if not text:
+        if text is None:
             complete = False
             continue
         company = None
@@ -604,7 +734,8 @@ def notify_email(cfg, jobs):
 class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
-                 feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None):
+                 feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None,
+                 jobright_checks=None):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
@@ -613,6 +744,7 @@ class DiscoveredJobs(list):
         self.feed_present_ids = feed_present_ids or {}
         self.feed_inactive_ids = feed_inactive_ids or {}
         self.feed_title_excluded_ids = feed_title_excluded_ids or {}
+        self.jobright_checks = jobright_checks or {}
 
 
 def discover(cfg):
@@ -630,6 +762,10 @@ def discover(cfg):
         try:
             fetcher = ATS_FETCHERS[c["ats"]]
             board = company_board(c)
+            if c["ats"] == "workday":
+                return c, fetcher(board, max_pages=c.get("max_pages", WORKDAY_MAX_PAGES),
+                                  workday_facets=c.get("workday_facets"),
+                                  workday_searches=c.get("workday_searches"))
             return c, fetcher(board)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             SOURCE_HEALTH[board_url(c["ats"], company_board(c))] = {
@@ -641,11 +777,15 @@ def discover(cfg):
     others = [c for c in companies if c["ats"] != "workday"]
     # pipeline.py sets WORKDAY_RESULTS_LOADER to read laptop results from Supabase.
     use_laptop = WORKDAY_RESULTS_LOADER is not None
+    jobright_enabled = cfg.get("jobright", {}).get("enabled", False)
     laptop = None
-    if use_laptop and workday:
+    laptop_checked_at = None
+    if use_laptop and (workday or jobright_enabled):
         laptop_health_url = "workday:laptop-results"
         try:
-            laptop = WORKDAY_RESULTS_LOADER([company_board(c) for c in workday])
+            loaded = WORKDAY_RESULTS_LOADER([company_board(c) for c in workday])
+            laptop_checked_at = parse_fetched_at(loaded["fetched_at"])
+            laptop = loaded
             SOURCE_HEALTH[laptop_health_url] = {"ok": True, "last_success": time.time()}
         except Exception as exc:  # a missing table, stale row or DB error only skips Workday
             print(f"[warn] Laptop Workday results unavailable: {type(exc).__name__}")
@@ -672,12 +812,17 @@ def discover(cfg):
         if use_laptop:
             result = laptop["boards"].get(board) if laptop else None
             if result and result["ok"]:
-                SOURCE_HEALTH[url] = {"ok": True, "last_success": now,
-                                      "truncated": result.get("truncated",
-                                          result.get("total", float("inf")) > len(result["jobs"]))}
+                jobs = result["jobs"]
+                truncated = (not jobs or bool(c.get("workday_facets") or c.get("workday_searches"))
+                             or result.get("truncated", result.get("total", float("inf")) > len(jobs)))
+                SOURCE_HEALTH[url] = {"ok": True, "last_success": now, "truncated": truncated}
+                raw_postings = len(jobs) or result.get("total")
+                if raw_postings is not None:
+                    SOURCE_HEALTH[url].update(raw_postings=raw_postings,
+                                              raw_scan_at=laptop_checked_at.timestamp())
                 if result.get("truncated") is True:
                     workday_checks.update(result.get("checks", {}))
-                return c, result["jobs"]
+                return c, jobs
             SOURCE_HEALTH[url] = {**previous, "ok": False, "skipped": True,
                                   "error": "laptop results stale" if laptop is None else "laptop board skipped"}
             return c, []
@@ -693,7 +838,7 @@ def discover(cfg):
         return company, found
 
     print(f"Checking {len(companies)} company boards...")
-    with ThreadPoolExecutor(max_workers=16) as executor:
+    with ThreadPoolExecutor(max_workers=24) as executor:
         other_results = list(executor.map(company_jobs, others))
     roles = _keyword_regex(tuple(r for ch in cfg.get("alert_channels", []) for r in ch.get("roles", [])))
     for company, found in other_results + [workday_jobs(c) for c in workday]:
@@ -743,10 +888,10 @@ def discover(cfg):
                 filtered.append(job)
         except (KeyError, TypeError, ValueError, AttributeError):
             continue  # Retain raw source IDs for closure, but quarantine this listing.
-    return DiscoveredJobs(filtered, boards, feeds, workday_checks,
-                          laptop.get("fetched_at") if laptop else None,
+    return DiscoveredJobs(filtered, boards, feeds, workday_checks, laptop_checked_at,
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
-                          feed_title_excluded_ids=feed_title_excluded_ids)
+                          feed_title_excluded_ids=feed_title_excluded_ids,
+                          jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None)
 
 
 def seed_feed_changes(jobs, seen, ledger, cfg, last_scan, successful_feeds):

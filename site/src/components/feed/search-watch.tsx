@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type FeedFilters } from "@/lib/feed";
-import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
+import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, WATCH_ID_BATCH_SIZE, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
 import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError } from "@/lib/watch-poll";
 import { lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
 
@@ -48,16 +48,32 @@ async function fetchHits(url: string, signal: AbortSignal) {
   return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
 }
 
+async function resolveLegacyIds(ids: string[], signal: AbortSignal) {
+  const aliases = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += WATCH_ID_BATCH_SIZE) {
+    const response = await fetch("/api/feed/watch", {
+      method: "POST", cache: "no-store", credentials: "same-origin", signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ids.slice(i, i + WATCH_ID_BATCH_SIZE)),
+    });
+    const failure = checkResponse(response, Date.now());
+    if (failure) throw failure;
+    for (const [id, role] of await response.json() as [string, string][]) aliases.set(id, role);
+  }
+  return aliases;
+}
+
 /** One check. Hits are only recorded after a successful response for the still-current watch. */
 async function check(account: string | null, minGap: number, signal: AbortSignal, onFresh: (watch: Watch, fresh: WatchHit[]) => void) {
   const watch = readWatch(account);
   if (!watch || Date.now() - lastPolled(account) < minGap) return "skip" as const;
   markPolled(account, Date.now());
-  const batch = await checkWatchBatch(watch, (cursor, indexAt) => fetchHits(watchUrl(watch.query, watch.startedAt, cursor, indexAt), signal));
+  const batch = await checkWatchBatch(watch, (cursor, indexAt) => fetchHits(watchUrl(watch.query, watch.startedAt, cursor, indexAt), signal),
+    ids => resolveLegacyIds(ids, signal));
   // Re-read: another tab may have recorded these hits, or the watch may have been stopped or replaced.
   const latest = readWatch(account);
   if (signal.aborted || !latest || !sameWatch(watch, latest) || JSON.stringify(latest.cursor ?? null) !== JSON.stringify(watch.cursor ?? null)) return "skip" as const;
-  const recorded = recordHits(latest, batch.fresh);
+  const recorded = recordHits(latest, batch.fresh, batch.aliases);
   const next = { ...recorded.watch, cursor: batch.watch.cursor, indexAt: batch.watch.indexAt, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
   writeWatch(account, next);
   if (recorded.fresh.length) onFresh(next, recorded.fresh);

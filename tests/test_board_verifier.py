@@ -10,6 +10,18 @@ import verify_boards
 
 
 class BoardVerifierTests(unittest.TestCase):
+    def test_smartrecruiters_candidate_uses_filtered_searches(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "totalFound": 1,
+            "content": [{"id": "123", "name": "Software Intern", "location": {}}],
+        }
+        with patch.object(verify_boards.requests, "get", return_value=response) as get, \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(verify_boards.main(["--candidate", "smartrecruiters", "Example"]), 0)
+        self.assertIn("OK   Example: smartrecruiters:Example — 1 jobs", output.getvalue())
+        self.assertEqual([call.kwargs["params"]["q"] for call in get.call_args_list], ["intern", "co-op"])
+
     def test_bad_schema_is_not_reported_as_an_empty_healthy_board(self):
         response = Mock(status_code=200)
         response.json.return_value = {"other": []}

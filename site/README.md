@@ -120,7 +120,7 @@ The agent runs at login and at minute 17 each hour, including a catch-up after s
 
 The first request in each server process loads up to 45 days of public `feed_jobs` and the default companies with the anonymous Supabase client. The process reuses this snapshot for 60 seconds. After that, the next request triggers a background refresh. A snapshot older than five minutes requires a successful reload. Concurrent loads share one request sequence. Serverless instances maintain their own copies, so allow for a slower cold start and monitor database egress.
 
-The first render and `GET /api/feed` use the same filters and ordering. The browser updates the selected control immediately, cancels outdated requests, and commits the newest response and URL together. Load more resumes after the last visible ID and timestamp. Personal companies, tracking, preferences and the resulting pages are request-specific. Keep the endpoint private and uncached.
+The first render and `GET /api/feed` use the same filters and ordering. The browser updates the selected control immediately, cancels outdated requests, and commits the newest response and URL together. Load more sends the role IDs already visible and switches to a fixed-size cursor once 10,000 roles have loaded. Personal companies, tracking, preferences and the resulting pages are request-specific. Keep the endpoint private and uncached.
 
 Run `npm run test:feed` from `site/` with a running production preview at `http://127.0.0.1:3000` and Chrome installed. Set `FEED_ORIGIN` for a different preview or `CHROME_PATH` for a different Chromium executable. The test uses an isolated browser. Time the initial load separately from repeat clicks.
 

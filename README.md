@@ -62,11 +62,13 @@ With no delivery credentials, or with `python watcher.py --dry-run`, the watcher
 
 `config.json` contains the `companies` entries plus explicit defaults for `terms`, `keep_unknown_terms`, `dedup_days` (30), `max_discord_per_run` (50), `follow_up_days` (14, retained for compatibility only), and `profiles` (an empty object unless configured). It also contains the SimplifyJobs and Jobright feed settings. Add a board only after verifying its slug with `verify_boards.py`; unsupported or stale slugs can return 404. The configured `exclude_locations` list uses word-boundary matching and keeps locations that clearly contain a US state or USA. Empty or unknown locations are retained.
 
+Workday boards can set `max_pages` from 1 to 20 on direct and laptop fetches. Set `workday_facets` to filter by facet ID and value IDs, or set `workday_searches` to up to five searches with search text and optional facets per search; do not set both options on one board. The collector combines search results by job path and applies the page cap to each search.
+
 New or changed company boards are seeded silently on their first successful fetch: their current postings are recorded without Discord or email delivery, and later postings can alert normally. A failed fetch is retried; dry runs do not save the seed. Existing boards retain their alert behavior, and aggregate feeds are unchanged.
 
 To find boards you don't track yet, `discover_boards.py` tries likely Greenhouse, Lever, and Ashby slugs for a list of company names (`--names file.txt`) or for the open Y Combinator list of companies that are hiring (`--yc --min-team 10`). It prints boards with matching internship postings for you to review and never edits `config.json`; verify each pick with `verify_boards.py --candidate ATS BOARD` before adding it. A board listed under `[NAME DIFFERS - check]` may belong to a different company with a similar name.
 
-Jobright closes a missing listing only after it remains absent for `jobright.missing_grace_days` (positive integer, default 30) between complete snapshots. Every configured repository must yield at least 100 distinct parseable rows; failed, empty, malformed, or smaller snapshots do not advance closure. Reappearance resets the timer. The rolling window can omit still-open jobs, so this is a conservative age-based approximation.
+Jobright can close a missing listing after `jobright.missing_grace_days` (positive integer, default 30) of absence across complete snapshots. A fresh laptop check that confirms the listing is live defers this closure, and a check that confirms removal can close it after one day of absence. Every configured repository must yield at least 100 distinct parseable rows; failed, empty, malformed, or smaller snapshots do not advance closure. Reappearance resets the timer.
 
 Wayve is fetched directly from its Ashby board. Postman is not configured as a direct board; it is included in the SimplifyJobs company filter and remains eligible for Jobright routing. Postman alerts depend on those feeds publishing matching jobs within the configured age window.
 
@@ -101,7 +103,7 @@ A SimplifyJobs term of `N/A` (and `TBD`, `unknown`, `none`) is treated as an unk
 
 Channels (and profiles) can also match on `categories`, the SimplifyJobs category of a posting (for example `Hardware`, `Quant`, `Software`, `AI/ML/Data`, `Product`). Only SimplifyJobs postings carry a category.
 
-`title_exclude` is an optional list of case-insensitive Python regular expressions applied to job titles from every source. A matching title is excluded from collection and treated as absent for closure, while feed completeness and retention safeguards still use raw sightings. Existing matches close under each source's usual rules: 24-hour confirmation for supported feeds and non-Workday boards, Jobright's configured grace period, and Workday's normal board or capped-board confirmation. The supplied patterns protect titles containing technical signals, but ambiguous titles can still be missed or excluded; review patterns before changing them.
+`title_exclude` is an optional list of case-insensitive Python regular expressions applied to job titles from every source. A matching title is excluded from collection and treated as absent for closure, while feed completeness and retention safeguards still use raw sightings. Existing matches close under each source's usual rules: 24-hour confirmation for supported feeds and company boards, Jobright's configured grace period, and laptop detail checks for capped Workday boards. The supplied patterns protect titles containing technical signals, but ambiguous titles can still be missed or excluded; review patterns before changing them.
 
 `simplify.include_categories` pulls every SimplifyJobs posting in those categories regardless of company, still subject to the title, location, and season filters. Such postings go to the general channel and any matching alert channel, but not the TOP channel unless the company is one you track. The shipped config pulls `Hardware` and `Quant` and defines `hardware` and `quant` alert channels; those channels stay inactive until you add `DISCORD_WEBHOOK_HARDWARE` and `DISCORD_WEBHOOK_QUANT` to `PERSONAL_WEBHOOKS_JSON`.
 
@@ -180,14 +182,11 @@ The verifier uses the same endpoints and feed-shape checks as the watcher, repor
 
 Run the tests with `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`. The pipeline workflow does not upload private state artifacts; jobs and the compact health summary are stored in Supabase. Do not assume the scheduled workflow runs exactly every ten minutes.
 
-Prioritized maintenance suggestions are in `avy_docs/IMPROVEMENTS.md` on the [`avy-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/avy-dev/avy_docs) (Avy's planning docs, not on main).
-
 ## Branches
 
 - `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` check).
 - Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
-- Planning and research docs live only on the owner's dev branch: `sai_docs/` on `sai-dev`, `avy_docs/` on `avy-dev`. `.gitignore` keeps every top-level `*_docs/` folder untracked, so they never reach `dev` or `main`; don't force-add them.
-- Docs on `dev`/`main` may only point to planning docs on the owner's dev branch (for example "`avy_docs/dbplan.md` on `avy-dev`"), not copy them.
+- Planning and research docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked; don't force-add them, and don't link to them from tracked docs.
 
 ## Troubleshooting
 

@@ -77,6 +77,15 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_fresh(sample(datetime.now(timezone.utc) + timedelta(minutes=10)), [BOARD])
 
+    def test_laptop_reader_marks_a_false_complete_board_as_truncated(self):
+        data = sample()
+        data['boards'][BOARD].update(truncated=False, total=2)
+        with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', lambda boards: check_fresh(data, boards)), \
+             patch.object(watcher.requests, 'post') as post:
+            self.assertEqual(len(watcher.discover(CFG)), 1)
+        post.assert_not_called()
+        self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
+
     def test_results_reject_control_characters_and_huge_fields(self):
         for field, value in (('url', 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/B\n'),
                              ('url', 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A\t/B'),
@@ -131,9 +140,9 @@ class LaptopPagingAndBackoffTests(unittest.TestCase):
 
     def test_validate_max_pages(self):
         from project_config import validate_config
-        for value in (1, 5, 10):
+        for value in (1, 5, 10, 20):
             validate_config({'companies': [{**COMPANY, 'max_pages': value}]})
-        for value in (0, 11, -1, True, 2.5, '5', None):
+        for value in (0, 21, -1, True, 2.5, '5', None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_config({'companies': [{**COMPANY, 'max_pages': value}]})
 
@@ -199,7 +208,9 @@ class LaptopDatabaseSourceTests(unittest.TestCase):
         path = "/job/US-CA/Software-Intern_JR1"
         job = {"id": f"workday:{self.board}:{path}", "title": "Software Intern", "location": "Santa Clara, CA",
                "url": f"https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite{path}", "posted_date": None}
-        watcher.WORKDAY_RESULTS_LOADER = lambda boards: {"boards": {self.board: {"ok": True, "error": None, "jobs": [job]}}}
+        data = sample()
+        data["boards"][self.board]["jobs"] = [job]
+        watcher.WORKDAY_RESULTS_LOADER = lambda boards: data
         with patch.object(watcher, "fetch_workday") as direct:
             found = watcher.discover(self.cfg)
         direct.assert_not_called()

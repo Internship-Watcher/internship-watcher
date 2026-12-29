@@ -25,7 +25,8 @@ CHANNEL_ROLE_LABELS = {
     "product": "Product", "product-by-title": "Product",
 }
 _ROLE_MATCH_KEYS = ("roles", "exclude_roles", "categories")
-_SOURCES = frozenset({"greenhouse", "lever", "ashby", "workday", "simplify", "vanshb03", "jobright"})
+_SOURCES = frozenset({"greenhouse", "lever", "ashby", "workday", "smartrecruiters",
+                      "simplify", "vanshb03", "jobright"})
 _PRIVATE_QUERY_KEYS = frozenset({
     "ref", "referrer", "referral", "source", "src", "token", "email", "e",
     "uid", "user", "userid", "trk", "trackingid", "mkt_tok",
@@ -80,7 +81,7 @@ def _top_job(job, cfg):
         return False
     job_id = str(job.get("id", ""))
     source = job_id.split(":", 1)[0].lower()
-    if source in {"greenhouse", "lever", "ashby", "simplify"} and not job.get("via_category"):
+    if source in {"greenhouse", "lever", "ashby", "smartrecruiters", "simplify"} and not job.get("via_category"):
         return True
     company = str(job.get("company", "")).lower()
     if company in {str(c.get("name", "")).lower() for c in cfg.get("companies", [])}:
