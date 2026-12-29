@@ -292,14 +292,121 @@ do $$ begin
 end $$;
 reset role;
 
--- Deleting an account cascades through all of its data.
-delete from auth.users where id = '00000000-0000-0000-0000-00000000000a';
-do $$ begin
-  assert not exists (select from public.recommendation_dismissals), 'dismissals deleted with account';
-  assert (select count(*) from public.user_jobs) = 0, 'tracker deleted with account';
-  assert (select count(*) from public.user_top_company_overrides) = 0, 'overrides deleted with account';
-  assert (select count(*) from public.user_job_events) = 0, 'history deleted with account';
+-- Removing a tracked role uses the stored copy and version, and clears only its history.
+begin;
+insert into public.jobs (id, identity, company, title, url, source)
+values ('simplify:acme:1', 'acme|swe intern', 'Acme', 'SWE Intern', 'https://example.com/copy', 'simplify');
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+select public.save_job('greenhouse:acme:1', 'saved');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+do $$
+declare
+  stale_version timestamptz;
+  current_version timestamptz;
+  saved_id text;
+begin
+  select updated_at into strict stale_version from public.user_jobs where job_id = 'greenhouse:acme:1';
+  update public.user_jobs set notes = 'Interview notes' where job_id = 'greenhouse:acme:1'
+    returning updated_at into strict current_version;
+  assert (select status = 'applied' and notes = 'Interview notes' from public.user_jobs
+    where job_id = 'greenhouse:acme:1'), 'fixture is applied with notes';
+  assert public.remove_tracked_job('greenhouse:acme:1', stale_version) is false, 'stale removal rejected';
+  assert exists (select from public.user_jobs where job_id = 'greenhouse:acme:1' and updated_at = current_version),
+    'stale removal keeps the tracker row';
+  assert (select count(*) from public.user_job_events where job_id = 'greenhouse:acme:1') = 2,
+    'stale removal keeps both events';
+
+  select job_id into strict saved_id from public.save_job('simplify:acme:1', 'saved');
+  assert saved_id = 'greenhouse:acme:1', 'saving a feed copy returns the actual tracked job ID';
+  assert public.remove_tracked_job('simplify:acme:1', current_version) is false, 'the other copy has no tracker row';
+  assert public.remove_tracked_job(saved_id, current_version) is true, 'removes the applied role with notes';
+  assert not exists (select from public.user_jobs where job_id = saved_id), 'tracker row removed';
+  assert not exists (select from public.user_job_events where job_id = saved_id), 'tracker history removed';
+  assert exists (select from public.user_job_events where job_id = 'lever:beta:2'), 'unrelated job history remains';
+  assert public.remove_tracked_job(saved_id, current_version) is false, 'repeat removal finds no row';
+
+  perform public.save_job(saved_id, 'saved');
+  assert (select array_agg(status::text) from public.user_job_events where job_id = saved_id) = array['saved'],
+    'saving again starts a fresh history';
 end $$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+do $$ begin
+  assert (select status from public.user_jobs where job_id = 'greenhouse:acme:1') = 'saved',
+    'B keeps its tracker row for the same job';
+  assert (select array_agg(status::text) from public.user_job_events where job_id = 'greenhouse:acme:1') = array['saved'],
+    'B keeps its history for the same job';
+end $$;
+
+select set_config('request.jwt.claim.sub', '', true);
+do $$ begin
+  begin
+    perform public.remove_tracked_job('greenhouse:acme:1', now());
+    raise exception 'FAIL: tracker removal without a caller';
+  exception when insufficient_privilege then null; end;
+end $$;
+set local role anon;
+do $$ begin
+  begin
+    perform public.remove_tracked_job('greenhouse:acme:1', now());
+    raise exception 'FAIL: anon executed tracker removal';
+  exception when insufficient_privilege then null; end;
+end $$;
+rollback;
+do $$ begin
+  assert has_function_privilege('authenticated', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
+  assert not has_function_privilege('anon', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
+  assert not has_function_privilege('service_role', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
+end $$;
+
+-- Deleting an account cascades through all of its data, including a linked Discord identity.
+insert into public.user_jobs (user_id, job_id) values ('00000000-0000-0000-0000-00000000000b', 'greenhouse:acme:1');
+insert into public.user_top_company_overrides values ('00000000-0000-0000-0000-00000000000b', 'Beta', 'add');
+insert into public.recommendation_dismissals values ('00000000-0000-0000-0000-00000000000b', 'beta|ml intern');
+insert into public.notifications (user_id, job_id, channel) values
+  ('00000000-0000-0000-0000-00000000000a', 'greenhouse:acme:1', 'dm'),
+  ('00000000-0000-0000-0000-00000000000b', 'greenhouse:acme:1', 'email');
+insert into public.site_owners (user_id) values
+  ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
+
+do $$
+declare
+  account_a constant uuid := '00000000-0000-0000-0000-00000000000a';
+  account_b constant uuid := '00000000-0000-0000-0000-00000000000b';
+  user_tables regclass[] := array['auth.identities', 'public.profiles', 'public.user_preferences',
+    'public.user_jobs', 'public.user_job_events', 'public.user_top_company_overrides',
+    'public.recommendation_dismissals', 'public.notifications', 'public.site_owners']::regclass[];
+  user_table regclass;
+  has_rows boolean;
+  rows_b jsonb;
+  original_b jsonb := '{}'::jsonb;
+begin
+  assert (select discord_user_id from public.profiles where user_id = account_a) = '111222333444555666',
+    'the profile still has the linked Discord identity before deletion';
+  foreach user_table in array user_tables loop
+    execute format('select exists (select from %s where user_id = $1)', user_table) into has_rows using account_a;
+    assert has_rows, format('deletion fixture has A rows in %s', user_table);
+    execute format('select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from %s t where user_id = $1', user_table)
+      into rows_b using account_b;
+    assert rows_b is not null, format('deletion fixture has B rows in %s', user_table);
+    original_b := original_b || jsonb_build_object(user_table::text, rows_b);
+  end loop;
+
+  delete from auth.users where id = account_a;
+  assert found, 'deleted A auth account';
+  assert not exists (select from auth.users where id = account_a), 'A auth row gone';
+  assert exists (select from auth.users where id = account_b and email = 'b@example.com'), 'B auth row remains';
+  foreach user_table in array user_tables loop
+    execute format('select exists (select from %s where user_id = $1)', user_table) into has_rows using account_a;
+    assert not has_rows, format('A rows deleted from %s', user_table);
+    execute format('select jsonb_agg(to_jsonb(t) order by to_jsonb(t)) from %s t where user_id = $1', user_table)
+      into rows_b using account_b;
+    assert rows_b is not distinct from (original_b -> user_table::text), format('B rows unchanged in %s', user_table);
+  end loop;
+end $$;
+-- B is an ordinary user again for the analytics checks below.
+delete from public.site_owners;
 
 select 'ALL RLS TESTS PASSED' as result;
 

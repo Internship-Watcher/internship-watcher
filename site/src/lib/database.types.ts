@@ -50,6 +50,10 @@ export type Database = {
       feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; member_identities: string[] }; Relationships: [] };
     };
     Functions: {
+      remove_tracked_job: {
+        Args: { p_job_id: string; p_updated_at: string };
+        Returns: boolean;
+      };
       save_job: {
         Args: { p_job_id: string; p_status: string };
         Returns: { job_id: string; updated_at: string; status: string }[];

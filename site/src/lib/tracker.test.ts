@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
-import { defaultQuery, saveTrackerEdit, trackerPage, trackerWithHistory } from "./tracker.ts";
+import { defaultQuery, removeTrackedJob, saveTrackerEdit, trackerPage, trackerWithHistory } from "./tracker.ts";
 import { trackerCsv } from "./tracker-csv.ts";
 
 function mockDb(fetch: typeof globalThis.fetch) {
@@ -41,16 +41,38 @@ test("a status found only past the first 100 roles is selected before paging and
   }
 });
 
-test("default sort includes all statuses and breaks date ties by job ID", async () => {
-  let order: string | null = null;
+test("default sort uses latest activity, includes all statuses and breaks ties by job ID", async () => {
+  const orders: (string | null)[] = [];
   const db = mockDb(async input => {
     const params = new URL(String(input)).searchParams;
     assert.equal(params.has("status"), false);
-    order = params.get("order");
+    orders.push(params.get("order"));
     return Response.json([], { headers: { "Content-Range": "*/0" } });
   });
   await trackerPage(db, "viewer", defaultQuery, 0, 100);
-  assert.equal(order, "applied_at.desc.nullslast,job_id.asc");
+  await trackerPage(db, "viewer", { ...defaultQuery, sort: "appliedAt" }, 0, 100);
+  assert.deepEqual(orders, ["updated_at.desc.nullslast,job_id.asc", "applied_at.desc.nullslast,job_id.asc"]);
+});
+
+const removalRow = { jobId: "stored-copy", updatedAt: "2026-12-12T05:00:00.123456+00:00" };
+
+for (const removed of [true, false]) {
+  test(`removeTrackedJob passes the stored ID and exact version and returns ${removed}`, async () => {
+    const requests: unknown[] = [];
+    const db = mockDb(async (input, init) => {
+      requests.push([new URL(String(input)).pathname, init?.method, JSON.parse(String(init?.body))]);
+      return Response.json(removed);
+    });
+    assert.equal(await removeTrackedJob(db, removalRow), removed);
+    assert.deepEqual(requests, [["/rest/v1/rpc/remove_tracked_job", "POST", {
+      p_job_id: removalRow.jobId, p_updated_at: removalRow.updatedAt,
+    }]]);
+  });
+}
+
+test("removeTrackedJob throws RPC errors", async () => {
+  const db = mockDb(async () => Response.json({ code: "42501", message: "Sign in" }, { status: 403 }));
+  await assert.rejects(async () => removeTrackedJob(db, removalRow), { code: "42501" });
 });
 
 test("stale status and note writes require the precise version and never retry unconditionally", async () => {

@@ -5,12 +5,12 @@ import { identityFilters } from "./feed-tracking.ts";
 type DB = SupabaseClient<Database>;
 const columns = {
   company: "jobs(company)", title: "jobs(title)", status: "status",
-  appliedAt: "applied_at", followUpOn: "follow_up_on", notes: "notes",
+  appliedAt: "applied_at", updatedAt: "updated_at", followUpOn: "follow_up_on", notes: "notes",
 };
 export type SortKey = keyof typeof columns;
 export type PostingFilter = "all" | "open" | "closed";
 export type TrackerQuery = { filter: ApplicationStatus | "all"; posting?: PostingFilter; sort: SortKey; ascending: boolean };
-export const defaultQuery: TrackerQuery = { filter: "all", sort: "appliedAt", ascending: false };
+export const defaultQuery: TrackerQuery = { filter: "all", sort: "updatedAt", ascending: false };
 const pageSize = 100;
 // The company's own boards, as in the feed_jobs view.
 const BOARD_SOURCES = new Set(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
@@ -105,6 +105,15 @@ export async function trackerWithHistory(db: DB, userId: string, query: TrackerQ
   return { rows: rows.map(row => ({ ...row, events: events.get(row.jobId) ?? [] })), total };
 }
 export type TrackerPage = Awaited<ReturnType<typeof trackerWithHistory>>;
+
+export async function removeTrackedJob(db: DB, row: { jobId: string; updatedAt: string }) {
+  const { data, error } = await db.rpc("remove_tracked_job", {
+    p_job_id: row.jobId,
+    p_updated_at: row.updatedAt,
+  });
+  if (error) throw error;
+  return data;
+}
 
 export async function saveTrackerEdit(db: DB, userId: string, row: { jobId: string; updatedAt: string },
   values: { status: ApplicationStatus } | { notes: string }) {
