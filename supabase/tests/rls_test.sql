@@ -60,7 +60,7 @@ begin
     ('profiles', array['display_name', 'notify_dm', 'notify_email']),
     ('user_preferences', array['roles', 'locations', 'terms', 'exclude_roles', 'categories',
                                'keep_unknown_terms', 'only_top_companies', 'follow_up_days']),
-    ('user_jobs', array['status', 'notes'])
+    ('user_jobs', array['status', 'notes', 'applied_at', 'follow_up_on'])
   ) as allowlist(name, writable)
   loop
     assert array(select column_name::text from information_schema.columns
@@ -359,6 +359,98 @@ do $$ begin
   assert not has_function_privilege('anon', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
   assert not has_function_privilege('service_role', 'public.remove_tracked_job(text,timestamptz)', 'EXECUTE');
 end $$;
+
+-- Date edits preserve deliberate clears and default only on a newly set applied date.
+begin;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+do $$
+declare
+  before_edit public.user_jobs%rowtype;
+  after_edit public.user_jobs%rowtype;
+begin
+  select * into strict before_edit from public.user_jobs where job_id = 'greenhouse:acme:1';
+  update public.user_jobs set applied_at = '2026-12-01 12:00:00+00'
+    where job_id = before_edit.job_id returning * into strict after_edit;
+  assert after_edit.applied_at = '2026-12-01 12:00:00+00'::timestamptz, 'applied date can be corrected';
+  assert after_edit.follow_up_on = before_edit.follow_up_on, 'correcting an applied date keeps its follow-up';
+  assert after_edit.updated_at > before_edit.updated_at, 'applied date edit advances updated_at';
+
+  before_edit := after_edit;
+  update public.user_jobs set follow_up_on = null where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on is null, 'follow-up can be cleared';
+  assert after_edit.updated_at > before_edit.updated_at, 'follow-up clear advances updated_at';
+
+  update public.user_jobs set applied_at = '2026-12-02 12:00:00+00' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on is null, 'correcting an applied date leaves a cleared follow-up empty';
+  update public.user_jobs set notes = 'Date corrected' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on is null, 'notes edit leaves a cleared follow-up empty';
+  update public.user_jobs set status = 'saved' where job_id = before_edit.job_id;
+  update public.user_jobs set status = 'applied' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at = '2026-12-02 12:00:00+00'::timestamptz and after_edit.follow_up_on is null,
+    'leaving saved with an existing applied date preserves both dates';
+
+  update public.user_jobs set applied_at = null where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null, 'applied date can be cleared';
+  update public.user_jobs set notes = 'Date cleared' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null, 'notes edit leaves a cleared applied date empty';
+  update public.user_jobs set follow_up_on = '2026-12-20' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null and after_edit.follow_up_on = '2026-12-20'::date,
+    'follow-up can be set independently of applied date';
+  update public.user_jobs set status = 'interviewing' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null and after_edit.follow_up_on = '2026-12-20'::date,
+    'status edit outside saved leaves a cleared applied date empty';
+
+  update public.user_jobs set status = 'saved' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is null, 'moving to saved leaves the applied date empty';
+  update public.user_jobs set status = 'applied', follow_up_on = null where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.applied_at is not null, 'leaving saved again stamps an empty applied date';
+  assert after_edit.follow_up_on is null, 'a follow-up cleared in the same write stays empty';
+
+  update public.user_jobs set applied_at = null where job_id = before_edit.job_id;
+  update public.user_jobs set applied_at = '2026-12-03 12:00:00+00', follow_up_on = '2026-12-21'
+    where job_id = before_edit.job_id returning * into strict after_edit;
+  assert after_edit.follow_up_on = '2026-12-21'::date, 'an explicit follow-up wins over the default';
+  update public.user_jobs set applied_at = null, follow_up_on = null where job_id = before_edit.job_id;
+  update public.user_jobs set applied_at = '2026-12-03 12:00:00+00' where job_id = before_edit.job_id
+    returning * into strict after_edit;
+  assert after_edit.follow_up_on = (after_edit.applied_at + interval '14 days')::date,
+    'setting a previously empty applied date defaults the follow-up';
+end $$;
+
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+do $$
+declare
+  tracked public.user_jobs%rowtype;
+begin
+  insert into public.user_jobs (user_id, job_id, status) values (auth.uid(), 'greenhouse:acme:1', 'applied')
+    returning * into strict tracked;
+  assert tracked.applied_at is not null, 'inserting as applied stamps the applied date';
+  assert tracked.follow_up_on = (tracked.applied_at + interval '14 days')::date,
+    'inserting as applied defaults the follow-up to 14 days';
+  update public.user_jobs set applied_at = null, follow_up_on = null
+    where user_id = '00000000-0000-0000-0000-00000000000a' and job_id = 'greenhouse:acme:1';
+  assert not found, 'B cannot change A''s tracker dates even for the same job';
+
+  update public.user_preferences set follow_up_days = 0 where user_id = auth.uid();
+  insert into public.user_jobs (user_id, job_id) values (auth.uid(), 'lever:beta:2')
+    returning * into strict tracked;
+  assert tracked.applied_at is null and tracked.follow_up_on is null, 'saving leaves both dates empty';
+  update public.user_jobs set status = 'applied' where job_id = 'lever:beta:2' returning * into strict tracked;
+  assert tracked.applied_at is not null and tracked.follow_up_on is null,
+    'first apply stamps the applied date with no follow-up when follow_up_days is zero';
+end $$;
+rollback;
 
 -- Deleting an account cascades through all of its data, including a linked Discord identity.
 insert into public.user_jobs (user_id, job_id) values ('00000000-0000-0000-0000-00000000000b', 'greenhouse:acme:1');

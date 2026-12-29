@@ -115,11 +115,43 @@ export async function removeTrackedJob(db: DB, row: { jobId: string; updatedAt: 
   return data;
 }
 
+type TrackerEdit = { status: ApplicationStatus } | { notes: string }
+  | { appliedOn: string | null } | { followUpOn: string | null };
+
+function validateTrackerDate(value: string | null, label: string) {
+  if (value === null) return;
+  const date = new Date(`${value}T12:00:00Z`);
+  if (!/^(20\d{2}|2100)-\d{2}-\d{2}$/.test(value) || Number.isNaN(date.getTime())
+    || date.toISOString().slice(0, 10) !== value) {
+    throw new Error(`Enter a valid ${label} date between 2000 and 2100.`);
+  }
+}
+
+function appliedTimestamp(value: string | null) {
+  if (value === null) return null;
+  validateTrackerDate(value, "applied");
+  const noon = new Date(`${value}T12:00:00`);
+  if (noon.getDate() !== Number(value.slice(8))) {
+    throw new Error("Enter a valid applied date in your time zone.");
+  }
+  const endOfToday = new Date().setHours(23, 59, 59, 999);
+  if (noon.getTime() > endOfToday) throw new Error("The applied date cannot be in the future.");
+  return noon.toISOString();
+}
+
 export async function saveTrackerEdit(db: DB, userId: string, row: { jobId: string; updatedAt: string },
-  values: { status: ApplicationStatus } | { notes: string }) {
+  values: TrackerEdit) {
+  let write: Database["public"]["Tables"]["user_jobs"]["Update"];
+  if ("appliedOn" in values) {
+    write = { applied_at: appliedTimestamp(values.appliedOn) };
+  } else if ("followUpOn" in values) {
+    validateTrackerDate(values.followUpOn, "follow-up");
+    write = { follow_up_on: values.followUpOn };
+  } else {
+    // A cleared note is stored as null, so an empty note never blocks unsaving the job.
+    write = "notes" in values && !values.notes.trim() ? { notes: null } : values;
+  }
   // The database trigger advances updated_at on every write. Keep its full precision.
-  // A cleared note is stored as null, so an empty note never blocks unsaving the job.
-  const write = "notes" in values && !values.notes.trim() ? { notes: null } : values;
   const { data, error } = await db.from("user_jobs").update(write).eq("user_id", userId)
     .eq("job_id", row.jobId).eq("updated_at", row.updatedAt)
     .select("status,applied_at,follow_up_on,notes,updated_at").maybeSingle();

@@ -93,6 +93,74 @@ test("stale status and note writes require the precise version and never retry u
   }
 });
 
+test("saveTrackerEdit writes a real applied date at local noon and a follow-up as a date", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 29, 1) });
+  const writes: unknown[] = [];
+  const db = mockDb(async (_input, init) => {
+    const write = JSON.parse(String(init?.body));
+    writes.push(write);
+    return Response.json([write]);
+  });
+  assert.deepEqual(await saveTrackerEdit(db, "viewer", removalRow, { appliedOn: "2026-12-29" }),
+    { applied_at: new Date(2026, 11, 29, 12).toISOString() });
+  await saveTrackerEdit(db, "viewer", removalRow, { appliedOn: "2000-02-29" });
+  await saveTrackerEdit(db, "viewer", removalRow, { followUpOn: "2100-12-31" });
+  assert.deepEqual(writes, [
+    { applied_at: new Date(2026, 11, 29, 12).toISOString() },
+    { applied_at: new Date(2000, 1, 29, 12).toISOString() },
+    { follow_up_on: "2100-12-31" },
+  ]);
+});
+
+test("saveTrackerEdit stores cleared dates as null", async () => {
+  const writes: unknown[] = [];
+  const db = mockDb(async (_input, init) => {
+    writes.push(JSON.parse(String(init?.body)));
+    return Response.json([]);
+  });
+  await saveTrackerEdit(db, "viewer", removalRow, { appliedOn: null });
+  await saveTrackerEdit(db, "viewer", removalRow, { followUpOn: null });
+  assert.deepEqual(writes, [{ applied_at: null }, { follow_up_on: null }]);
+});
+
+test("saveTrackerEdit rejects invalid dates before sending a request", async () => {
+  let requests = 0;
+  const db = mockDb(async () => { requests++; return Response.json([]); });
+  for (const date of ["", "2024-2-29", "2024-02-29\n", "2023-02-29", "2100-02-29",
+    "2024-04-31", "2024-00-10", "2024-13-01", "1999-12-31", "2101-01-01"]) {
+    await assert.rejects(saveTrackerEdit(db, "viewer", removalRow, { appliedOn: date }), /valid applied date/);
+    await assert.rejects(saveTrackerEdit(db, "viewer", removalRow, { followUpOn: date }), /valid follow-up date/);
+  }
+  assert.equal(requests, 0);
+});
+
+test("saveTrackerEdit rejects an applied date after the user's local today", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 29, 23) });
+  let requests = 0;
+  const db = mockDb(async () => { requests++; return Response.json([]); });
+  await assert.rejects(saveTrackerEdit(db, "viewer", removalRow, { appliedOn: "2026-12-30" }), /future/);
+  assert.equal(requests, 0);
+});
+
+test("stale date edits keep the exact version filter and never retry", async () => {
+  const requests: { params: URLSearchParams; write: unknown }[] = [];
+  const db = mockDb(async (input, init) => {
+    assert.equal(init?.method, "PATCH");
+    requests.push({ params: new URL(String(input)).searchParams, write: JSON.parse(String(init?.body)) });
+    return Response.json([]);
+  });
+  assert.equal(await saveTrackerEdit(db, "viewer", removalRow, { appliedOn: "2000-01-01" }), null);
+  assert.equal(await saveTrackerEdit(db, "viewer", removalRow, { followUpOn: null }), null);
+  assert.deepEqual(requests.map(request => request.write), [
+    { applied_at: new Date(2000, 0, 1, 12).toISOString() }, { follow_up_on: null },
+  ]);
+  for (const { params } of requests) {
+    assert.equal(params.get("user_id"), "eq.viewer");
+    assert.equal(params.get("job_id"), `eq.${removalRow.jobId}`);
+    assert.equal(params.get("updated_at"), `eq.${removalRow.updatedAt}`);
+  }
+});
+
 test("identity-wide posting status drives badges, filters, counts and pages", async () => {
   const records = [
     { id: "feed", identity: "shared", closed_at: "2026-12-10", title: "Shared" },
