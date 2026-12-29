@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import watcher
@@ -9,7 +10,7 @@ from job_utils import canonical_url, job_identity, job_terms, term_matches, load
 from project_config import validate_config
 
 
-def job(jid='greenhouse:example:123', **kwargs):
+def job(jid='greenhouse:example:123', **kwargs) -> dict[str, Any]:
     return dict(id=jid, company='Example', title='SWE Intern', location='Austin, TX',
                 url='https://boards.greenhouse.io/example/jobs/123', **kwargs)
 

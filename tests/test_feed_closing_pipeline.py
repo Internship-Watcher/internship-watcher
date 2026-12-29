@@ -2,7 +2,7 @@ from contextlib import contextmanager, redirect_stderr
 from io import StringIO
 import json
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import psycopg
 
@@ -192,7 +192,7 @@ class RawFeedPresenceTests(unittest.TestCase):
                     "url": "https://example.com/" + i, "terms": ["Summer 2027"], **fields}
         raw = [row("badurl", url="https://[broken"), row("badterms", terms=[2027]), row("good")]
         def get(url, **kwargs):
-            return unittest.mock.Mock(status_code=200, headers={}, json=lambda: raw if url == "feed" else [])
+            return Mock(status_code=200, headers={}, json=lambda: raw if url == "feed" else [])
         with patch.object(watcher.requests, "get", side_effect=get):
             result = watcher.discover(cfg)
         self.assertEqual({j["id"] for j in result}, {"simplify:good"})
@@ -208,7 +208,7 @@ class RawFeedPresenceTests(unittest.TestCase):
                     base = {"active": True, "title": "Software Intern", "url": "https://example.com/job"}
                     rows = [{**base, "id": "bad", "date_posted": time.time() - age, "locations": None},
                             {**base, "id": "good", "date_posted": time.time(), "locations": ["Remote"]}]
-                    response = unittest.mock.Mock(status_code=200, headers={}, json=lambda: rows)
+                    response = Mock(status_code=200, headers={}, json=lambda: rows)
                     with patch.object(watcher.requests, "get", return_value=response):
                         result = watcher.discover({"simplify": {"enabled": False},
                                                   source: {"enabled": True, "url": "feed"}})
@@ -250,7 +250,7 @@ class RawFeedPresenceTests(unittest.TestCase):
                listing("company", company_name="Other"),
                listing("keep"), listing("inactive", active=False),
                listing("hidden", is_visible=False)]
-        response = unittest.mock.Mock(status_code=200, headers={}, json=lambda: raw)
+        response = Mock(status_code=200, headers={}, json=lambda: raw)
         with patch.object(watcher.requests, "get", return_value=response):
             result = watcher.discover(cfg)
         self.assertEqual({j["id"] for j in result}, {"simplify:keep"})
