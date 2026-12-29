@@ -37,3 +37,10 @@ export function cleanListing<T extends { title: string; terms: string[] | null }
   const seasons = titleSeasons(title);
   return { ...job, title, terms: seasons.length ? [...new Set([...(job.terms ?? []), ...seasons])] : job.terms };
 }
+
+/** Values feeds use when a posting names no term. */
+export const PLACEHOLDER_TERM = /^(n\/?a|none|null|unknown|unspecified|tbd|tba|not (listed|specified)|-+)$/i;
+
+export function listsTerm(terms: readonly string[] | null | undefined) {
+  return (terms ?? []).some((term) => term.trim() !== "" && !PLACEHOLDER_TERM.test(term.trim()));
+}

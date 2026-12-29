@@ -819,7 +819,7 @@ export function SettingsPage({ userId, email, hiddenRoles }: SettingsPageProps) 
               <h2 id="st-companies-heading" className="st-section-title">
                 Your companies
               </h2>
-              <p className="st-section-sub">These get the pings.</p>
+              <p className="st-section-sub">Starred and highlighted in the feed. For you can be limited to them.</p>
             </div>
             <StatusText state={companiesState} />
           </div>

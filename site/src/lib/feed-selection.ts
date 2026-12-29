@@ -1,9 +1,10 @@
 // Pure, in-memory equivalent of the PostgREST feed queries (applyFilters, fetchCounts, fetchDigest).
 // Input is the public 45-day activity window ordered first_seen desc, id asc.
-import { CATEGORY_RULES, inferLevel } from "./classify.ts";
+import { CATEGORY_RULES, inferLevel, isBothLevels } from "./classify.ts";
 import { POSTED, searchTerms, parseSearch, type FeedContext, type FeedFilters } from "./feed.ts";
 import { roleId, type RoleGroup } from "./feed-groups.ts";
-import { companyKey } from "./listing-text.ts";
+import { companyKey, listsTerm } from "./listing-text.ts";
+import { placeMatcher } from "./places.ts";
 import { matchesSignals } from "./role-highlights.ts";
 import type { Candidate } from "./recommendation-types.ts";
 
@@ -23,7 +24,7 @@ function prepareJob(job: Candidate) {
   const categories = CATEGORY_RULES.reduce((mask, rule, i) =>
     rule.title.test(job.title) || (job.category !== null && rule.column.includes(job.category)) ? mask | (1 << i) : mask, 0);
   return {
-    job, categories, key: roleId(job), level: inferLevel(job.title),
+    job, categories, key: roleId(job), level: inferLevel(job.title), both: isBothLevels(job.title),
     firstSeen: Date.parse(job.first_seen), lastSeen: Date.parse(job.last_seen),
     company: companyKey(job.company), companyText: job.company.toLowerCase(), title: job.title.toLowerCase(), location: job.location.toLowerCase(),
   };
@@ -70,7 +71,10 @@ export function selectFeed(
     };
   });
   const term = filters.term || search.term;
+  // Picking a term keeps roles that list none, since most don't. A typed season stays exact.
+  const keepUnlisted = Boolean(filters.term) && !filters.listedTerm;
   const loc = filters.loc.toLowerCase();
+  const place = placeMatcher(filters.loc);
   const company = companyKey(filters.company);
   const categories = CATEGORY_RULES.reduce((mask, rule, i) =>
     filters.cats.includes(rule.category) ? mask | (1 << i) : mask, 0);
@@ -93,7 +97,7 @@ export function selectFeed(
     const entry = prepared[i];
     const { job, key, level, firstSeen, company: jobCompany, location } = entry;
     if (!(entry.lastSeen >= windowFrom) || closed.has(job.id)) continue;
-    const sameLevel = level === filters.level;
+    const sameLevel = entry.both || level === filters.level;
 
     if (sameLevel && !companyRoles.has(key)) {
       companyRoles.add(key);
@@ -108,19 +112,19 @@ export function selectFeed(
 
     if (company && jobCompany !== company) continue;
     if (filters.top && !top.has(jobCompany)) continue;
-    if (term && !job.terms?.includes(term)) continue;
-    if (loc && !location.includes(loc)) continue;
+    if (term && !job.terms?.includes(term) && !(keepUnlisted && !listsTerm(job.terms))) continue;
+    if (loc && !(place ? place(job.location) : location.includes(loc))) continue;
     if (filters.remote && !location.includes("remote")) continue;
     if (categories && !(categories & entry.categories)) continue;
     if (matchers.length && !matchers.every(matches => matches(entry.title, entry.companyText, location))) continue;
     if (signalsActive && !matchesSignals(ctx.listings?.[job.id], filters)) continue;
 
-    if (!sameLevel) {
+    if (entry.both || !sameLevel) {
       if (!otherLevel.has(key)) {
         otherLevel.add(key);
-        if (!recent || firstSeen >= postedFrom) counts[level]++;
+        if (!recent || firstSeen >= postedFrom) counts[filters.level === "bs" ? "grad" : "bs"]++;
       }
-      continue;
+      if (!sameLevel) continue;
     }
 
     const group = chosen.get(key);
@@ -137,7 +141,7 @@ export function selectFeed(
         first_seen: job.first_seen, firstSeenMs: firstSeen, openings: [job] };
       chosen.set(key, role);
       selected.push(role);
-      counts[level]++;
+      counts[filters.level]++;
       if (lastVisit && firstSeen > lastVisit) counts.newSince!++;
     }
   }

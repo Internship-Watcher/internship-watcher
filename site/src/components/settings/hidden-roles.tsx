@@ -72,9 +72,12 @@ export function HiddenRoles({ userId, initialRoles }: { userId: string; initialR
   return (
     <section className="panel st-section" aria-labelledby="st-hidden-heading">
       <div className="st-section-head">
-        <h2 id="st-hidden-heading" className="st-section-title" ref={headingRef} tabIndex={-1}>
-          Hidden roles
-        </h2>
+        <div>
+          <h2 id="st-hidden-heading" className="st-section-title" ref={headingRef} tabIndex={-1}>
+            Hidden roles
+          </h2>
+          <p className="st-section-sub">Hidden from For you only. They still show in Latest.</p>
+        </div>
         {roles.length > 0 && <span className="st-count">{roles.length}</span>}
       </div>
 

@@ -2,15 +2,14 @@
 // and explicit feed filters; this module applies the saved preferences and orders what is left.
 import { CATEGORIES, inferCategory, type Category } from "./classify.ts";
 import { roleId, type RoleGroup } from "./feed-groups.ts";
-import { companyKey } from "./listing-text.ts";
+import { companyKey, PLACEHOLDER_TERM } from "./listing-text.ts";
+import { placeMatcher } from "./places.ts";
 import type { Candidate, PickedRole, Profile } from "./recommendation-types.ts";
 
 const LIMIT = 10;
 
 // Saved-category similarity never scores; it only breaks ties between equal scores.
 const WEIGHT = { role: 40, category: 30, term: 12, location: 8, company: 4 } as const;
-
-const PLACEHOLDER_TERM = /^(n\/?a|none|null|unknown|unspecified|tbd|tba|not (listed|specified)|-+)$/i;
 
 function clean(values: readonly string[] | null | undefined): string[] {
   const seen = new Set<string>();
@@ -71,7 +70,10 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
   if (!hasPreferences(profile)) return [];
   const prefs = profile.preferences;
   const roles = phrases(prefs.roles);
-  const locations = phrases(prefs.locations);
+  const locations = clean(prefs.locations).map((text) => {
+    const place = placeMatcher(text), phrase = phraseRegex(text);
+    return { text, matches: place ?? ((location: string) => phrase.test(location)) };
+  });
   const excluded = phrases(prefs.exclude_roles);
   const categories = preferredCategories(prefs.categories);
   const terms = clean(prefs.terms).map((term) => term.toLowerCase());
@@ -105,7 +107,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
     const roleMatch = firstMatch(roles, title);
     const category = inferCategory(title, job.category);
     const categoryMatch = category && categories.has(category) ? category : null;
-    const locationMatch = firstMatch(locations, job.location ?? "");
+    const locationMatch = locations.find(({ matches }) => matches(job.location ?? ""))?.text ?? null;
     const similar = !categoryMatch && category !== null && savedCategories.has(category);
     if (!roleMatch && !categoryMatch && !termMatch && !locationMatch && !similar) continue;
 

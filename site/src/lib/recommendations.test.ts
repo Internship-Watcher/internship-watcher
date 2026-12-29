@@ -204,3 +204,9 @@ test("a For You role opens only the openings that fit, plus ones already tracked
   assert.equal(role.job.id, "summer");
   assert.deepEqual(role.openings?.map(({ id }) => id), ["saved", "summer"]);
 });
+
+test("a preferred state matches its abbreviation in a job's location", () => {
+  const p = profile({ preferences: preferences({ locations: ["Texas"], only_top_companies: false }) });
+  const picked = rankRecommendations([candidate({ id: "tx", location: "Austin, TX" }), candidate({ id: "wa", title: "Data Intern", location: "Seattle, WA" })], p, Date.parse("2026-12-20T00:00:00Z"));
+  assert.deepEqual(picked.map(({ job, reasons }) => [job.id, reasons]), [["tx", ["Texas"]]]);
+});

@@ -15,8 +15,8 @@ export const POSTED_LABEL: Record<Posted, string> = { "1h": "last hour", "24h": 
 export const TERM_OPTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027"];
 
 
-export type FeedFilters = SignalFilters & { forYou: boolean; q: string; level: Level; cats: Category[]; posted: Posted; term: string; loc: string; remote: boolean; top: boolean; company: string };
-export const DEFAULT_FILTERS: FeedFilters = { forYou: false, pay: false, sponsor: "", q: "", level: "bs", cats: [], posted: "45d", term: "", loc: "", remote: false, top: false, company: "" };
+export type FeedFilters = SignalFilters & { forYou: boolean; q: string; level: Level; cats: Category[]; posted: Posted; term: string; listedTerm: boolean; loc: string; remote: boolean; top: boolean; company: string };
+export const DEFAULT_FILTERS: FeedFilters = { forYou: false, pay: false, sponsor: "", q: "", level: "bs", cats: [], posted: "45d", term: "", listedTerm: false, loc: "", remote: false, top: false, company: "" };
 
 type Params = Record<string, string | string[] | undefined>;
 // A repeated key reads the same from a server render's object and a URL's params.
@@ -46,6 +46,7 @@ export function parseFilters(params: Params | URLSearchParams): FeedFilters {
     cats: [...new Set(all(params, "cat").join(",").split(",").map((value) => value.trim()).filter(isCategory))],
     posted: Object.hasOwn(POSTED, posted) ? (posted as Posted) : "45d",
     term: TERM_OPTIONS.includes(term) ? term : "",
+    listedTerm: TERM_OPTIONS.includes(term) && one(params, "listed") === "1",
     loc: cleanText(one(params, "loc")).slice(0, 80),
     remote: one(params, "remote") === "1",
     top: one(params, "top") === "1",
@@ -64,6 +65,7 @@ export function feedHref(filters: FeedFilters, patch: Partial<FeedFilters> = {})
   if (f.cats.length) params.set("cat", CATEGORIES.filter((c) => f.cats.includes(c)).join(","));
   if (f.posted !== "45d") params.set("posted", f.posted);
   if (f.term) params.set("term", f.term);
+  if (f.term && f.listedTerm) params.set("listed", "1");
   if (f.loc) params.set("loc", f.loc);
   if (f.remote) params.set("remote", "1");
   if (f.top) params.set("top", "1");
