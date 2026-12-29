@@ -16,16 +16,27 @@ CONFIG_PATH = Path(__file__).parent / "config.json"
 HEADERS = {"User-Agent": "internship-watcher/1.0 (board verification)"}
 
 
-def check(company):
-    """Return (name, ats, board, job count, error); -1 means verification failed."""
+def check(company, options=None):
+    """Return (name, ats, board, job count, error); -1 means verification failed.
+
+    `options` is the company's config entry, so each of its Workday searches is checked too.
+    """
     name, ats, board = company
     if ats == "workday":
         from watcher import SOURCE_HEALTH, fetch_workday
         try:
             url = board_url(ats, board)
-            jobs = fetch_workday(board)
-            health = SOURCE_HEALTH.get(url, {})
-            return name, ats, board, len(jobs) if health.get("ok") else -1, health.get("error")
+            options = options or {}
+            found = set()
+            # One search at a time: a combined read would hide one that fails.
+            for search in options.get("workday_searches") or [None]:
+                jobs = fetch_workday(board, workday_facets=options.get("workday_facets"),
+                                     workday_searches=[search] if search else None)
+                health = SOURCE_HEALTH.get(url, {})
+                if not health.get("ok"):
+                    return name, ats, board, -1, health.get("error")
+                found.update(job["id"] for job in jobs)
+            return name, ats, board, len(found), None
         except (ValueError, KeyError, TypeError) as exc:
             return name, ats, board, -1, type(exc).__name__
     if ats == "smartrecruiters":
@@ -71,6 +82,7 @@ def main(argv=None):
                 except ValueError as exc:
                     parser.error(str(exc))
         companies = [(board, ats, board) for ats, board in args.candidate]
+        options = [None] * len(companies)
     else:
         cfg = load_json(args.config, {})
         validate_config(cfg)
@@ -78,12 +90,12 @@ def main(argv=None):
         available = {company["name"].casefold() for company in cfg["companies"]}
         if requested - available:
             parser.error("Unknown configured companies: " + ", ".join(sorted(requested - available)))
-        companies = [(company["name"], company["ats"], company_board(company))
-                     for company in cfg["companies"]
-                     if not requested or company["name"].casefold() in requested]
+        options = [company for company in cfg["companies"]
+                   if not requested or company["name"].casefold() in requested]
+        companies = [(company["name"], company["ats"], company_board(company)) for company in options]
 
     with ThreadPoolExecutor(max_workers=16) as executor:
-        results = list(executor.map(check, companies))
+        results = list(executor.map(check, companies, options))
     failed = 0
     for name, ats, board, count, error in results:
         if error:
