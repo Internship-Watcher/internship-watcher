@@ -8,6 +8,17 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+### Changed
+
+- The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
+- RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
+- Walmart is read to 5 pages instead of 20. Its other internships are in the first three pages; the rest were pharmacy listings.
+- The laptop log says why a Workday detail check was inconclusive (HTTP status and Workday error code).
+
+### Fixed
+
+- `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.
+
 ## [1.2.0] - 2026-12-28
 
 Rollout: between pipeline runs, apply migrations `20261218000100_jobright_check_candidates.sql`, `20261219000000_smartrecruiters_board_source.sql` and `20261228000100_smartrecruiters_identities.sql`, in that order, before this reaches `main`. Remove `source-doctor.yml` from the alert Worker's live `TARGETS` before the merge, and deploy the Worker after the first pipeline run. No new secret.

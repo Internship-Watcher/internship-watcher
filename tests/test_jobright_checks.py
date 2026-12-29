@@ -66,6 +66,21 @@ class JobrightProbeTests(unittest.TestCase):
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[8:])
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[:8])
 
+    def test_forty_checks_run_and_the_rest_wait_for_the_next_run(self):
+        ids = [f'jobright:{i:x}' for i in range(41)]
+        cfg = {'companies': [], 'jobright': {'enabled': True}}
+        state = {'retry_at': 0, 'checked': []}
+        with patch.object(workday_results, '_connect') as connect, \
+             patch.object(workday_fetch, 'probe_jobright', return_value=('live', None)), \
+             patch.object(workday_fetch.time, 'sleep'):
+            def execute(sql, params):  # behaves like the view query: skip checked IDs, then LIMIT
+                checked, limit = params
+                return Mock(fetchall=lambda: [(i,) for i in ids if i not in checked][:limit])
+            connect.return_value.__enter__.return_value.execute.side_effect = execute
+            runs = [list(workday_fetch.collect(cfg, database_url='unused', jobright_state=state)['jobright_checks'])
+                    for _ in range(2)]
+        self.assertEqual(runs, [ids[:40], ids[40:]])
+
     def test_candidate_db_errors_still_allow_workday_publish(self):
         cfg = {'companies': [{'name': 'Example', 'ats': 'workday', 'tenant': 'example',
                               'site': 'Careers', 'host': 'wd5'}],
@@ -155,7 +170,7 @@ class JobrightPayloadTests(unittest.TestCase):
         payload = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(), 'boards': {}}
         for checks in ([], None, {'jobright:': 'removed'}, {'jobright:ABC': 'removed'},
                        {'jobright:cd/': 'removed'}, {'other:cd': 'removed'}, {1: 'removed'},
-                       {ID: True}, {ID: 'missing'}, {f'jobright:{i:x}': 'live' for i in range(9)}):
+                       {ID: True}, {ID: 'missing'}, {f'jobright:{i:x}': 'live' for i in range(workday_results.MAX_JOBRIGHT_CHECKS + 1)}):
             with self.subTest(checks=checks), self.assertRaisesRegex(ValueError, 'Jobright'):
                 workday_results.validate_results({**payload, 'jobright_checks': checks}, [])
         with self.assertRaises(ValueError):

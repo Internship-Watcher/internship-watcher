@@ -9,7 +9,7 @@ RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
 MAX_FIELD_CHARS = 500
 MAX_DETAIL_CHECKS = 50
-MAX_JOBRIGHT_CHECKS = 8
+MAX_JOBRIGHT_CHECKS = 40
 JOBRIGHT_ID = re.compile(r'jobright:[0-9a-f]+')
 FETCHED_AT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)')
 
