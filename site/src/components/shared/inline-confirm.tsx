@@ -4,6 +4,8 @@ import { useEffect, useId, useRef, useState } from "react";
 
 type InlineConfirmProps = {
   label: string;
+  /** Names the button when the label alone is repeated, as on each row of a list. */
+  ariaLabel?: string;
   question: string;
   confirmLabel: string;
   disabled?: boolean;
@@ -12,7 +14,7 @@ type InlineConfirmProps = {
 };
 
 /** A button that asks before acting. Focus moves to Cancel, and back to the button on cancel. */
-export function InlineConfirm({ label, question, confirmLabel, disabled, describedBy, onConfirm }: InlineConfirmProps) {
+export function InlineConfirm({ label, ariaLabel, question, confirmLabel, disabled, describedBy, onConfirm }: InlineConfirmProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -32,6 +34,7 @@ export function InlineConfirm({ label, question, confirmLabel, disabled, describ
         type="button"
         className="btn"
         disabled={disabled}
+        aria-label={ariaLabel}
         aria-describedby={describedBy}
         onClick={() => setOpen(true)}
       >
@@ -41,7 +44,7 @@ export function InlineConfirm({ label, question, confirmLabel, disabled, describ
   }
   return (
     <div
-      className="st-confirm"
+      className="confirm"
       role="group"
       aria-labelledby={questionId}
       onKeyDown={(e) => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
-import { defaultQuery, removeTrackedJob, saveTrackerEdit, trackerPage, trackerWithHistory } from "./tracker.ts";
+import { defaultQuery, removeTrackedJob, saveTrackerEdit, TrackerDateError, trackerPage, trackerWithHistory } from "./tracker.ts";
 import { trackerCsv } from "./tracker-csv.ts";
 
 function mockDb(fetch: typeof globalThis.fetch) {
@@ -132,6 +132,14 @@ test("saveTrackerEdit rejects invalid dates before sending a request", async () 
     await assert.rejects(saveTrackerEdit(db, "viewer", removalRow, { followUpOn: date }), /valid follow-up date/);
   }
   assert.equal(requests, 0);
+});
+
+test("date validation errors can be told apart from save failures", async () => {
+  const db = mockDb(async () => Response.json({ code: "42501", message: "Sign in" }, { status: 403 }));
+  await assert.rejects(saveTrackerEdit(db, "viewer", removalRow, { followUpOn: "" }), TrackerDateError);
+  await assert.rejects(saveTrackerEdit(db, "viewer", removalRow, { appliedOn: "2100-01-01" }), TrackerDateError);
+  await assert.rejects(saveTrackerEdit(db, "viewer", removalRow, { followUpOn: null }),
+    error => !(error instanceof TrackerDateError));
 });
 
 test("saveTrackerEdit rejects an applied date after the user's local today", async t => {

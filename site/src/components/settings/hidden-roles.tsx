@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { InlineConfirm } from "@/components/settings/inline-confirm";
+import { InlineConfirm } from "@/components/shared/inline-confirm";
 import { clearDismissals, setDismissed } from "@/lib/dismissals";
 import { sortHiddenRoles, type HiddenRole } from "@/lib/hidden-roles-order";
 import { createClient } from "@/lib/supabase/client";

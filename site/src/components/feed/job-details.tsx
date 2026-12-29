@@ -59,7 +59,7 @@ export type DetailNavigation = {
 type Props = {
   row: FeedRow; url: URL | null; category: string | null; seasons: string[];
   onPay: (pay: string | null) => void;
-  moreHref: string; now: number; actions: (opening: FeedOpening, name?: string) => ReactNode; openingError: (opening: FeedOpening) => string; isTracked: (opening: FeedOpening) => boolean; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
+  moreHref: string; now: number; actions: (opening: FeedOpening, name?: string) => ReactNode; openingError: (opening: FeedOpening) => ReactNode; isTracked: (opening: FeedOpening) => boolean; navigation: DetailNavigation; trigger: RefObject<HTMLButtonElement | null>;
 };
 
 const place = (location: string) => /^(remote|location unavailable)/i.test(location) ? `(${location.toLowerCase()})` : `in ${location}`;

@@ -19,12 +19,25 @@
 .tr-table td:first-child { padding-left: 12px; }
 .tr-table tbody tr:last-child td { border-bottom: 0; }
 .tr-table tbody tr:hover { background: color-mix(in srgb, var(--raised) 32%, var(--panel)); }
-.tr-table th:nth-child(1) { width: 17%; }
-.tr-table th:nth-child(2) { width: 23%; }
-.tr-table th:nth-child(3) { width: 13%; }
-.tr-table th:nth-child(4), .tr-table th:nth-child(5) { width: 10%; }
-.tr-table th:nth-child(6) { width: 19%; }
-.tr-table th:nth-child(7) { width: 8%; }
+.tr-table th:nth-child(1) { width: 13%; }
+.tr-table th:nth-child(2) { width: 16%; }
+.tr-table th:nth-child(3) { width: 11%; }
+.tr-table th:nth-child(4), .tr-table th:nth-child(5) { width: 12%; }
+.tr-table th:nth-child(6) { width: 8%; }
+.tr-table th:nth-child(7) { width: 13%; }
+.tr-table th:nth-child(8) { width: 7%; }
+.tr-table th:nth-child(9) { width: 8%; }
+.tr-table th .tr-sort { text-align: left; white-space: normal; }
+.tr-table td.tr-applied, .tr-table td.tr-follow { padding-left: 5px; padding-right: 5px; }
+.tr-date-edit { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-width: 0; }
+.tr-date-input.input { width: 100%; height: 30px; padding: 0 4px; border-radius: 6px; font-size: 11px; color: inherit; }
+.tr-date-input.is-empty:not(:focus) { color: var(--muted); opacity: .65; }
+.tr-date-clear.link-btn { font-size: 10px; }
+.tr-date-clear[aria-disabled="true"] { opacity: .45; cursor: default; }
+.tr-date-error { margin: 0; font-size: 10px; white-space: normal; }
+.tr-remove-cell .btn { height: 28px; padding: 0 6px; font-size: 11px; }
+.tr-remove-cell .btn:disabled { opacity: .45; cursor: default; }
+.tr-remove-cell .confirm { position: absolute; z-index: 20; top: calc(100% - 4px); right: 0; width: 230px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 12px; }
 .tr-company { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
 .tr-company .company-mark { width: 28px; height: 28px; border-radius: 6px; font-size: 10px; }
 .tr-company-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -77,10 +90,15 @@
   .tr-filters::-webkit-scrollbar { display: none; }
   .tr-filters .chip { height: 40px; }
   .tr-export { min-height: 44px; align-self: flex-end; }
+  .tr-empty { margin-top: 12px; padding: 28px 18px; }
+}
+
+/* Nine columns with two date inputs need a wide screen; below it each row is a card. */
+@media (max-width: 1099px) {
   .tr-table-wrap { border: 0; border-radius: 0; background: transparent; }
   .tr-table, .tr-table tbody { display: block; width: 100%; }
   .tr-table thead { display: none; }
-  .tr-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: "company role" "status status" "applied follow" "notes notes" "history history"; gap: 8px 10px; margin-bottom: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+  .tr-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: "company role" "status status" "applied follow" "activity activity" "notes notes" "history history" "remove remove"; gap: 8px 10px; margin-bottom: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
   .tr-table tbody tr:last-child { border-bottom: 1px solid var(--border); }
   .tr-table tbody tr:hover { background: var(--panel); }
   .tr-table td, .tr-table td:first-child { display: flex; align-items: center; min-width: 0; padding: 0; border: 0; font-size: 12px; }
@@ -94,10 +112,17 @@
   .tr-status-cell::before { content: "Status"; }
   .tr-status select { min-height: 34px; font-size: 12px; }
   .tr-date { justify-content: space-between; min-height: 32px; }
-  .tr-date:nth-of-type(4) { grid-area: applied; }
-  .tr-date:nth-of-type(5) { grid-area: follow; }
+  .tr-table td.tr-applied, .tr-table td.tr-follow { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; padding: 0; }
+  .tr-applied { grid-area: applied; }
+  .tr-follow { grid-area: follow; }
+  .tr-activity { grid-area: activity; }
   .tr-date::before { content: attr(data-label); }
   .tr-date time { font-size: 11px; }
+  .tr-date-input.input { height: 44px; padding: 0 8px; font-size: 12px; }
+  .tr-date-clear.link-btn { align-self: flex-end; min-height: 32px; font-size: 11px; }
+  .tr-table td.tr-remove-cell { grid-area: remove; justify-content: flex-end; }
+  .tr-remove-cell .btn { height: 44px; padding: 0 12px; font-size: 12px; }
+  .tr-remove-cell .confirm { position: static; width: 100%; justify-content: flex-end; }
   .tr-notes { grid-area: notes; display: block !important; padding-top: 3px !important; }
   .tr-notes::before { content: "Notes"; display: block; margin-bottom: 5px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; text-transform: uppercase; letter-spacing: .05em; }
   .tr-notes .input { height: 44px; padding: 0 10px; font-size: 12px; }
@@ -106,5 +131,4 @@
   .tr-history-cell::before { content: "History"; }
   .tr-history-button { min-height: 40px; font-size: 11px; }
   .tr-history-panel { right: auto; left: 0; width: min(260px, calc(100vw - 64px)); }
-  .tr-empty { margin-top: 12px; padding: 28px 18px; }
 }

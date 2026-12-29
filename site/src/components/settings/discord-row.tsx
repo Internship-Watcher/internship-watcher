@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import { InlineConfirm } from "@/components/settings/inline-confirm";
+import { InlineConfirm } from "@/components/shared/inline-confirm";
 import { extractDiscordStatus, findDiscordUnlink } from "@/lib/discord-status";
 import { createClient } from "@/lib/supabase/client";
 

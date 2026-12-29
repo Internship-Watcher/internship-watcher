@@ -93,6 +93,10 @@ On a serverless host every instance has its own copy, so expect slower first loa
 
 The first page and `GET /api/feed` use the same filters and order. Changing a filter cancels the older request. **Load more** sends the IDs already on screen, and switches to a fixed-size cursor after 10,000 roles.
 
+## Tracker
+
+The tracker opens sorted by last activity. Applied and follow-up dates can be changed or cleared, and **Remove** deletes a role with its notes and status history after asking. The feed's quick unsave never deletes notes.
+
 ## Role details
 
 Clicking a role opens a panel; the arrow beside it opens the original posting. The left and right arrow keys move between loaded roles, Escape closes the panel, and **Copy link** copies the original link.

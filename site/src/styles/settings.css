@@ -479,14 +479,6 @@
   cursor: default;
 }
 
-.st-confirm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
 .st-hidden-list {
   margin: 0;
   padding: 0;

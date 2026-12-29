@@ -118,12 +118,15 @@ export async function removeTrackedJob(db: DB, row: { jobId: string; updatedAt: 
 type TrackerEdit = { status: ApplicationStatus } | { notes: string }
   | { appliedOn: string | null } | { followUpOn: string | null };
 
+/** A date the user can fix. Its message is safe to show as written. */
+export class TrackerDateError extends Error {}
+
 function validateTrackerDate(value: string | null, label: string) {
   if (value === null) return;
   const date = new Date(`${value}T12:00:00Z`);
   if (!/^(20\d{2}|2100)-\d{2}-\d{2}$/.test(value) || Number.isNaN(date.getTime())
     || date.toISOString().slice(0, 10) !== value) {
-    throw new Error(`Enter a valid ${label} date between 2000 and 2100.`);
+    throw new TrackerDateError(`Enter a valid ${label} date between 2000 and 2100.`);
   }
 }
 
@@ -132,10 +135,10 @@ function appliedTimestamp(value: string | null) {
   validateTrackerDate(value, "applied");
   const noon = new Date(`${value}T12:00:00`);
   if (noon.getDate() !== Number(value.slice(8))) {
-    throw new Error("Enter a valid applied date in your time zone.");
+    throw new TrackerDateError("Enter a valid applied date in your time zone.");
   }
   const endOfToday = new Date().setHours(23, 59, 59, 999);
-  if (noon.getTime() > endOfToday) throw new Error("The applied date cannot be in the future.");
+  if (noon.getTime() > endOfToday) throw new TrackerDateError("The applied date cannot be in the future.");
   return noon.toISOString();
 }
 
