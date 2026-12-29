@@ -316,3 +316,11 @@ test("a role open to both degree levels shows and counts under both", () => {
   assert.deepEqual(grad.jobs.map(({ id }) => id).sort(), ["both", "ms"]);
   for (const { counts } of [bs, grad]) assert.deepEqual([counts.bs, counts.grad], [1, 2]);
 });
+
+test("the New grad tab stays empty while the other tabs keep their counts", () => {
+  const jobs = [job({ id: "bs" }), job({ id: "ms", title: "Graduate Data Intern" }), job({ id: "both", title: "Quant Research Intern (BS/MS)" })];
+  const result = selectFeed(jobs, filters({ level: "new" }), ctx());
+  assert.deepEqual(result.jobs, []);
+  assert.deepEqual([result.counts.bs, result.counts.grad], [2, 2]);
+  assert.equal(result.digest.total, 0);
+});

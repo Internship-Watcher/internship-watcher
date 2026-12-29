@@ -24,7 +24,8 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - Text, buttons and rows are larger across the site, and pages use more of a wide screen.
 - The Discord DM switch in Settings is off and marked Coming soon until those messages exist.
 - Picking a term in the feed keeps roles that list no term, which is most of them. Untick "Include roles with no listed term" to leave them out. A season typed in the search box still matches exactly.
-- Titles that say "Graduate" are under the Grad tab, and BS/MS roles are under both tabs. The tab is named Grad (MS), since the pipeline leaves out PhD and MBA roles.
+- Your companies starts empty and holds only what you add; the default list still drives the signed-out feed. An existing account keeps the companies it added, not the defaults. The presets are gone, and For you covers every company until you limit it.
+- Titles that say "Graduate" are under the Grad tab, and BS/MS roles are under both tabs. A New grad tab says those roles are coming soon.
 - The status page is only for site owners now, and the footer link to it is gone.
 - The status page shows Unknown when its last check is over 30 minutes old.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
@@ -34,6 +35,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 
 ### Fixed
 
+- Company suggestions in Settings cover every company with an open role. They came from 1,000 jobs at most.
 - The feed's Location filter and the locations in Settings treat a state's name and abbreviation alike, so "Texas" and "TX" find the same roles. "CA" also finds Canada, but no longer Chicago.
 - `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.
 - Jobs the laptop confirms are still live no longer drop off the site after 45 days, even when that run's Jobright list is incomplete. Jobs our filters now exclude don't get that extension.

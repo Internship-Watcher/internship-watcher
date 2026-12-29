@@ -17,6 +17,7 @@ export type FeedSelection = {
   digest: { total: number; companies: { name: string; count: number }[] };
 };
 
+const BOTH_LEVELS: ("bs" | "grad")[] = ["bs", "grad"];
 type PreparedJob = ReturnType<typeof prepareJob>;
 const preparedFeeds = new WeakMap<Candidate[], PreparedJob[]>();
 
@@ -24,7 +25,7 @@ function prepareJob(job: Candidate) {
   const categories = CATEGORY_RULES.reduce((mask, rule, i) =>
     rule.title.test(job.title) || (job.category !== null && rule.column.includes(job.category)) ? mask | (1 << i) : mask, 0);
   return {
-    job, categories, key: roleId(job), level: inferLevel(job.title), both: isBothLevels(job.title),
+    job, categories, key: roleId(job), levels: isBothLevels(job.title) ? BOTH_LEVELS : [inferLevel(job.title)],
     firstSeen: Date.parse(job.first_seen), lastSeen: Date.parse(job.last_seen),
     company: companyKey(job.company), companyText: job.company.toLowerCase(), title: job.title.toLowerCase(), location: job.location.toLowerCase(),
   };
@@ -95,11 +96,11 @@ export function selectFeed(
   const prepared = prepareFeed(jobs);
   for (let i = prepared.length - 1; i >= 0; i--) {
     const entry = prepared[i];
-    const { job, key, level, firstSeen, company: jobCompany, location } = entry;
+    const { job, key, firstSeen, company: jobCompany, location } = entry;
     if (!(entry.lastSeen >= windowFrom) || closed.has(job.id)) continue;
-    const sameLevel = entry.both || level === filters.level;
+    const level = entry.levels.find(level => level === filters.level);
 
-    if (sameLevel && !companyRoles.has(key)) {
+    if (level && !companyRoles.has(key)) {
       companyRoles.add(key);
       companyCounts.set(jobCompany, (companyCounts.get(jobCompany) ?? 0) + 1);
       if (firstSeen > digestSince && top.has(jobCompany)) {
@@ -119,13 +120,11 @@ export function selectFeed(
     if (matchers.length && !matchers.every(matches => matches(entry.title, entry.companyText, location))) continue;
     if (signalsActive && !matchesSignals(ctx.listings?.[job.id], filters)) continue;
 
-    if (entry.both || !sameLevel) {
-      if (!otherLevel.has(key)) {
-        otherLevel.add(key);
-        if (!recent || firstSeen >= postedFrom) counts[filters.level === "bs" ? "grad" : "bs"]++;
-      }
-      if (!sameLevel) continue;
+    if (!otherLevel.has(key)) {
+      otherLevel.add(key);
+      if (!recent || firstSeen >= postedFrom) for (const other of entry.levels) if (other !== level) counts[other]++;
     }
+    if (!level) continue;
 
     const group = chosen.get(key);
     if (group === null) continue;
@@ -141,7 +140,7 @@ export function selectFeed(
         first_seen: job.first_seen, firstSeenMs: firstSeen, openings: [job] };
       chosen.set(key, role);
       selected.push(role);
-      counts[filters.level]++;
+      counts[level]++;
       if (lastVisit && firstSeen > lastVisit) counts.newSince!++;
     }
   }

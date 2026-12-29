@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { SettingsPage } from "@/components/settings/settings-page";
+import { uniqueCompanies } from "@/lib/companies";
 import { loadDismissals } from "@/lib/dismissals";
 import type { DB } from "@/lib/feed";
 import { matchHiddenRoles } from "@/lib/hidden-roles";
@@ -19,17 +20,29 @@ async function loadHiddenRoles(db: DB, userId: string): Promise<HiddenRole[] | n
   }
 }
 
+/** The page still works without suggestions, since any name can be typed. */
+async function loadKnownCompanies() {
+  try {
+    return uniqueCompanies((await publicFeed()).jobs.map((job) => job.company));
+  } catch (err) {
+    console.error("Failed to load company suggestions", err);
+    return [];
+  }
+}
+
 export default async function Settings() {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
+  const [hiddenRoles, knownCompanies] = await Promise.all([loadHiddenRoles(supabase, user.id), loadKnownCompanies()]);
   return (
     <SettingsPage
       userId={user.id}
       email={user.email ?? ""}
-      hiddenRoles={await loadHiddenRoles(supabase, user.id)}
+      hiddenRoles={hiddenRoles}
+      knownCompanies={knownCompanies}
     />
   );
 }

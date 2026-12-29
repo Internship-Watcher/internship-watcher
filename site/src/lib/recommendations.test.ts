@@ -210,3 +210,11 @@ test("a preferred state matches its abbreviation in a job's location", () => {
   const picked = rankRecommendations([candidate({ id: "tx", location: "Austin, TX" }), candidate({ id: "wa", title: "Data Intern", location: "Seattle, WA" })], p, Date.parse("2026-12-20T00:00:00Z"));
   assert.deepEqual(picked.map(({ job, reasons }) => [job.id, reasons]), [["tx", ["Texas"]]]);
 });
+
+test("only-my-companies is ignored until the list has a company", () => {
+  const prefs = preferences({ roles: ["software"], only_top_companies: true });
+  const jobs = [candidate({ id: "one", title: "Software Intern" })];
+  const at = Date.parse("2026-12-20T00:00:00Z");
+  assert.equal(rankRecommendations(jobs, profile({ preferences: prefs, topCompanies: [] }), at).length, 1);
+  assert.equal(rankRecommendations(jobs, profile({ preferences: prefs, topCompanies: ["Elsewhere"] }), at).length, 0);
+});

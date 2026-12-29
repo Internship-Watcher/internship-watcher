@@ -37,12 +37,13 @@ export function parseFilters(params: Params | URLSearchParams): FeedFilters {
   const sponsor = one(params, "sponsor");
   const posted = one(params, "posted");
   const term = one(params, "term").trim();
+  const level = one(params, "level");
   return {
     forYou: one(params, "view") === "for-you",
     pay: one(params, "pay") === "1",
     sponsor: sponsor === "mentioned" || sponsor === "welcome" ? sponsor : "",
     q: sanitizeSearch(one(params, "q")).slice(0, 120),
-    level: one(params, "level") === "grad" ? "grad" : "bs",
+    level: level === "grad" || level === "new" ? level : "bs",
     cats: [...new Set(all(params, "cat").join(",").split(",").map((value) => value.trim()).filter(isCategory))],
     posted: Object.hasOwn(POSTED, posted) ? (posted as Posted) : "45d",
     term: TERM_OPTIONS.includes(term) ? term : "",
@@ -61,7 +62,7 @@ export function feedHref(filters: FeedFilters, patch: Partial<FeedFilters> = {})
   if (f.pay) params.set("pay", "1");
   if (f.sponsor) params.set("sponsor", f.sponsor);
   if (f.q) params.set("q", f.q);
-  if (f.level === "grad") params.set("level", "grad");
+  if (f.level !== "bs") params.set("level", f.level);
   if (f.cats.length) params.set("cat", CATEGORIES.filter((c) => f.cats.includes(c)).join(","));
   if (f.posted !== "45d") params.set("posted", f.posted);
   if (f.term) params.set("term", f.term);

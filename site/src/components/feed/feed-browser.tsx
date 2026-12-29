@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, parseSearch, searchTerms, type FeedFilters } from "@/lib/feed";
 import type { FeedPage } from "@/lib/feed-server";
@@ -10,6 +11,7 @@ import { Digest } from "./digest";
 import { FeedControls } from "./feed-controls";
 import { FeedList } from "./feed-list";
 import { staleNotice } from "@/lib/stale-notice";
+import { NewGradSoon } from "./new-grad-soon";
 import { PostingCoverage } from "./posting-coverage";
 import { RecommendationHeader, ViewSwitch } from "./recommendation-view";
 import { SearchWatch } from "./search-watch";
@@ -124,7 +126,10 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   }
   const current = page.filters;
   const loginHref = "/login?next=" + encodeURIComponent(feedHref(current));
-  const showControls = state !== "signed-out" && state !== "setup";
+  const soon = current.level === "new";
+  const total = current.level === "new" ? null : counts[current.level];
+  const noCompanies = Boolean(userId) && !topCompanies.length;
+  const showControls = soon || (state !== "signed-out" && state !== "setup");
   const stale = staleNotice(page.updatedAt ?? null, now);
   const missingIndex = (current.pay || current.sponsor) && !coverage;
   if (viewerChanged) return <p role="status">Your signed-in account changed. Refreshing… <a href={feedHref(filters)}>Reload the feed</a></p>;
@@ -135,30 +140,34 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
     {!showControls && pending && <span className="muted" role="status"> Updating results…</span>}
     {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
     <SearchWatch account={userId} filters={current} pageNow={now} navigate={(next, push) => void navigate(next, push)}
-      showToggle={showControls && state === "latest" && !missingIndex} />
-    {showControls && current.q && !missingIndex && <SearchSummary filters={current}
-      count={current.forYou ? rows.length : counts[current.level]} clear={() => change({ q: "" })} />}
+      showToggle={showControls && state === "latest" && !soon && !missingIndex} />
+    {showControls && !soon && current.q && !missingIndex && <SearchSummary filters={current}
+      count={current.forYou ? rows.length : total} clear={() => change({ q: "" })} />}
     {stale && <p className="notice" role="status">{stale}</p>}
-    {coverage && <PostingCoverage filters={current} checked={coverage.checked} total={coverage.total} />}
+    {coverage && !soon && <PostingCoverage filters={current} checked={coverage.checked} total={coverage.total} />}
     <div className="feed-layout" aria-busy={pending}>
-      {digest && <Digest entries={digest.companies} total={digest.total} filters={current} signedIn={Boolean(userId)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}
+      {digest && !soon && <Digest noCompanies={noCompanies} entries={digest.companies} total={digest.total} filters={current} signedIn={Boolean(userId)} sinceVisit={Boolean(lastVisit)} loginHref={loginHref} />}
       <div className="results">
-        {showControls && missingIndex ? <section className="panel feed-empty" role="alert"><h2>Posting filters are unavailable</h2>
+        {soon ? <NewGradSoon filters={current} /> : showControls && missingIndex ? <section className="panel feed-empty" role="alert"><h2>Posting filters are unavailable</h2>
           <a className="btn btn-primary" href={feedHref(current, { pay: false, sponsor: "" })}>Remove posting filters</a></section>
           : state !== "latest" ? <RecommendationHeader filters={current} state={state} count={rows.length} topOnly={page.topOnly} />
-          : !rows.length && <section className="panel feed-empty"><h2>No roles match these filters</h2>
+          : !rows.length && (current.top && noCompanies ? <section className="panel feed-empty"><h2>You haven’t added any companies yet</h2>
+            <p>Star a company in the feed, or add the ones you’re targeting in Settings.</p>
+            <div className="feed-alternatives"><Link className="btn btn-primary" href="/settings#companies">Add companies</Link>
+              <a className="btn" href={feedHref(current, { top: false })}>Show all companies</a></div></section>
+          : <section className="panel feed-empty"><h2>No roles match these filters</h2>
             <p>{page.alternatives.length ? "Change one filter and keep the rest of your search." : "Try a different search or remove a filter."}</p>
             <div className="feed-alternatives">
               {page.alternatives.map(({ href, label, count }) => <a className="btn" key={href} href={href}>
                 {label} ({count.toLocaleString("en-US")})
               </a>)}
               {hasActiveFilters(current) && <a className="btn" href={feedHref(DEFAULT_FILTERS, { level: current.level })}>Clear filters</a>}
-            </div></section>}
+            </div></section>)}
         {current.forYou && saveFailed && <p role="alert">Couldn’t update recommendations. Please try again.</p>}
         {current.forYou && undo && undo.user === userId && <p role="status">Hidden from For you. {" "}
           <button className="link-btn" disabled={saving || pending} onClick={() => dismiss(undo.key, false)}>Undo</button></p>}
-        {rows.length > 0 && <FeedList key={now} onDismiss={dismiss} dismissBusy={saving || pending} initialRows={rows} initialHasMore={page.hasMore}
-          filters={current} total={counts[current.level]} userId={userId} topCompanies={topCompanies}
+        {!soon && rows.length > 0 && <FeedList key={now} onDismiss={dismiss} dismissBusy={saving || pending} initialRows={rows} initialHasMore={page.hasMore}
+          filters={current} total={total} userId={userId} topCompanies={topCompanies}
           now={now} tz={timeZone} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
       </div>
     </div>

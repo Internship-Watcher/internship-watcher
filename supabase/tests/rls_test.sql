@@ -100,8 +100,9 @@ do $$ begin
   assert (select follow_up_on = (applied_at + interval '14 days')::date from public.user_jobs
            where job_id = 'greenhouse:acme:1'), 'follow-up defaulted to 14 days';
   assert (select count(*) from public.user_job_events) = 2, 'saved + applied events logged';
-  assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Beta}',
-         'top list = default + add - remove';
+  assert (select array_agg(company order by company) from public.user_top_companies) = '{Beta}',
+         'the list holds only companies the user added';
+  assert (select not only_top_companies from public.user_preferences), 'For you starts open to every company';
   assert (select count(*) from public.profiles) = 1, 'A sees only own profile';
   assert (select display_name from public.profiles) = 'Updated A', 'A can edit own display name';
   assert (select roles from public.user_preferences) = array['ML'], 'A can edit own preferences';
@@ -156,8 +157,7 @@ do $$ begin
   exception when insufficient_privilege then null; end;
   assert (select count(*) from public.user_jobs) = 0, 'B cannot see A''s tracker';
   assert (select count(*) from public.user_job_events) = 0, 'B cannot see A''s history';
-  assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Gamma}',
-         'B gets the plain default list';
+  assert (select count(*) from public.user_top_companies) = 0, 'B starts with no companies';
   assert (select count(*) from public.posting_snapshot) = 1, 'signed-in users can read posting snapshot';
   begin
     update public.posting_snapshot set generated_ms = 2;

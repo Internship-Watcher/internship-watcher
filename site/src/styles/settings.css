@@ -360,30 +360,6 @@
   gap: 8px;
 }
 
-.st-presets-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.st-preset-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-.st-preset-name {
-  font-family: var(--font-mono);
-  font-size: 16px;
-  color: var(--text);
-  cursor: pointer;
-}
-
 .st-list-head {
   display: flex;
   align-items: center;
@@ -456,15 +432,6 @@
 
 .st-add-input-wrap .input {
   width: 100%;
-}
-
-.st-companies-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 4px;
-  flex-wrap: wrap;
 }
 
 /* ---------- Hidden roles, Discord and account deletion ---------- */
@@ -601,10 +568,6 @@
     padding: 16px;
   }
 
-  .st-presets-grid {
-    grid-template-columns: 1fr;
-  }
-
   .st-section .btn,
   .st-section .input,
   .st-cat-chip,
@@ -613,7 +576,6 @@
   }
 
   .st-switch-row,
-  .st-preset-row,
   .st-inline-field,
   .st-company-row {
     min-height: 44px;

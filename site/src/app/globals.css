@@ -177,7 +177,8 @@ button:disabled { cursor: default; opacity: .6; }
 .digest-chip .plus { margin-left: auto; color: var(--accent-text); font: 13px var(--font-mono); }
 .digest-toggle { justify-content: center; color: var(--muted); border: 1px solid var(--border); margin: 8px 6px 0; }
 .digest-footer { border-top: 1px solid var(--border); padding-top: 14px; color: var(--accent-text); font-size: 12px; }
-.digest-footer a:hover { text-decoration: underline; }
+.digest-footer a:hover, .digest-add:hover { text-decoration: underline; }
+.digest-add { color: var(--accent-text); }
 @media (min-width: 980px) {
   .feed-layout:has(.digest) { grid-template-columns: minmax(0, 1fr) 292px; }
   .digest { grid-column: 2; grid-row: 1; }

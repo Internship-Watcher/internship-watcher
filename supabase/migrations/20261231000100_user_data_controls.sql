@@ -66,3 +66,10 @@ $$;
 
 revoke execute on function public.is_site_owner() from public, anon, authenticated, service_role;
 grant execute on function public.is_site_owner() to authenticated;
+
+-- "Your companies" holds only what the person added. The default list still drives the signed-out feed.
+create or replace view public.user_top_companies with (security_invoker = true) as
+  select user_id, company from public.user_top_company_overrides where action = 'add';
+
+-- With an empty list, limiting For you to those companies would leave it blank.
+alter table public.user_preferences alter column only_top_companies set default false;

@@ -63,7 +63,7 @@ export async function feedPage(db: DB, filters: FeedFilters, userId: string | nu
   profile.topCompanies = topCompanies;
   if (!hasPreferences(profile)) return { ...empty, state: "setup" as const };
   const rows = await shortlist(filters, { now, closed, topCompanies, listings: index?.jobs }, profile, db, userId);
-  return { ...empty, rows, coverage: coverage(index), topCompanies, topOnly: profile.preferences.only_top_companies,
+  return { ...empty, rows, coverage: coverage(index), topCompanies, topOnly: profile.preferences.only_top_companies && topCompanies.length > 0,
     state: rows.length ? "ready" as const : "empty" as const };
 }
 

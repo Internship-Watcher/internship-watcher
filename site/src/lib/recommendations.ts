@@ -92,7 +92,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
     if (firstMatch(excluded, title)) continue;
 
     const isTop = topCompanies.has(companyKey(job.company ?? ""));
-    if (prefs.only_top_companies && !isTop) continue;
+    if (prefs.only_top_companies && topCompanies.size && !isTop) continue;
 
     // Term policy: a listed term must match; an unlisted one passes only when unknown terms are kept.
     let termMatch: string | null = null;
