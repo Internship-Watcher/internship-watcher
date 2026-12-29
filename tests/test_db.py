@@ -615,3 +615,26 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
                 conn.execute("select count(*) from public.state_docs")
             with self.assertRaises(psycopg.Error):
                 conn.execute("delete from public.workday_results")
+
+    def test_laptop_role_keeps_newest_results(self):
+        from contextlib import nullcontext
+
+        import workday_results
+        board, newer = self.results()
+        checked_at = workday_results.parse_fetched_at(newer["fetched_at"])
+        older = {**newer, "fetched_at": (checked_at - timedelta(minutes=1)).isoformat(),
+                 "boards": {}}
+        later = {**newer, "fetched_at": (checked_at + timedelta(seconds=1)).isoformat()}
+        with psycopg.connect(TEST_URL) as conn:
+            conn.execute("set role workday_laptop")
+            with patch.object(workday_results, "_connect", return_value=nullcontext(conn)):
+                workday_results.write_results_db(TEST_URL, newer)
+                workday_results.write_results_db(TEST_URL, older)
+                self.assertEqual(workday_results.read_results_db(TEST_URL, [board]), newer)
+                workday_results.write_results_db(TEST_URL, later)
+                self.assertEqual(workday_results.read_results_db(TEST_URL, [board]), later)
+                # A laptop clock that ran ahead must not block every later scan.
+                ahead = {**newer, "fetched_at": (checked_at + timedelta(days=30)).isoformat()}
+                workday_results.write_results_db(TEST_URL, ahead)
+                workday_results.write_results_db(TEST_URL, later)
+                self.assertEqual(workday_results.read_results_db(TEST_URL, [board]), later)

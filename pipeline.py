@@ -106,13 +106,15 @@ def main():
         write_attempted = True
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
+        jobright_checks = getattr(all_jobs, "jobright_checks", {})
+        jobright_live_ids = {job_id for job_id, status in jobright_checks.items() if status == "live"}
         # Count prior open rows first and commit their closures with the new listings.
         with db.connect() as conn:
             db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
                                        jobright_missing_grace_days=cfg.get("jobright", {}).get(
                                            "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
-                                       title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}), conn=conn)
-            jobright_checks = getattr(all_jobs, "jobright_checks", {})
+                                       title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}),
+                                       jobright_live_ids=jobright_live_ids, conn=conn)
             if jobright_checks and "jobright" in feed_seen_ids:
                 try:
                     with conn.transaction():

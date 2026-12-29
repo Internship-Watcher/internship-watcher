@@ -77,6 +77,15 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_fresh(sample(datetime.now(timezone.utc) + timedelta(minutes=10)), [BOARD])
 
+    def test_laptop_reader_marks_a_false_complete_board_as_truncated(self):
+        data = sample()
+        data['boards'][BOARD].update(truncated=False, total=2)
+        with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', lambda boards: check_fresh(data, boards)), \
+             patch.object(watcher.requests, 'post') as post:
+            self.assertEqual(len(watcher.discover(CFG)), 1)
+        post.assert_not_called()
+        self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
+
     def test_results_reject_control_characters_and_huge_fields(self):
         for field, value in (('url', 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/B\n'),
                              ('url', 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A\t/B'),

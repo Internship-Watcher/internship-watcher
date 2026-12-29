@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 
@@ -24,6 +25,23 @@ from job_utils import job_identity
 TEST_URL = os.environ.get("TEST_DATABASE_URL")
 ROOT = Path(__file__).resolve().parents[1]
 BOARD_URL = "https://boards.greenhouse.io/acme/jobs/123"
+SMARTRECRUITERS_LINKS = (
+    ("https://jobs.smartrecruiters.com/AcmeLabs/744000104582860-software-engineering-intern?trid=simplify",
+     "smartrecruiters:acmelabs:744000104582860"),
+    ("http://SmartRecruiters.com:8080/AcmeLabs/744000104582860/#apply", "smartrecruiters:acmelabs:744000104582860"),
+    ("https://careers.smartrecruiters.com/Acme-Labs/000174-data-intern/", "smartrecruiters:acme-labs:000174"),
+    ("https://smartrecruiters.com.evil.test/AcmeLabs/123-engineer", None),
+    ("https://jobs.smartrecruiters.com/AcmeLabs/123/extra", None),
+    ("https://jobs.smartrecruiters.com/AcmeLabs/123abc/", None),
+)
+
+
+class SmartRecruitersIdentityTests(unittest.TestCase):
+    def test_public_links_share_the_board_identity(self):
+        for url, expected in SMARTRECRUITERS_LINKS:
+            with self.subTest(url=url):
+                actual = job_identity({"url": url})
+                self.assertEqual(actual if actual.startswith("smartrecruiters:") else None, expected)
 
 
 def main_feed_relation():
@@ -78,6 +96,83 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
+
+    def test_smartrecruiters_identity_migration_preserves_history_and_old_writers(self):
+        from job_utils import canonical_url
+
+        migration = (ROOT / "supabase/migrations/20261228000100_smartrecruiters_identities.sql").read_text()
+        user_id = "00000000-0000-4000-8000-000000000101"
+        def legacy(url):
+            # The old canonicalizer did not strip a SmartRecruiters posting's slug.
+            p = urlsplit(url)
+            return "url:" + urlunsplit(p._replace(netloc=p.netloc.lower()))
+
+        links = [(f"simplify:smart-{i}", legacy(url), url) for i, (url, _) in enumerate(SMARTRECRUITERS_LINKS)]
+        feed_id, old_identity, feed_url = links[0]
+        identity = job_identity({"url": feed_url})
+        direct = {**self.board_copy, "id": identity, "url": canonical_url(feed_url), "source": "smartrecruiters"}
+        greenhouse = {**self.feed_copy, "id": "simplify:greenhouse-query", "url": feed_url + "&gh_jid=401"}
+        db.upsert_jobs([direct, greenhouse], self.board_seen)
+        with db.connect() as conn:
+            conn.execute("drop trigger normalize_smartrecruiters_job_identity on public.jobs")
+            conn.execute("drop trigger normalize_smartrecruiters_dismissal on public.recommendation_dismissals")
+            conn.execute("insert into auth.users (id) values (%s)", (user_id,))
+            with conn.cursor() as cur:
+                cur.executemany("""insert into public.jobs
+                    (id, identity, url, source, company, title, location, first_seen, last_seen, closed_at)
+                    values (%s, %s, %s, 'simplify', 'Acme', 'SWE Intern', 'Remote', %s, %s, %s)""",
+                    [(*link, self.feed_seen, self.board_seen, self.board_seen if i == 2 else None)
+                     for i, link in enumerate(links)])
+                # Simulate two formerly separate dismissals for the same role.
+                cur.executemany("insert into public.recommendation_dismissals values (%s, %s)",
+                                [(user_id, old_identity), (user_id, identity), (user_id, links[2][1])])
+            conn.execute("""insert into public.user_jobs (user_id, job_id, notes)
+                            values (%s, %s, 'Keep my notes')""", (user_id, feed_id))
+            conn.execute("select public.refresh_feed_snapshot()")
+            self.assertEqual(conn.execute("select count(*) from public.feed_jobs where identity in (%s, %s)",
+                                          (old_identity, identity)).fetchone(), (2,))
+            # Measure the migration's actual UPDATE with data present, then roll back the measurement.
+            update = re.search(r"(?ms)^update public[.]jobs\b.*?;", migration)[0]
+            with conn.transaction(force_rollback=True):
+                plan = conn.execute("explain (analyze, buffers) " + update).fetchall()
+                print("\n".join(line for (line,) in plan))
+        for _ in range(2):
+            with db.connect() as conn:
+                conn.execute(migration)
+        with db.connect() as conn:
+            for i, (job_id, old, url) in enumerate(links):
+                with self.subTest(url=url):
+                    sql_identity, = conn.execute("select public.smartrecruiters_identity_from_legacy(%s)",
+                                                 (old,)).fetchone()
+                    python_identity = job_identity({"url": url})
+                    self.assertEqual(sql_identity, python_identity if python_identity.startswith("smartrecruiters:") else None)
+                    self.assertEqual(sql_identity, SMARTRECRUITERS_LINKS[i][1])
+                    self.assertEqual(conn.execute("""select identity, first_seen, last_seen, closed_at from public.jobs
+                                                    where id = %s""", (job_id,)).fetchone(),
+                                     (sql_identity or old, self.feed_seen, self.board_seen,
+                                      self.board_seen if i == 2 else None))
+            self.assertEqual(conn.execute("select identity from public.jobs where id = %s",
+                                          (greenhouse["id"],)).fetchone(), ("greenhouse:401",))
+            self.assertEqual(conn.execute("""select member_identities from public.feed_jobs
+                                            where identity = %s""", (identity,)).fetchone(), ([identity],))
+            self.assertEqual(conn.execute("select notes from public.user_jobs where job_id = %s",
+                                          (feed_id,)).fetchone(), ("Keep my notes",))
+            self.assertEqual(set(conn.execute("select identity from public.recommendation_dismissals")),
+                             {(identity,), (SMARTRECRUITERS_LINKS[2][1],)})
+            with patch.object(db, "job_identity", return_value=old_identity):
+                # Main's older INSERT ... ON CONFLICT must neither revert an existing
+                # row nor introduce a legacy identity on a newly discovered URL.
+                old_job = {**self.feed_copy, "id": feed_id, "url": feed_url}
+                db.upsert_jobs([old_job, {**old_job, "id": "simplify:old-writer"}],
+                               self.board_seen, conn=conn)
+            self.assertEqual(conn.execute("select count(*) from public.jobs where identity = %s",
+                                          (identity,)).fetchone(), (4,))
+            conn.execute("set local role authenticated")
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (user_id,))
+            conn.execute("""insert into public.recommendation_dismissals values (%s, %s)
+                            on conflict do nothing""", (user_id, links[1][1]))
+            self.assertEqual(set(conn.execute("select identity from public.recommendation_dismissals")),
+                             {(identity,), (SMARTRECRUITERS_LINKS[2][1],)})
 
     def test_active_old_job_uses_last_seen_and_preserves_first_seen(self):
         old = self.feed_seen - timedelta(days=46)
@@ -226,6 +321,33 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                                              now - timedelta(minutes=10), conn=conn)
             rows = dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'"))
         self.assertEqual(rows, {absent: None, recent: None, qualifying: now})
+
+    def test_fresh_live_jobright_check_prevents_thirty_day_closure(self):
+        live, unknown, missing, present = (f'jobright:{i}' for i in range(4))
+        old = self.feed_seen - timedelta(days=31)
+        db.upsert_jobs([{**self.feed_copy, 'id': job_id, 'source': 'jobright'}
+                        for job_id in (live, unknown, missing, present)], old)
+        with db.connect() as conn:
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values ('missing-feed:jobright', 'value', %s)""",
+                         (db.Jsonb({'missing': dict.fromkeys((live, unknown, missing), old.timestamp())}),))
+        cfg = '{"companies":[],"workday_source":"laptop","jobright":{"enabled":true,"repos":["Test"]},"simplify":{"enabled":false}}'
+        data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(),
+                'boards': {}, 'jobright_checks': {live: 'live', unknown: 'unknown'}}
+        def feed(cfg):
+            watcher.SOURCE_HEALTH['https://raw.githubusercontent.com/jobright-ai/Test/master/README.md'] = {'ok': True}
+            return watcher.FeedJobs(present_ids={present})
+
+        self.addCleanup(setattr, watcher, 'WORKDAY_RESULTS_LOADER', watcher.WORKDAY_RESULTS_LOADER)
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=cfg), \
+             patch.object(watcher, 'fetch_jobright', side_effect=feed), \
+             patch.object(workday_results, 'read_results_db',
+                          side_effect=lambda url, boards: workday_results.check_fresh(data, boards)):
+            self.assertEqual(pipeline.main(), 0)
+        with db.connect() as conn:
+            closed = {row[0] for row in conn.execute(
+                "select id from public.jobs where source = 'jobright' and closed_at is not null")}
+        self.assertEqual(closed, {unknown, missing})
 
     def test_expired_board_does_not_match_shortlink(self):
         for closed in (False, True):

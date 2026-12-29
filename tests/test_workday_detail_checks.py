@@ -195,6 +195,24 @@ class DetailBudgetTests(unittest.TestCase):
         self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'live'})
         self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
 
+    def test_invalid_stored_candidate_warns_and_other_checks_still_publish(self):
+        invalid = f'workday:{BOARD}:/job/123'
+        result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
+        with patch.object(workday_fetch, '_fetch_board', return_value=(BOARD, result, {})), \
+             patch.object(workday_results, '_connect') as connect, \
+             patch.object(watcher.requests, 'get', return_value=response(404, {
+                 'errorCode': 'S21', 'httpStatus': 404})) as get, \
+             patch.object(workday_fetch.time, 'sleep'), redirect_stderr(StringIO()) as stderr:
+            connect.return_value.__enter__.return_value.execute.return_value.fetchall.return_value = [
+                (BOARD, invalid), (BOARD, JOB_ID)]
+            data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
+                                         backoff_path=self.path.with_name('backoff.json'))
+        self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'removed'})
+        get.assert_called_once()
+        warning, = stderr.getvalue().splitlines()
+        self.assertIn('invalid Workday detail candidate', warning)
+        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+
     def test_bad_cursor_warns_without_probing_or_preventing_publish(self):
         config_path = self.path.with_name('config.json')
         config_path.write_text(json.dumps(CFG))
