@@ -129,8 +129,8 @@ button:disabled { cursor: default; opacity: .6; }
 .degree-tabs { display: flex; gap: 24px; }
 .degree-tab { padding: 0 0 12px; color: var(--muted); border-bottom: 2px solid transparent; font-size: 15px; font-weight: 600; margin-bottom: -1px; }
 .degree-tab[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent); }
-.degree-tab .count { font-family: var(--font-mono); font-size: 15px; font-weight: 400; color: var(--muted); }
-.degree-total { padding-bottom: 12px; font-family: var(--font-mono); font-size: 15px; color: var(--muted); }
+.degree-tab .count { font-family: var(--font-mono); font-size: 14px; font-weight: 400; color: var(--muted); }
+.degree-total { padding-bottom: 12px; font-family: var(--font-mono); font-size: 14px; color: var(--muted); }
 
 /* ---------- Feed: filter bar ---------- */
 .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
@@ -194,7 +194,7 @@ button:disabled { cursor: default; opacity: .6; }
 }
 /* ---------- Feed: groups and rows ---------- */
 .time-group { margin-top: 24px; }
-.group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 15px; color: var(--muted); }
+.group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 14px; color: var(--muted); }
 .group-head::after { content: ""; height: 1px; background: var(--border); flex: 1; }
 .row-list { border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overflow: hidden; }
 .job-row { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 14px; padding: 15px 18px; border-top: 1px solid var(--border); background: var(--panel); }
