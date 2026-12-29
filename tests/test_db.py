@@ -629,12 +629,17 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
             conn.execute("set role workday_laptop")
             with patch.object(workday_results, "_connect", return_value=nullcontext(conn)):
                 workday_results.write_results_db(TEST_URL, newer)
-                workday_results.write_results_db(TEST_URL, older)
+                with self.assertRaisesRegex(ValueError, "not saved"):
+                    workday_results.write_results_db(TEST_URL, older)
                 self.assertEqual(workday_results.read_results_db(TEST_URL, [board]), newer)
                 workday_results.write_results_db(TEST_URL, later)
                 self.assertEqual(workday_results.read_results_db(TEST_URL, [board]), later)
-                # A laptop clock that ran ahead must not block every later scan.
-                ahead = {**newer, "fetched_at": (checked_at + timedelta(days=30)).isoformat()}
-                workday_results.write_results_db(TEST_URL, ahead)
+                # The reader refuses a scan dated over 5 minutes ahead, so it must not replace a good one.
+                ahead = {**newer, "fetched_at": (datetime.now(timezone.utc) + timedelta(minutes=8)).isoformat()}
+                with self.assertRaisesRegex(ValueError, "not saved"):
+                    workday_results.write_results_db(TEST_URL, ahead)
+                self.assertEqual(workday_results.read_results_db(TEST_URL, [board]), later)
+                # A row already stored by a wrong clock must not block the next good scan.
+                conn.execute("update public.workday_results set fetched_at = %s", (ahead["fetched_at"],))
                 workday_results.write_results_db(TEST_URL, later)
                 self.assertEqual(workday_results.read_results_db(TEST_URL, [board]), later)

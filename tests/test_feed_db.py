@@ -30,6 +30,7 @@ SMARTRECRUITERS_LINKS = (
      "smartrecruiters:acmelabs:744000104582860"),
     ("http://SmartRecruiters.com:8080/AcmeLabs/744000104582860/#apply", "smartrecruiters:acmelabs:744000104582860"),
     ("https://careers.smartrecruiters.com/Acme-Labs/000174-data-intern/", "smartrecruiters:acme-labs:000174"),
+    ("https://careers.smartrecruiters.com/Acme-Labs/000175-data-intern//", "smartrecruiters:acme-labs:000175"),
     ("https://smartrecruiters.com.evil.test/AcmeLabs/123-engineer", None),
     ("https://jobs.smartrecruiters.com/AcmeLabs/123/extra", None),
     ("https://jobs.smartrecruiters.com/AcmeLabs/123abc/", None),
@@ -321,6 +322,28 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                                              now - timedelta(minutes=10), conn=conn)
             rows = dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'"))
         self.assertEqual(rows, {absent: None, recent: None, qualifying: now})
+
+    def test_live_jobright_check_restarts_the_absence_timer(self):
+        job_id, present = 'jobright:ab', 'jobright:bc'
+        now = datetime.now(timezone.utc)
+        old, checked_at = now - timedelta(days=31), now - timedelta(minutes=20)
+        db.upsert_jobs([{**self.feed_copy, 'id': i, 'source': 'jobright'} for i in (job_id, present)], old)
+        with db.connect() as conn:
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values ('missing-feed:jobright', 'value', %s)""",
+                         (db.Jsonb({'missing': {job_id: old.timestamp()}}),))
+        def closed():
+            with db.connect() as conn:
+                return conn.execute("select closed_at from public.jobs where id = %s", (job_id,)).fetchone()[0]
+        feed = {'jobright': {present}}
+        db.close_missing_feed_jobs(feed, now, jobright_live_ids={job_id}, jobright_checked_at=checked_at)
+        # The next laptop run checks other jobs, so this one has no fresh result.
+        db.close_missing_feed_jobs(feed, now + timedelta(minutes=30))
+        self.assertIsNone(closed())
+        db.close_missing_feed_jobs(feed, checked_at + timedelta(days=30, seconds=-1))
+        self.assertIsNone(closed())
+        db.close_missing_feed_jobs(feed, checked_at + timedelta(days=30))
+        self.assertIsNotNone(closed())
 
     def test_fresh_live_jobright_check_prevents_thirty_day_closure(self):
         live, unknown, missing, present = (f'jobright:{i}' for i in range(4))

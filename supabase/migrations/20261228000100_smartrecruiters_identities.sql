@@ -7,7 +7,7 @@ create or replace function public.smartrecruiters_identity_from_legacy(legacy_id
 returns text language sql immutable strict parallel safe set search_path = pg_catalog as $$
   select 'smartrecruiters:' || lower(posting[1]) || ':' || posting[2]
   from regexp_match(legacy_identity,
-    '^url:https?://(?:[^/?#]*@)?(?:[^:/?#@]*[.])?smartrecruiters[.]com(?::[^/?#@]*)?/([^/?#]+)/([0-9]+)(?:-[^/?#]+)?/?(?:[?#]|$)',
+    '^url:https?://(?:[^/?#]*@)?(?:[^:/?#@]*[.])?smartrecruiters[.]com(?::[^/?#@]*)?/([^/?#]+)/([0-9]+)(?:-[^/?#]+)?/*(?:[?#]|$)',
     'i') as matched(posting);
 $$;
 

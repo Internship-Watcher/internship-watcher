@@ -51,7 +51,7 @@ def clean_job(job):
     return cleaned
 
 
-_SMARTRECRUITERS_POSTING_PATH = re.compile(r'/([^/]+)/([0-9]+)(?:-[^/]+)?/?')
+_SMARTRECRUITERS_POSTING_PATH = re.compile(r'/([^/]+)/([0-9]+)(?:-[^/]+)?/*')
 
 
 def _smartrecruiters_posting(host, path):

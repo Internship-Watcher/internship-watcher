@@ -139,15 +139,19 @@ def write_results_db(url, data):
     if len(raw) > MAX_RESULTS_BYTES:
         raise ValueError('Results too large')
     with _connect(url) as conn:
-        conn.execute(
-            """insert into public.workday_results (id, fetched_at, data) values (1, %s, %s)
+        saved = conn.execute(
+            """insert into public.workday_results (id, fetched_at, data)
+               select 1, %(fetched_at)s, %(data)s
+               where %(fetched_at)s::timestamptz <= now() + make_interval(secs => %(skew)s)
                on conflict (id) do update set fetched_at = excluded.fetched_at, data = excluded.data,
                    updated_at = now()
                where public.workday_results.fetched_at < excluded.fetched_at
                   -- A row dated in the future came from a wrong laptop clock.
-                  or public.workday_results.fetched_at > now() + interval '10 minutes'""",
-            (data['fetched_at'], Jsonb(data)),
-        )
+                  or public.workday_results.fetched_at > now() + make_interval(secs => %(skew)s)""",
+            {'fetched_at': data['fetched_at'], 'data': Jsonb(data), 'skew': CLOCK_SKEW},
+        ).rowcount
+    if saved == 0:
+        raise ValueError('Results not saved: a newer scan is stored, or this clock is over 5 minutes ahead')
 
 
 def read_check_candidates_db(url, boards, seen_ids, cursor=''):

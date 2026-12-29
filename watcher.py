@@ -395,6 +395,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     paths = set()
     total = None
     raw_postings = 0
+    total_grew = False
     for page in range(max_pages):
         offset = page * WORKDAY_PAGE_SIZE
         data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
@@ -408,6 +409,9 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
             return None
         if page == 0:
             total = data["total"]
+        elif type(data.get("total")) is int and data["total"] > total:
+            # Later pages often report 0, but a higher total means jobs were added mid-scan.
+            total, total_grew = data["total"], True
         items = data["jobPostings"]
         raw_postings += len(items)
         valid = [j for j in items if isinstance(j, dict) and isinstance(j.get("title"), str)
@@ -429,7 +433,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
             # An empty search is not proof of removal (a facet may have been retired).
-            return jobs, total == 0 or len(paths) < total, raw_postings
+            return jobs, total_grew or total == 0 or len(paths) < total, raw_postings
         if page + 1 == max_pages:
             return jobs, True, raw_postings
         time.sleep(page_delay)
