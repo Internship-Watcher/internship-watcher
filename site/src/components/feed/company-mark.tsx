@@ -1,15 +1,16 @@
 "use client";
 
+import { companyKey } from "@/lib/listing-text";
 import Image from "next/image";
 import { useState } from "react";
 import domains from "@/lib/company-domains.json";
 import { initials } from "@/lib/classify";
 
-const byName = new Map(Object.entries(domains).map(([name, domain]) => [name.toLowerCase(), domain]));
+const byName = new Map(Object.entries(domains).map(([name, domain]) => [companyKey(name), domain]));
 
 export function CompanyMark({ company }: { company: string }) {
   const [failed, setFailed] = useState<string>();
-  const domain = byName.get(company.trim().toLowerCase());
+  const domain = byName.get(companyKey(company));
   if (domain && domain !== failed) {
     return <span className="logo-tile company-mark company-icon" aria-hidden="true">
       <Image src={`/companies/${domain}.png`} alt="" width={36} height={36} unoptimized
