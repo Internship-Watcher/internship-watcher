@@ -5,7 +5,7 @@ import { shortlist } from "./recommendation-feed";
 import { hasActiveFilters, dedupeCompanies, type DB, type FeedFilters, type FeedRow } from "./feed";
 import { feedAlternatives } from "./feed-alternatives";
 import { selectFeed } from "./feed-selection";
-import { nextRoles, pageWindow, type Cursor, type ShownRoles } from "./feed-pagination";
+import { pageRoles, pageWindow, type Cursor, type RolePageRequest } from "./feed-pagination";
 import { fetchTracking } from "./feed-tracking";
 import { readFeedIndex } from "./posting-index";
 import { publicFeed, publicFeedLoadedAt } from "./public-feed";
@@ -21,7 +21,7 @@ export async function userCompanies(db: DB, userId: string) {
 
 // Public data is shared. Personal lists, filters, tracker state and counts live only for this request.
 export async function latestPage(db: DB, filters: FeedFilters, userId: string | null, now: number,
-  lastVisit: number | null, after?: Cursor | ShownRoles) {
+  lastVisit: number | null, after?: Cursor | RolePageRequest) {
   const [snapshot, { index, closed }, personal] = await Promise.all([
     publicFeed(), readFeedIndex(now), userId ? userCompanies(db, userId) : null,
   ]);
@@ -29,13 +29,13 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
   const context = { now, topCompanies, closed, listings: index?.jobs, lastVisit };
   const { jobs, counts, companyCounts, digest } = selectFeed(snapshot.jobs, filters, context);
   const alternatives = !after && !jobs.length ? feedAlternatives(counts, snapshot.jobs, filters, context) : [];
-  const page = after && "shown" in after
-    ? nextRoles(jobs, after.shown, after.before, PAGE_SIZE)
-    : pageWindow(jobs, PAGE_SIZE, after);
+  const page = after && "before" in after
+    ? pageRoles(jobs, after, PAGE_SIZE)
+    : { ...pageWindow(jobs, PAGE_SIZE, after), cursor: null };
   const tracking = await fetchTracking(db, userId, page.items.flatMap(group => group.openings));
   const rows = page.items.map(group => roleRow(group, group.openings[0], context, tracking,
     Math.max(0, (companyCounts.get(companyKey(group.company)) ?? 1) - 1)));
-  return { rows, hasMore: page.hasMore, counts, alternatives, digest: hasActiveFilters(filters) ? null : digest,
+  return { rows, hasMore: page.hasMore, cursor: page.cursor, counts, alternatives, digest: hasActiveFilters(filters) ? null : digest,
     topCompanies, coverage: coverage(index), updatedAt: publicFeedLoadedAt() };
 }
 

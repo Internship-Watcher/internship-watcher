@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
 import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
 import { roleId } from "@/lib/feed-groups";
+import { identityFilters } from "@/lib/feed-tracking";
+import { cleanListing } from "@/lib/listing-text";
 import { isLegacyWatchId, WATCH_ID_BATCH_SIZE, type WatchHit } from "@/lib/watch-state";
 
 // New watches treat the last few minutes as baseline: those matches are returned and marked seen,
@@ -29,7 +31,19 @@ export async function POST(request: NextRequest) {
   try {
     const wanted = new Set(ids);
     const snapshot = await publicFeed();
-    const aliases = snapshot.jobs.filter(job => wanted.has(job.id)).map(job => [job.id, roleId(job)]);
+    const aliases: [string, string][] = [];
+    for (const job of snapshot.jobs) {
+      if (wanted.delete(job.id)) aliases.push([job.id, roleId(job)]);
+    }
+    if (wanted.size) {
+      // A closed or superseded opening can be absent from the public feed view.
+      const db = await createClient();
+      for (const filter of identityFilters([...wanted])) {
+        const { data, error } = await db.from("jobs").select("id,company,title").filter("id", "in", `(${filter})`);
+        if (error) throw error;
+        for (const job of data) aliases.push([job.id, roleId(cleanListing({ ...job, terms: null }))]);
+      }
+    }
     return Response.json(aliases, { headers });
   } catch {
     return new Response(null, { status: 503, headers });

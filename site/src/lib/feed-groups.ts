@@ -11,9 +11,10 @@ export type RoleGroup = Pick<Candidate, "id" | "company" | "title" | "first_seen
 export const ROLE_ID_LENGTH = 16;
 // Feeds spell the same title differently. Openings stay separate, so joining these hides nothing.
 const SAME_WORD: Record<string, string> = { engineering: "engineer", jr: "junior", sr: "senior" };
-const roleIds = new WeakMap<Candidate, string>();
+type RoleLabel = Pick<Candidate, "company" | "title">;
+const roleIds = new WeakMap<RoleLabel, string>();
 
-export function roleId(job: Candidate) {
+export function roleId(job: RoleLabel) {
   let id = roleIds.get(job);
   if (!id) {
     const normalized = job.title.toLowerCase().replace(/\p{P}+/gu, " ").trim().split(/\s+/)
