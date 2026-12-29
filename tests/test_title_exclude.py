@@ -25,11 +25,16 @@ class TitleExcludeTests(unittest.TestCase):
 
     def test_pharmacy_intern_titles(self):
         cfg = json.loads(Path('config.json').read_text())
-        for title in ('Pharmacy Intern', '(CAN) Pharmacy Intern', 'Pharmacy Grad Intern (Hrly)'):
+        for title in ('Pharmacy Intern', '(CAN) Pharmacy Intern', 'Pharmacy Grad Intern (Hrly)',
+                      'Pharmacy Pre-Grad Intern - WM', '(USA) Pharmacy Pre-Grad Intern - WM',
+                      "Pharmacy Pre Grad Intern - Sam's", "Pre Grad Intern - Sam's"):
             with self.subTest(title=title):
                 self.assertFalse(watcher.matches(title, cfg['include_keywords'], cfg['exclude_keywords']))
-        self.assertTrue(watcher.matches('2027 Data Analytics Intern, Specialty Pharmacy (Undergraduate)',
-                                        cfg['include_keywords'], cfg['exclude_keywords']))
+        for title in ('2027 Data Analytics Intern, Specialty Pharmacy (Undergraduate)',
+                      'Pharmacy Services Data Analytics Intern', 'Undergraduate Software Intern',
+                      'Software Engineering Intern (Pre-Graduate)', 'Graduate Intern - Data Science'):
+            with self.subTest(title=title):
+                self.assertTrue(watcher.matches(title, cfg['include_keywords'], cfg['exclude_keywords']))
 
     def test_validation(self):
         for value in ('retail', [2], ['[']):
