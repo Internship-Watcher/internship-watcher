@@ -1,8 +1,10 @@
 import json
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from time import monotonic, sleep
 from unittest.mock import patch
 
 import psycopg
@@ -747,6 +749,90 @@ class JobsDatabaseTests(unittest.TestCase):
 
 
 @unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
+class AccountSafeguardsDatabaseTests(unittest.TestCase):
+    stale_user = "00000000-0000-0000-0000-000000000601"
+    other_user = "00000000-0000-0000-0000-000000000602"
+    cap_user = "00000000-0000-0000-0000-000000000603"
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        migrations = root / "supabase/migrations"
+        safeguards = migrations / "20261230000100_account_safeguards.sql"
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("drop schema if exists public cascade")
+            conn.execute("create schema public")
+            conn.execute("drop schema if exists auth cascade")
+            conn.execute("drop role if exists anon")
+            conn.execute("drop role if exists authenticated")
+            conn.execute("drop role if exists service_role")
+            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
+            for migration in sorted(migrations.glob("*.sql")):
+                if migration < safeguards:
+                    with conn.transaction():
+                        conn.execute(migration.read_text())
+            conn.execute("insert into auth.users (id) values (%s), (%s), (%s)",
+                         (cls.stale_user, cls.other_user, cls.cap_user))
+            conn.execute("insert into auth.identities (user_id, provider, provider_id) "
+                         "values (%s, 'discord', 'stale'), (%s, 'discord', 'current')",
+                         (cls.stale_user, cls.other_user))
+            conn.execute("delete from auth.identities where provider_id = 'stale'")
+            with conn.transaction():
+                conn.execute(safeguards.read_text())
+
+    def test_discord_backfill_unlink_and_reassignment(self):
+        with psycopg.connect(TEST_URL) as conn, conn.transaction(force_rollback=True):
+            def discord(user):
+                return conn.execute("select discord_user_id from public.profiles where user_id = %s",
+                                    (user,)).fetchone()[0]
+
+            self.assertIsNone(discord(self.stale_user))
+            self.assertEqual(discord(self.other_user), "current")
+            conn.execute("update auth.identities set user_id = %s where provider_id = 'current'", (self.stale_user,))
+            self.assertIsNone(discord(self.other_user))
+            self.assertEqual(discord(self.stale_user), "current")
+            conn.execute("delete from auth.identities where provider_id = 'current'")
+            self.assertIsNone(discord(self.stale_user))
+            conn.execute("insert into auth.identities (user_id, provider, provider_id) values (%s, 'discord', 'current')",
+                         (self.other_user,))
+            self.assertEqual(discord(self.other_user), "current")
+            # Deleting an account cascades through both tables with the trigger in place.
+            conn.execute("delete from auth.users where id = %s", (self.other_user,))
+            self.assertIsNone(conn.execute("select 1 from public.profiles where user_id = %s",
+                                           (self.other_user,)).fetchone())
+
+    def test_concurrent_company_overrides_stop_at_500(self):
+        insert = "insert into public.user_top_company_overrides values (%s, %s, 'add')"
+        with psycopg.connect(TEST_URL, autocommit=True) as first, psycopg.connect(TEST_URL, autocommit=True) as second:
+            first.execute("insert into public.user_top_company_overrides "
+                          "select %s, 'company-' || i, 'add' from generate_series(1, 499) i", (self.cap_user,))
+            for conn in (first, second):
+                conn.execute("set role authenticated")
+                conn.execute("select set_config('request.jwt.claim.sub', %s, false)", (self.cap_user,))
+            second.execute("set statement_timeout = '5s'")
+            second_pid = second.info.backend_pid
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with first.transaction():
+                    first.execute(insert, (self.cap_user, "concurrent-one"))
+                    pending = pool.submit(second.execute, insert, (self.cap_user, "concurrent-two"))
+                    deadline = monotonic() + 3
+                    while True:
+                        self.assertFalse(pending.done(), "the second insert completed before the first committed")
+                        blockers = first.execute("select pg_blocking_pids(%s)", (second_pid,)).fetchone()[0]
+                        if first.info.backend_pid in blockers:
+                            break
+                        self.assertLess(monotonic(), deadline, "the second insert did not wait on the first")
+                        sleep(0.01)
+                with self.assertRaises(psycopg.errors.ProgramLimitExceeded):
+                    pending.result(timeout=5)
+            self.assertEqual(first.execute("select count(*) from public.user_top_company_overrides").fetchone()[0],
+                             500)
+            first.execute("insert into public.user_top_company_overrides values (%s, 'concurrent-one', 'remove') "
+                          "on conflict (user_id, company) do update set action = excluded.action", (self.cap_user,))
+
+
+@unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
 class WorkdayResultsDatabaseTests(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[1]
@@ -758,8 +844,9 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
             conn.execute("drop role if exists authenticated")
             conn.execute("drop role if exists service_role")
             conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
-            for name in ("20261126000000_init.sql", "20261129000000_workday_results.sql"):
-                conn.execute((root / "supabase/migrations" / name).read_text())
+            for migration in sorted((root / "supabase/migrations").glob("*.sql")):
+                with conn.transaction():
+                    conn.execute(migration.read_text())
 
     def results(self):
         board = "nvidia/NVIDIAExternalCareerSite/wd5"
@@ -779,16 +866,47 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workday_results.read_results_db(TEST_URL, [board], now=datetime.now(timezone.utc) + timedelta(hours=4))
 
-    def test_laptop_role_can_only_touch_workday_results(self):
-        board, data = self.results()
+    def test_laptop_role_public_privilege_allowlist(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("set role workday_laptop")
+            allowed = conn.execute("""
+                with checked as (
+                    select c.relname, p.privilege,
+                           case when c.relkind = 'S' then has_sequence_privilege(c.oid, p.privilege)
+                                else has_table_privilege(c.oid, p.privilege) end as relation_grant,
+                           case when c.relkind <> 'S' and p.privilege in ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')
+                                then has_any_column_privilege(c.oid, p.privilege)
+                                else false end as column_grant
+                      from pg_class c
+                      join pg_namespace n on n.oid = c.relnamespace
+                      cross join lateral unnest(
+                        case when c.relkind = 'S' then array['SELECT', 'UPDATE', 'USAGE']
+                             else array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']
+                                  || case when current_setting('server_version_num')::int >= 170000
+                                          then array['MAINTAIN'] else array[]::text[] end
+                        end
+                      ) p(privilege)
+                     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+                )
+                select relname, privilege, relation_grant from checked where relation_grant or column_grant
+            """).fetchall()
+            self.assertEqual(set(allowed), {
+                ("workday_results", "SELECT", True),
+                ("workday_results", "INSERT", True),
+                ("workday_results", "UPDATE", True),
+                ("workday_check_candidates", "SELECT", True),
+                ("jobright_check_candidates", "SELECT", True),
+            })
+
             conn.execute("insert into public.workday_results (id, fetched_at, data) values (1, now(), '{}')")
+            self.assertEqual(conn.execute("select id from public.workday_results").fetchall(), [(1,)])
+            self.assertEqual(conn.execute("select board, id from public.workday_check_candidates").fetchall(), [])
+            self.assertEqual(conn.execute("select id from public.jobright_check_candidates").fetchall(), [])
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("select count(*) from public.jobs")
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("select count(*) from public.state_docs")
-            with self.assertRaises(psycopg.Error):
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("delete from public.workday_results")
 
     def test_laptop_role_keeps_newest_results(self):

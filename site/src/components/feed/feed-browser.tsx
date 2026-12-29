@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useRouter } from "next/navigation";
 import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, parseSearch, searchTerms, type FeedFilters } from "@/lib/feed";
 import type { FeedPage } from "@/lib/feed-server";
 import { setDismissed } from "@/lib/dismissals";
@@ -30,10 +31,12 @@ function SearchSummary({ filters, count, clear }: { filters: FeedFilters; count:
 }
 
 export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz: string; openSearch: boolean }) {
+  const router = useRouter();
   const [page, setPage] = useState(initial);
   const [timeZone, setTimeZone] = useState(tz);
   const [requested, setRequested] = useState<FeedFilters | null>(null);
   const [failed, setFailed] = useState<FeedFilters | null>(null);
+  const [viewerChanged, setViewerChanged] = useState(false);
   const active = useRef<AbortController | null>(null);
   const filters = requested ?? page.filters;
   const pending = Boolean(requested);
@@ -74,6 +77,19 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
     };
   }, []);
 
+  useEffect(() => {
+    const { data: { subscription } } = createClient().auth.onAuthStateChange((event, session) => {
+      // The server already checked the session this page loaded with. Reacting to it here
+      // could refresh forever when the browser still holds a session the server rejects.
+      if (event === "INITIAL_SESSION") return;
+      if ((session?.user.id ?? null) === page.userId) return;
+      active.current?.abort();
+      setViewerChanged(true);
+      router.refresh();
+    });
+    return () => subscription.unsubscribe();
+  }, [page.userId, router]);
+
   function change(patch: Partial<FeedFilters>) {
     void navigate({ ...filters, ...patch }, true);
   }
@@ -111,6 +127,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   const showControls = state !== "signed-out" && state !== "setup";
   const stale = staleNotice(page.updatedAt ?? null, now);
   const missingIndex = (current.pay || current.sponsor) && !coverage;
+  if (viewerChanged) return <p role="status">Your signed-in account changed. Refreshing… <a href={feedHref(filters)}>Reload the feed</a></p>;
   return <div onClickCapture={follow}>
     <ViewSwitch filters={filters} />
     {showControls && <FeedControls filters={filters} bs={counts.bs} grad={counts.grad}
