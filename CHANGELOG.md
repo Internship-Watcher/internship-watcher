@@ -8,10 +8,12 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Then apply `20261231000100_user_data_controls.sql`, also before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 ### Added
 
+- Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
+- Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
 
 ### Changed
@@ -19,6 +21,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
+- The Discord DM switch in Settings is off and marked Coming soon until those messages exist.
 - The status page shows Unknown when its last check is over 30 minutes old.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
