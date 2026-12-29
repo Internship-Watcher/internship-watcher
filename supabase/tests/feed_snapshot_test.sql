@@ -133,8 +133,20 @@ end $$;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000302', true);
 do $$ begin
   assert (select count(*) = 0 from public.user_jobs), 'the second user sees no first-user history';
+  begin
+    perform public.save_job_for_viewer('greenhouse:fixture:future-inclusive', 'applied',
+                                      '00000000-0000-0000-0000-000000000301');
+    raise exception 'a stale viewer saved a job onto the second account';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.save_job_for_viewer('greenhouse:fixture:future-inclusive', 'applied', null);
+    raise exception 'a missing viewer was accepted';
+  exception when insufficient_privilege then null;
+  end;
+  assert (select count(*) = 0 from public.user_jobs), 'rejected saves leave the second account empty';
   assert (select job_id = 'greenhouse:fixture:future-inclusive' and status = 'applied'
-            from public.save_job('greenhouse:fixture:future-inclusive', 'applied')),
+            from public.save_job_for_viewer('greenhouse:fixture:future-inclusive', 'applied', auth.uid())),
     'the second user can save their own board record';
   assert (select job_id = 'greenhouse:fixture:future-inclusive' and status = 'applied'
             from public.save_job('vanshb03:future-inclusive', 'saved')),
@@ -157,6 +169,8 @@ select set_config('request.jwt.claim.sub', '', true);
 do $$ begin
   assert not has_function_privilege(current_user, 'public.save_job(text,text)', 'execute'),
     'anon has no execute grant on the save RPC';
+  assert not has_function_privilege(current_user, 'public.save_job_for_viewer(text,text,uuid)', 'execute'),
+    'anon has no execute grant on the viewer-checked RPC';
   begin
     perform public.save_job('greenhouse:fixture:future-inclusive', 'saved');
     raise exception 'anon executed save_job';
