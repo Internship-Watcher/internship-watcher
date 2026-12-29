@@ -314,10 +314,12 @@ def fetch_smartrecruiters(company_id: str):
                     if not isinstance(place, str) or not place:
                         place = ", ".join(str(location[key]) for key in ("city", "region", "country")
                                           if location.get(key))
+                    if location.get("remote") is True:
+                        place = f"{place}, Remote" if place else "Remote"
                     jobs.setdefault(posting_id, {
                         "id": f"smartrecruiters:{company_id}:{posting_id}",
                         "title": job["name"],
-                        "location": "Remote" if location.get("remote") is True else place,
+                        "location": place,
                         "url": f"{public_url}/{quote(posting_id, safe='')}",
                     })
                 if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
@@ -363,34 +365,46 @@ def workday_posted_date(value, now=None):
 
 
 def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
-                  workday_facets=None, workday_searches=None):
+                  workday_facets=None, workday_searches=None, deadline=float("inf")):
     """Fetch up to max_pages per search and return the union of listings."""
     url = board_url("workday", board)
-    previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
-    SOURCE_HEALTH[url] = dict(previous)
+    previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items()
+                if k not in ("truncated", "skipped", "error")}
     jobs = {}
+    success = None
     # Exhausting a configured search cannot establish absence from the default search.
     truncated = bool(workday_facets or workday_searches)
     raw_postings = 0
     for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
         if index:
             time.sleep(page_delay)
+        SOURCE_HEALTH[url] = dict(previous)
         result = _fetch_workday_search(board, url, search["search_text"],
-                                       search.get("facets", workday_facets), max_pages, page_delay, previous)
+                                       search.get("facets", workday_facets), max_pages, page_delay,
+                                       previous, deadline)
         if result is None:
-            return []
+            failure = SOURCE_HEALTH[url]
+            if failure.get("skipped") or time.monotonic() >= deadline:
+                return []
+            if workday_searches:
+                print(f"  [warn] {url} -> Workday search {index + 1}: {failure['error']}")
+            truncated = True
+            continue
+        success = SOURCE_HEALTH[url]
         found, search_truncated, raw_total = result
         truncated = truncated or search_truncated
         raw_postings += raw_total
         for job in found:
             jobs.setdefault(job["id"], job)
+    if success is None:
+        return []
+    SOURCE_HEALTH[url] = {**success, "raw_postings": raw_postings}
     if truncated:
         SOURCE_HEALTH[url]["truncated"] = True
-    SOURCE_HEALTH[url]["raw_postings"] = raw_postings
     return list(jobs.values())
 
 
-def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous):
+def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline):
     tenant, site, host = board.split("/")
     jobs = []
     paths = set()
@@ -398,6 +412,9 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     raw_postings = 0
     total_grew = False
     for page in range(max_pages):
+        if time.monotonic() >= deadline:
+            SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Workday board deadline exceeded"}
+            return None
         offset = page * WORKDAY_PAGE_SIZE
         data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
                                      "offset": offset, "searchText": search_text}, retries=1)

@@ -37,7 +37,7 @@ class SmartRecruitersTests(unittest.TestCase):
             "location": "Seattle, WA, US", "url": "https://jobs.smartrecruiters.com/Example/1",
         })
         self.assertEqual([job["location"] for job in jobs], [
-            "Seattle, WA, US", "Remote", "Boston, MA, US", "Ho Chi Minh, Vietnam",
+            "Seattle, WA, US", "Denver, CO, Remote", "Boston, MA, US", "Ho Chi Minh, Vietnam",
         ])
         self.assertEqual([call.args[0] for call in get.call_args_list], [URL, URL])
         self.assertEqual([call.kwargs["params"] for call in get.call_args_list], [
@@ -46,6 +46,19 @@ class SmartRecruitersTests(unittest.TestCase):
         ])
         self.assertTrue(watcher.SOURCE_HEALTH[URL]["ok"])
         self.assertFalse(watcher.SOURCE_HEALTH[URL].get("truncated", False))
+
+    def test_remote_posting_keeps_geography_for_location_exclusions(self):
+        cfg = {"companies": [{"ats": "smartrecruiters", "name": "Example", "board": "Example"}],
+               "include_keywords": ["intern"], "exclude_locations": ["Canada"],
+               "simplify": {"enabled": False}, "vanshb03": {"enabled": False},
+               "jobright": {"enabled": False}}
+        with patch.object(watcher.requests, "get", side_effect=[
+                page(posting(1, fullLocation="Toronto, Canada", remote=True),
+                     posting(2, city="Toronto", country="Canada"),
+                     posting(3, remote=True)), page()]):
+            jobs = watcher.discover(cfg)
+        self.assertEqual([job["id"] for job in jobs], ["smartrecruiters:Example:3"])
+        self.assertEqual(jobs.boards["smartrecruiters:Example"][0]["location"], "Toronto, Canada, Remote")
 
     def test_pagination_stops_at_total_even_on_a_full_page(self):
         with patch.object(watcher.requests, "get", side_effect=[

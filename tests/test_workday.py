@@ -90,6 +90,37 @@ class WorkdayTests(unittest.TestCase):
         self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
         sleep.assert_called_once_with(0.3)
 
+    def test_failed_search_keeps_successes_but_block_discards_them(self):
+        searches = [{'search_text': text} for text in ('intern', 'student', 'co-op')]
+        good = self.response({'total': 1, 'jobPostings': self.postings(0, 1)})
+        bad = self.response({'jobPostings': None})
+        unavailable = Mock(status_code=503)
+        block = Mock(status_code=429)
+        for replies, expected_jobs, expected_requests in (
+                ([good, bad, unavailable], 1, 3),
+                ([bad, unavailable, good], 1, 3),
+                ([bad, unavailable, bad], 0, 3),
+                ([good, block], 0, 2)):
+            with self.subTest(replies=replies), patch.object(
+                    watcher.requests, 'post', side_effect=replies) as post, \
+                    patch.object(watcher.time, 'sleep'), patch('builtins.print') as log:
+                jobs = watcher.fetch_workday(BOARD, workday_searches=searches)
+            self.assertEqual(len(jobs), expected_jobs)
+            self.assertEqual(post.call_count, expected_requests)
+            health = watcher.SOURCE_HEALTH[board_url('workday', BOARD)]
+            self.assertEqual(health['ok'], bool(expected_jobs))
+            if expected_jobs:
+                self.assertTrue(health['truncated'])
+                self.assertIn('Unexpected feed schema', str(log.call_args_list))
+            if replies[-1] is block:
+                self.assertTrue(health['skipped'])
+
+    def test_audit_board_page_caps(self):
+        config = json.loads(watcher.CONFIG_PATH.read_text())
+        caps = {company['name']: company.get('max_pages') for company in config['companies']}
+        self.assertEqual(caps['Hewlett Packard Enterprise'], 12)
+        self.assertEqual(caps['Analog Devices'], 7)
+
     def test_overlap_skipped_and_later_total_ignored(self):
         pages = [{'total': 21, 'jobPostings': self.postings(0, 20)},
                  {'total': 0, 'jobPostings': self.postings(19, 2)}]

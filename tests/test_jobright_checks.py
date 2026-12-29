@@ -192,6 +192,7 @@ class JobrightStateTests(unittest.TestCase):
         self.result = {'ok': True, 'error': None, 'jobs': [], 'truncated': False}
         self.enterContext(patch.dict('os.environ', {'WORKDAY_DATABASE_URL': 'unused'}))
         self.enterContext(patch.object(watcher, 'CONFIG_PATH', config_path))
+        self.enterContext(patch.object(workday_fetch, 'CHECK_PATH', root / '.workday_checks.json'))
         self.enterContext(patch.object(workday_fetch, 'JOBRIGHT_CHECK_PATH', self.state))
         self.enterContext(patch.object(workday_fetch, 'collect',
                                        partial(workday_fetch.collect, backoff_path=self.backoff)))
