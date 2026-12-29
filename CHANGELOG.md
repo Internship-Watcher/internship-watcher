@@ -12,11 +12,14 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 - Pipeline health tracks sustained empty job sources before filtering and records 24-hour open-job highs for each source group.
 - Discord `#alerts` reports company boards empty for 72 hours, SimplifyJobs or vanshb03 empty for 5 hours, and source groups whose open jobs fall by more than half from a 24-hour high of at least 50. A laptop outage pauses both new Workday checks.
+- Jobright's Product Management internship list. The site shows matching roles under PM.
 - SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
 - SmartRecruiters boards for AbbVie, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
 - `exclude_locations` now also lists Czechia, Bulgaria, Hungary, Portugal, Vietnam, Indonesia and Thailand. Locations that name a US state or the USA are still kept.
 - Migration `20261219000000_smartrecruiters_board_source.sql` gives SmartRecruiters postings direct-board priority in the feed snapshot. Apply it before or with this release.
 
+- 76 company boards with US tech internships the site was missing: Addepar, AiDash, Antares, Appian, Arcesium, Arista Networks, Astro Mechanica, Atalanta, Bedrock Robotics, Bestow, Biohub, Bobyard, Clera, Cowboy Space, Cypherpunk Technologies, Cyvl, Datacor, Dynamic Catholic, Ekimetrics, Engramme, Firework, Flagship Pioneering, Formlabs, FUTO, Geneva Trading, Genmd, Hasbro, HeartFlow, Heron Power, Human Computer Lab, InfiniteQuant, Integra FEC, Intuitive, Judi Health, Keenfinity, Kitware, Matic Robots, N1, Neptune Medical, Nexus One, OpenSesame, OpusClip, Overview Energy, Pangram Labs, Panther Life Sciences, Parallel, Parspec, Peak Energy, Plot Technologies, Pluralis Research, Powertown, Protagonist, Qumulo, Relling, Resultant, Resurgent Industries, Rhoda AI, RoboForce, Rosaic Labs, Seven Research, SingleStore, SiTime, Smartsheet, Solidigm, SoloPulse, Subtotal, Tacit, Talos, Tevora, Trace, Two Six Technologies, USAFacts, Voloridge Investment Management, Voyager Technologies, Western Digital and Workshop.
+- Workday boards for Leidos and Radiance Technologies, read by the laptop.
 - Company boards for Raft, Base Power, Emerson Collective, Quest Analytics, Trace3, Reflect Orbital, iCapital, QuEra Computing, Austin Sensing Company, Starfish Space, HP IQ, Xcimer Energy, Contoro Robotics and Kira (each has US tech internships missing from SimplifyJobs, vanshb03 and Jobright).
 
 - Company boards for Collaborative Robotics, Legend Biotech, REGENT, Minitab, Fanatics Collectibles, MORSE Corp, Planet Labs, Galaxy Digital, Samsung Semiconductor, TerraPower and Tanium (each has US tech internships missing from all three feeds).
@@ -31,6 +34,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - The feed groups repeated titles from the same company into one role, with a link and tracker actions for each opening. Openings in the same place collapse to the newest, and titles that differ only by Engineer/Engineering, Jr./Junior or Sr./Senior count as the same role. Counts, For You, and search watches use grouped roles.
 - The season filter also reads seasons written in job titles, so "Summer 2027" finds roles whose source has no season tag. Top companies, company links and counts treat names such as "Trimble" and "Trimble Inc." as one company, and titles no longer include "Job Details" page text.
 
+- The pipeline checks 24 company boards at once instead of 16, to offset the added boards.
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
 - Every Workday board now requires at least 24 hours of confirmed absence before closing a missing job, like other company boards. A Workday search that returns no jobs no longer counts as a complete scan, so an empty result closes a job only after a laptop detail check confirms removal.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
