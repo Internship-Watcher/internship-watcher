@@ -73,6 +73,19 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(max_pages=max_pages), self.assertRaisesRegex(ValueError, "max_pages"):
                 validate_config({"companies": [{**company, "max_pages": max_pages}]})
 
+    def test_scattered_internship_boards_search_the_intern_type_and_the_default(self):
+        # RTX and HP spread internships across the whole "intern" search, so the page cap
+        # misses most of them. The type facet alone lost 2 of 77 RTX roles in a full scan.
+        with open("config.json") as f:
+            companies = {c["name"]: c for c in json.load(f)["companies"] if c["ats"] == "workday"}
+        for name, facet in (("RTX", "bac5186f63f2103219f0c765df903245"),
+                            ("HP Inc.", "98cbd30d374e1033353f1fbd0c2452f5")):
+            with self.subTest(name=name):
+                self.assertEqual(companies[name]["workday_searches"], [
+                    {"search_text": "intern", "facets": {"workerSubType": [facet]}}, {"search_text": "intern"}])
+                self.assertEqual(companies[name]["max_pages"], 20)
+        self.assertEqual(companies["Walmart"]["max_pages"], 5)
+
     def test_workday_search_configuration(self):
         company = {"name": "Example", "ats": "workday", "tenant": "example",
                    "site": "Careers", "host": "wd5"}

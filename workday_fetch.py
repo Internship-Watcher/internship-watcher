@@ -124,6 +124,14 @@ def _fetch_board(company, blocked):
     return board, result, record
 
 
+def log_unknown(board, status, body=None):
+    """Say why a check was inconclusive; print only a well-formed code from the reply."""
+    code = body.get('errorCode') if isinstance(body, dict) else None
+    if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,20}', code):
+        code = 'no-code'
+    print(f'Workday detail check unknown: {board}: HTTP {status} {code}')
+
+
 def probe_job(board, job_id):
     """Return (live/removed/unknown, block retry time or None), without retries.
 
@@ -138,11 +146,14 @@ def probe_job(board, job_id):
                                         timeout=10, allow_redirects=False)
         content_type = response.headers.get('Content-Type', '').lower()
         if response.status_code == 429 or 'html' in content_type:
+            log_unknown(board, response.status_code)
             return 'unknown', retry_after(response)
         if 'application/json' not in content_type:
+            log_unknown(board, response.status_code)
             return 'unknown', None
         body = response.json()
         if not isinstance(body, dict):
+            log_unknown(board, response.status_code)
             return 'unknown', None
         if response.status_code == 200 and isinstance(body.get('jobPostingInfo'), dict) and body['jobPostingInfo'].get('id'):
             return 'live', None
@@ -150,8 +161,9 @@ def probe_job(board, job_id):
                 or (response.status_code == 404 and body.get('errorCode') == 'S21')):
             if body.get('httpStatus') == response.status_code:
                 return 'removed', None
-    except (watcher.requests.RequestException, ValueError):
-        pass
+        log_unknown(board, response.status_code, body)
+    except (watcher.requests.RequestException, ValueError) as exc:
+        print(f'Workday detail check unknown: {board}: {type(exc).__name__}')
     return 'unknown', None
 
 

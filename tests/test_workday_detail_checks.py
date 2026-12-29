@@ -3,7 +3,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from functools import partial
 from io import StringIO
@@ -318,6 +318,34 @@ class DetailBudgetTests(unittest.TestCase):
             with patch.object(watcher.requests, 'get', return_value=response(429, {}, **{'Retry-After': retry})), \
                  patch.object(workday_fetch.time, 'time', return_value=10000):
                 self.assertEqual(workday_fetch.probe_job(BOARD, JOB_ID), ('unknown', expected))
+
+
+    def test_unknown_probe_logs_why_without_untrusted_text(self):
+        hostile = 'S99\n[error] fake\x1b[31m'
+        cases = [
+            (response(403, {'errorCode': 'S99', 'httpStatus': 403}), 'HTTP 403 S99'),
+            (response(404, {'errorCode': hostile, 'httpStatus': 404}), 'HTTP 404 no-code'),
+            (response(200, {'jobPostingInfo': {}}), 'HTTP 200 no-code'),
+            (response(200, []), 'HTTP 200 no-code'),
+            (response(302, {}, Location='https://evil.test'), 'HTTP 302 no-code'),
+            (Mock(status_code=500, headers={'Content-Type': 'text/html; charset=utf-8'}), 'HTTP 500 no-code'),
+            (Mock(status_code=503, headers={'Content-Type': 'text/plain'}), 'HTTP 503 no-code'),
+            (watcher.requests.ConnectionError('secret host'), 'ConnectionError'),
+        ]
+        for detail, reason in cases:
+            effect = {'side_effect': detail} if isinstance(detail, Exception) else {'return_value': detail}
+            with self.subTest(reason=reason), patch.object(watcher.requests, 'get', **effect), \
+                 redirect_stdout(StringIO()) as output:
+                self.assertEqual(workday_fetch.probe_job(BOARD, JOB_ID)[0], 'unknown')
+                self.assertEqual(output.getvalue(), f'Workday detail check unknown: {BOARD}: {reason}\n')
+
+    def test_conclusive_probes_log_nothing(self):
+        for detail in (response(200, {'jobPostingInfo': {'id': 'x'}}),
+                       response(403, {'errorCode': 'S22', 'httpStatus': 403})):
+            with patch.object(watcher.requests, 'get', return_value=detail), \
+                 redirect_stdout(StringIO()) as output:
+                self.assertNotEqual(workday_fetch.probe_job(BOARD, JOB_ID)[0], 'unknown')
+                self.assertEqual(output.getvalue(), '')
 
 
 class LaptopImportTests(unittest.TestCase):

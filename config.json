@@ -30,6 +30,9 @@
     "human resources",
     "pharmacy intern",
     "pharmacy grad intern",
+    "pharmacy pre-grad intern",
+    "pharmacy pre grad intern",
+    "pre grad intern - sam's",
     "mechanical",
     "skillbridge"
   ],
@@ -1644,7 +1647,20 @@
       "tenant": "globalhr",
       "site": "rec_rtx_ext_gateway",
       "host": "wd5",
-      "max_pages": 20
+      "max_pages": 20,
+      "workday_searches": [
+        {
+          "search_text": "intern",
+          "facets": {
+            "workerSubType": [
+              "bac5186f63f2103219f0c765df903245"
+            ]
+          }
+        },
+        {
+          "search_text": "intern"
+        }
+      ]
     },
     {
       "name": "Booz Allen",
@@ -1842,7 +1858,20 @@
       "tenant": "hp",
       "site": "externalcareersite",
       "host": "wd5",
-      "max_pages": 20
+      "max_pages": 20,
+      "workday_searches": [
+        {
+          "search_text": "intern",
+          "facets": {
+            "workerSubType": [
+              "98cbd30d374e1033353f1fbd0c2452f5"
+            ]
+          }
+        },
+        {
+          "search_text": "intern"
+        }
+      ]
     },
     {
       "name": "Walmart",
@@ -1850,7 +1879,7 @@
       "tenant": "walmart",
       "site": "WalmartExternal",
       "host": "wd504",
-      "max_pages": 20
+      "max_pages": 5
     },
     {
       "name": "The Aerospace Corporation",
