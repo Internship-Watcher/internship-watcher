@@ -221,6 +221,142 @@ class RawFeedPresenceTests(unittest.TestCase):
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
 
 class FeedSnapshotTests(unittest.TestCase):
+    def test_short_jobright_repo_stays_degraded_without_failing_runs(self):
+        import time
+        from datetime import datetime, timezone
+
+        cfg = {"simplify": {"enabled": False}, "jobright": {"enabled": True, "repos": ["short"]}}
+        date = datetime.now(timezone.utc).strftime("%b %d")
+        rows = "\n".join(
+            f"| **[Acme](https://acme.test)** | **[Intern](https://jobright.ai/jobs/info/{i:024x})** | "
+            f"Remote | x | {date} |" for i in range(99)
+        )
+        repo = "https://raw.githubusercontent.com/jobright-ai/short/master/README.md"
+        discover = watcher.discover
+        now = time.time()
+        saved = {}
+        with self.pipeline_calls(cfg) as calls, \
+             patch.object(watcher.requests, "get", return_value=MagicMock(status_code=200, headers={}, text=rows)), \
+             patch.object(pipeline.time, "time", side_effect=lambda: now), \
+             patch.object(pipeline.state_db, "load_health", side_effect=lambda: saved), \
+             patch.object(pipeline.state_db, "save_health", side_effect=saved.update):
+            watcher.discover.side_effect = discover
+            self.assertEqual(pipeline.main(), 0)
+            first = saved["sources"][repo].copy()
+            now += 86400
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(len(calls.upsert.call_args.args[0]), 99)
+            self.assertNotIn("jobright", calls.feed.call_args.args[0])
+            self.assertFalse(first["ok"])
+            self.assertIn("99", first["error"])
+            self.assertEqual(saved["sources"][repo]["failing_since"], first["failing_since"])
+
+    def test_bad_greenhouse_rows_keep_good_rows_without_authorizing_closure(self):
+        from psycopg import DataError
+
+        url = watcher.board_url("greenhouse", "acme")
+        rows = [{"id": "good", "title": "Software Intern"},
+                {"id": 42, "title": 88}, {"id": "bad\0id", "title": "Software Intern"}]
+        discover = watcher.discover
+        for top in (False, True):
+            cfg = {"simplify": {"enabled": False},
+                   "companies": [{"ats": "greenhouse", "board": "acme", "name": "Acme", "top": top}],
+                   "alert_channels": [{"roles": ["software"]}]}
+            with self.subTest(top=top), self.pipeline_calls(cfg) as calls, \
+                 patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+                 patch.object(watcher.requests, "get", return_value=MagicMock(
+                     status_code=200, headers={}, json=lambda: {"jobs": rows})):
+                watcher.discover.side_effect = discover
+                def upsert(jobs, *args, **kwargs):
+                    if any("\0" in job["id"] for job in jobs):
+                        raise DataError("NUL in job ID")
+                    return set()
+                calls.upsert.side_effect = upsert
+                self.assertEqual(pipeline.main(), 0)
+                self.assertEqual({job["id"] for job in calls.upsert.call_args.args[0]}, {"greenhouse:acme:good"})
+                self.assertEqual(calls.board.call_args.args[0], set())
+                self.assertFalse(watcher.SOURCE_HEALTH[url]["ok"])
+
+    def test_old_known_job_returns_but_unknown_or_filtered_rows_do_not_refresh(self):
+        import time
+
+        cfg = {"companies": [], "simplify": {"max_age_days": 7, "url": "feed"},
+               "terms": ["Summer 2027"], "exclude_locations": ["Toronto"]}
+        def row(job_id, **fields):
+            return {"id": job_id, "active": True, "date_posted": time.time() - 9 * 86400,
+                    "title": "Software Intern", "locations": ["Remote"], "terms": ["Summer 2027"],
+                    "url": f"https://example.com/{job_id}", **fields}
+        raw = [row("return"), row("never"), row("moved", locations=["Toronto"]),
+               row("hidden", is_visible=False), row("season", terms=["Fall 2026"])]
+        discover = watcher.discover
+        with self.pipeline_calls(cfg) as calls, \
+             patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher.requests, "get", return_value=MagicMock(
+                 status_code=200, headers={}, json=lambda: raw)), \
+             patch.object(db, "load_known_job_ids", create=True, return_value={"simplify:return"}):
+            watcher.discover.side_effect = discover
+            self.assertEqual(pipeline.main(), 0)
+        self.assertEqual({job["id"] for job in calls.upsert.call_args.args[0]}, {"simplify:return"})
+        self.assertEqual(calls.feed.call_args.args[0]["simplify"], {f"simplify:{item['id']}" for item in raw})
+        self.assertEqual(calls.feed.call_args.kwargs["eligible_ids"]["simplify"], {"simplify:return"})
+
+    def test_malformed_status_cannot_reopen_closed_feed_job(self):
+        for source in ("simplify", "vanshb03"):
+            cfg = {"companies": [], "simplify": {"enabled": False},
+                   source: {"enabled": True, "url": "feed"}}
+            row = {"id": "abc", "active": True, "title": "Software Intern",
+                   "company_name": "Acme", "locations": ["Remote"], "url": "https://example.com/job"}
+            opened = set()
+            job_id = f"{source}:abc"
+            def close(present, now, inactive, **kwargs):
+                opened.difference_update(inactive.get(source, set()))
+            def upsert(jobs, *args, **kwargs):
+                opened.update(job["id"] for job in jobs)
+                return set()
+            discover = watcher.discover
+            with self.subTest(source=source), self.pipeline_calls(cfg) as calls, \
+                 patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+                 patch.object(watcher.requests, "get", return_value=MagicMock(
+                     status_code=200, headers={}, json=lambda: [row])), \
+                 patch.object(db, "load_unresolved_vansh_jobs", return_value=[]), \
+                 patch.object(pipeline.state_db, "load_shortlinks", return_value={}), \
+                 patch.object(pipeline.shortlinks, "resolve_jobs"), \
+                 patch.object(db, "update_resolved_job_urls"):
+                watcher.discover.side_effect = discover
+                calls.feed.side_effect = close
+                calls.upsert.side_effect = upsert
+                pipeline.main()
+                self.assertEqual(opened, {job_id})
+                row["active"] = False
+                pipeline.main()
+                self.assertEqual(opened, set())
+                for status in ({"active": "false"}, {"active": 1}, {"active": True, "is_visible": "false"}):
+                    row.update(status)
+                    self.assertEqual(pipeline.main(), 0)
+                    self.assertEqual(opened, set())
+                    self.assertFalse(watcher.SOURCE_HEALTH["feed"]["ok"])
+
+    def test_incomplete_jobright_live_probe_refreshes_visibility_and_pending_timer(self):
+        from datetime import datetime, timedelta, timezone
+
+        checked = datetime.now(timezone.utc) - timedelta(minutes=10)
+        live, unknown = "jobright:ab", "jobright:bc"
+        old = (checked - timedelta(days=31)).timestamp()
+        state = {"checked_at": checked.timestamp() - 60, "missing": {live: old, unknown: old}}
+        close_missing = db.close_missing_feed_jobs
+        with self.pipeline_calls() as calls:
+            scan = watcher.discover.return_value
+            scan.jobright_checks = {live: "live", unknown: "unknown"}
+            scan.workday_checked_at = checked
+            conn = calls.transaction.return_value.__enter__.return_value
+            conn.execute.side_effect = [None, MagicMock(fetchone=lambda: (state,)), [(live,)], None]
+            calls.feed.side_effect = close_missing
+            self.assertEqual(pipeline.main(), 0)
+        refresh = [call.args[1] for call in conn.execute.call_args_list if "set last_seen" in call.args[0]]
+        self.assertEqual(refresh, [(checked, "jobright", [live], checked)])
+        self.assertEqual(conn.execute.call_args.args[1][0].obj, {
+            **state, "missing": {live: checked.timestamp(), unknown: old}})
+
     def test_fresh_live_jobright_check_vetoes_absence_closure(self):
         from datetime import datetime, timedelta, timezone
 
@@ -236,6 +372,7 @@ class FeedSnapshotTests(unittest.TestCase):
             conn.execute.side_effect = [
                 None, MagicMock(fetchone=lambda: ({'missing': dict.fromkeys(
                     (live, unknown, missing), old.timestamp())},)),
+                [(live,)],
                 [(job_id, old) for job_id in (live, unknown, missing)], None, None, None,
             ]
             calls.feed.side_effect = close_missing

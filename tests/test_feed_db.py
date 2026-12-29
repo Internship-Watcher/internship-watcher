@@ -190,6 +190,118 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         db.refresh_feed_snapshot()
         self.assertEqual(db.read_data_summary(datetime.now(timezone.utc))["open_jobs"], 2)
 
+    def test_laptop_live_refresh_keeps_posts_visible_and_jobright_removable(self):
+        now = datetime.now(timezone.utc)
+        old, live_at = now - timedelta(days=46), now - timedelta(days=2)
+        workday, jobright, unknown = "workday:example/Careers/wd5:/job/A/1", "jobright:ab", "jobright:bc"
+        ids = (workday, jobright, unknown)
+        db.upsert_jobs([{**self.feed_copy, "id": job_id, "source": job_id.split(":")[0],
+                         "url": f"https://example.test/live/{i}", "title": f"Intern {i}"}
+                        for i, job_id in enumerate(ids)], old)
+        db.close_missing_feed_jobs({"jobright": {"jobright:cd"}}, now - timedelta(days=33))
+        db.close_missing_jobs(set(), set(), live_at + timedelta(minutes=5),
+                              workday_live_ids={workday}, workday_checked_at=live_at)
+        db.close_missing_feed_jobs({}, live_at + timedelta(minutes=5),
+                                   jobright_live_ids={jobright}, jobright_checked_at=live_at)
+        # An older replay cannot roll back either refresh, even on an incomplete feed.
+        db.close_missing_jobs(set(), set(), live_at + timedelta(minutes=10),
+                              workday_live_ids={workday}, workday_checked_at=live_at - timedelta(hours=1))
+        db.close_missing_feed_jobs({}, live_at + timedelta(minutes=10),
+                                   jobright_live_ids={jobright}, jobright_checked_at=live_at - timedelta(hours=1))
+        db.close_missing_feed_jobs({"jobright": {"jobright:cd"}}, live_at + timedelta(minutes=35))
+        with db.connect() as conn:
+            self.assertEqual(dict(conn.execute("select id, last_seen from public.jobs where id = any(%s)", (list(ids),))),
+                             {workday: live_at, jobright: live_at, unknown: old})
+            self.assertEqual(conn.execute("select id from public.jobright_check_candidates").fetchall(), [(jobright,)])
+        rows = self.anon_rows("""select id from public.feed_jobs where id = any(%s)
+                                  and last_seen >= %s - interval '45 days'""", (list(ids), now))
+        self.assertEqual(set(rows), {(workday,), (jobright,)})
+        with db.connect() as conn:
+            db.close_confirmed_jobright_jobs({jobright: "removed"}, set(), now, now - timedelta(minutes=5), conn=conn)
+        db.close_confirmed_workday_jobs({workday}, set(), now, now - timedelta(minutes=5))
+        with db.connect() as conn:
+            self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs where id = any(%s)", (list(ids),))),
+                             {workday: now, jobright: now, unknown: live_at + timedelta(minutes=35)})
+
+    def test_simplify_reopens_an_old_known_listing_after_quarantining_invalid_status(self):
+        t0 = datetime.now(timezone.utc) - timedelta(days=9)
+        cfg = '{"companies":[],"simplify":{"url":"feed","max_age_days":7},"exclude_locations":["Toronto"]}'
+        def listing(job_id, **changes):
+            return {"id": job_id, "company_name": "Example", "title": "Software Intern",
+                    "url": f"https://example.test/{job_id}", "locations": ["Remote"],
+                    "active": True, "date_posted": t0.timestamp(), **changes}
+        rows = [listing("returns"), listing("moves")]
+        def get(url, **kwargs):
+            watcher.SOURCE_HEALTH[url] = {"ok": True}
+            return rows
+        def saved():
+            with db.connect() as conn:
+                return {job_id: (closed, seen, location) for job_id, closed, seen, location in
+                        conn.execute("""select id, closed_at, last_seen, location from public.jobs
+                                        where id in ('simplify:returns', 'simplify:moves', 'simplify:never')""")}
+        observed = t0
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=cfg), \
+             patch.object(watcher, "WORKDAY_RESULTS_LOADER", None), \
+             patch.object(watcher, "CONDITIONAL_FETCH", False), \
+             patch.object(watcher, "get", side_effect=get), \
+             patch.object(pipeline.time, "time", side_effect=lambda: observed.timestamp()), \
+             patch.object(pipeline, "publish_monitor_health", return_value=True):
+            self.assertEqual(pipeline.main(), 0)
+            observed = t0 + timedelta(days=8)
+            rows[0] = listing("returns", active=False)
+            rows[1] = listing("moves", locations=["Toronto"])
+            self.assertEqual(pipeline.main(), 0)
+            closed = observed
+            self.assertEqual(saved(), {"simplify:returns": (closed, t0, "Remote"),
+                                       "simplify:moves": (None, t0, "Remote")})
+            observed += timedelta(hours=1)
+            rows[0] = listing("returns", active="false")
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(saved()["simplify:returns"], (closed, t0, "Remote"))
+            self.assertFalse(pipeline.state_db.load_health()["sources"]["feed"]["ok"])
+            observed += timedelta(hours=1)
+            rows[0] = listing("returns")
+            rows.append(listing("never"))
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(saved(), {"simplify:returns": (None, observed, "Remote"),
+                                       "simplify:moves": (None, t0, "Remote")})
+
+    def test_vansh_backfill_includes_relisted_old_open_jobs_and_recent_closed_copies(self):
+        now = datetime.now(timezone.utc)
+        old, recent = now - timedelta(days=46), now - timedelta(days=2)
+        jobs = {name: {**self.feed_copy, "id": f"vanshb03:{name}", "source": "vanshb03",
+                       "url": f"https://go.vansh.nyc/{name}"}
+                for name in ("relisted", "inactive", "recent_closed", "old_closed")}
+        db.upsert_jobs([jobs[name] for name in ("relisted", "inactive", "old_closed")], old)
+        db.upsert_jobs([jobs[name] for name in ("relisted", "recent_closed", "old_closed")], recent)
+        with db.connect() as conn:
+            conn.execute("update public.jobs set closed_at = %s where id = any(%s)",
+                         (now, [jobs[name]["id"] for name in ("recent_closed", "old_closed")]))
+        self.assertEqual({job["id"] for job in db.load_unresolved_vansh_jobs(now)},
+                         {"vanshb03:relisted", "vanshb03:recent_closed"})
+
+    def test_malformed_board_row_does_not_sweep_open_jobs_or_block_good_upserts(self):
+        now = datetime.now(timezone.utc) + timedelta(hours=2)
+        source = "greenhouse:acme"
+        missing = self.board_copy["id"]
+        db.close_missing_jobs({source}, {source + ":789"}, now - timedelta(hours=25))
+        config = '{"simplify":{"enabled":false},"companies":[{"name":"Acme","ats":"greenhouse","board":"acme"}]}'
+        rows = {"jobs": [{"id": "new", "title": "Software Intern"},
+                         {"id": "bad\0id", "title": "Software Intern"},
+                         {"id": 123, "title": 42}]}
+        def get(url, **kwargs):
+            watcher.SOURCE_HEALTH[url] = {"ok": True}
+            return rows
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=config), \
+             patch.object(watcher, "get", side_effect=get), \
+             patch.object(pipeline, "publish_monitor_health", return_value=True), \
+             patch.object(pipeline.time, "time", return_value=now.timestamp()):
+            self.assertEqual(pipeline.main(), 0)
+        with db.connect() as conn:
+            self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs where id = any(%s)",
+                                               ([missing, source + ":new"],))),
+                             {missing: None, source + ":new": None})
+
     def test_feed_presence_refreshes_only_eligible_open_rows(self):
         old = self.feed_seen - timedelta(days=46)
         ids = ('present', 'excluded', 'missing', 'recent', 'closed')
