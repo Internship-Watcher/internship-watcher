@@ -96,6 +96,3 @@
   .ops-heat { overflow-x: auto; grid-template-columns: 34px repeat(24, 16px); }
 }
 
-.site-footer { border-top: 1px solid var(--border); padding: 16px 0; font-size: 14px; color: var(--muted); }
-.site-footer a:hover { color: var(--text); }
-@media (max-width: 600px) { .site-footer { padding-bottom: calc(80px + env(safe-area-inset-bottom)); } }

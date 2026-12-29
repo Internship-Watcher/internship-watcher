@@ -56,3 +56,13 @@ begin
   end if;
   return new;
 end $$;
+
+-- Lets the site ask whether the signed-in person may open owner-only pages. The table itself stays private.
+create or replace function public.is_site_owner()
+returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.site_owners where user_id = auth.uid());
+$$;
+
+revoke execute on function public.is_site_owner() from public, anon, authenticated, service_role;
+grant execute on function public.is_site_owner() to authenticated;

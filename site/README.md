@@ -158,14 +158,14 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 
 ## Status page and analytics
 
-**Status page:** `/status` reads the alert Worker's `/status.json`. Open tabs ask again every minute, and a check over 30 minutes old shows as Unknown. Before relying on it, confirm the address returns a recent `last_check_at` and some `components`.
+**Status page:** `/status` is only for accounts listed in `public.site_owners`, and nothing links to it. It reads the alert Worker's `/status.json`, which anyone with that address can open. Open tabs ask again every minute, and a check over 30 minutes old shows as Unknown. Before relying on it, confirm the address returns a recent `last_check_at` and some `components`.
 
 **Analytics:** `/analytics` is only for accounts listed in `public.site_owners`. To turn it on:
 
 1. Apply the migrations, then have a database administrator add the owners' account IDs to `public.site_owners`.
 2. Set `ANALYTICS_SALT` and `SUPABASE_SERVICE_ROLE_KEY` on the server, for the same Supabase project.
 3. Visit the site, then check that the visit shows on the dashboard. The collector answers 204 even when it saves nothing, so also look for write warnings in the server log.
-4. Check that an account that isn't an owner can't open `/analytics`.
+4. Check that an account that isn't an owner can't open `/analytics` or `/status`.
 
 Daily visitors are estimates, not unique people across days. A session ends after 30 minutes without activity, or at midnight UTC. Open jobs are counted without duplicates, while discovery volume counts every source's copy.
 

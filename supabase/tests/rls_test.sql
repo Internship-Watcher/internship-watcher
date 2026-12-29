@@ -361,6 +361,7 @@ do $$ begin
 end $$;
 rollback;
 do $$ begin
+  assert not has_function_privilege('anon', 'public.is_site_owner()', 'EXECUTE');
   assert has_function_privilege('authenticated', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
   assert not has_function_privilege('anon', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
   assert not has_function_privilege('service_role', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
@@ -533,6 +534,7 @@ do $$ begin
     perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
     raise exception 'FAIL: client wrote page view';
   exception when insufficient_privilege then null; end;
+  assert public.is_site_owner() is false, 'an ordinary user is not an owner';
   begin
     perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
     raise exception 'FAIL: non-owner called analytics';
@@ -579,6 +581,7 @@ insert into public.site_owners (user_id) values ('00000000-0000-0000-0000-000000
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$ declare summary jsonb; product jsonb; begin
+  assert public.is_site_owner() is true, 'an owner is recognised';
   summary := public.analytics_summary(now() - interval '1 day', now() + interval '1 second', 'hour');
   product := public.product_metrics();
   assert (summary->>'visits')::int = 3, 'inactivity starts new session';

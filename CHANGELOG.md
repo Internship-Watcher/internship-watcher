@@ -23,6 +23,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
 - Text, buttons and rows are larger across the site, and pages use more of a wide screen.
 - The Discord DM switch in Settings is off and marked Coming soon until those messages exist.
+- The status page is only for site owners now, and the footer link to it is gone.
 - The status page shows Unknown when its last check is over 30 minutes old.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
