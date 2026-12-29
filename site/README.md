@@ -2,7 +2,7 @@
 
 The Internship Watcher website: a Next.js app that shows the jobs the pipeline saves in Supabase. People sign in with Discord or Google to track applications.
 
-**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Status page and analytics](#status-page-and-analytics) · [Company icons](#company-icons)
+**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Feed filters and Your companies](#feed-filters-and-your-companies) · [Tracker](#tracker) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Status page and analytics](#status-page-and-analytics) · [Company icons](#company-icons)
 
 ## Run it locally
 
@@ -28,7 +28,7 @@ To use your own Supabase project instead, apply every migration in `supabase/mig
 | `POSTING_INDEX_SOURCE` | On a host | Set to `supabase` to read [pay and sponsorship data](#pay-and-sponsorship-filters) from the database instead of local files |
 | `STATUS_JSON_URL` | No | The alert Worker's `/status.json`, if it isn't at the default address |
 | `ANALYTICS_SALT` | For analytics | Random **private** value that makes visitor IDs anonymous |
-| `SUPABASE_SERVICE_ROLE_KEY` | For analytics | **Private** Supabase key with full access |
+| `SUPABASE_SERVICE_ROLE_KEY` | For analytics and deleting accounts | **Private** Supabase key with full access |
 
 The two public values are safe in a browser, because database rules control what each account can reach. The two analytics values are not. Set them only on the server, never with a `NEXT_PUBLIC_` prefix, and never commit them. Leave both empty to turn analytics off. Git ignores `.env.local`.
 
@@ -92,6 +92,14 @@ Each server process keeps one copy of the jobs seen in the last 45 days, plus th
 On a serverless host every instance has its own copy, so expect slower first loads and watch how much data Supabase sends.
 
 The first page and `GET /api/feed` use the same filters and order. Changing a filter cancels the older request. **Load more** sends the IDs already on screen, and switches to a fixed-size cursor after 10,000 roles.
+
+## Feed filters and Your companies
+
+- **Tabs:** the level is a guess from the title (`src/lib/classify.ts`). Master's, PhD and "Graduate" titles go under **Grad**, BS/MS titles show under both tabs, and everything else is **Undergrad**. **New grad** is a placeholder: the pipeline only collects internships. It also drops most PhD and MBA titles (`exclude_keywords` in `config.json`).
+- **Location:** a state's name and abbreviation find the same roles, here and in Settings (`src/lib/places.ts`). "CA" also finds Canada. A city with a state must have the two side by side in the listing.
+- **Term:** picking one keeps roles that list no term unless **Include roles with no listed term** is off. A season typed in the search box must match exactly.
+- **Posted:** when we first found the role, not the employer's date.
+- **Your companies:** starts empty and holds only what the person adds or stars. Signed-out visitors see the pipeline's default top companies instead. **For you** covers every company until the person limits it to theirs in Settings.
 
 ## Tracker
 

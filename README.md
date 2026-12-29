@@ -105,7 +105,7 @@ Each entry in `companies` has a `name`, an `ats` and a `board`. Check a new boar
 - `workday_facets` filters by Workday's own IDs, such as the intern job type. `workday_searches` runs up to five searches and combines them. Use one or the other.
 - If Workday retires a filter ID, that search fails and the laptop log says so. The board only counts as down, which raises an alert, when all its searches fail.
 
-**`"top": false`** marks a broad employer. It is left out of the default top companies, and only titles that match a role word are kept. The role words are the `roles` lists in `alert_channels`, which is named after the old Discord channels. Its other options are checked but do nothing here. Each entry still needs a `name`, a `webhook_env` that starts with `DISCORD_WEBHOOK_`, and at least one of `roles`, `companies`, `locations`, `terms` or `categories`.
+**`"top": false`** marks a broad employer. It is left out of the default top companies, which signed-out visitors see on the site, and only titles that match a role word are kept. The role words are the `roles` lists in `alert_channels`, which is named after the old Discord channels. Its other options are checked but do nothing here. Each entry still needs a `name`, a `webhook_env` that starts with `DISCORD_WEBHOOK_`, and at least one of `roles`, `companies`, `locations`, `terms` or `categories`.
 
 Postman has no direct board. Its jobs come through the lists below.
 
