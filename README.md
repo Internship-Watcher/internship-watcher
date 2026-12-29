@@ -182,14 +182,11 @@ The verifier uses the same endpoints and feed-shape checks as the watcher, repor
 
 Run the tests with `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`. The pipeline workflow does not upload private state artifacts; jobs and the compact health summary are stored in Supabase. Do not assume the scheduled workflow runs exactly every ten minutes.
 
-Prioritized maintenance suggestions are in `avy_docs/IMPROVEMENTS.md` on the [`avy-dev` branch](https://github.com/Internship-Watcher/internship-watcher/tree/avy-dev/avy_docs) (Avy's planning docs, not on main).
-
 ## Branches
 
 - `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` check).
 - Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
-- Planning and research docs live only on the owner's dev branch: `sai_docs/` on `sai-dev`, `avy_docs/` on `avy-dev`. `.gitignore` keeps every top-level `*_docs/` folder untracked, so they never reach `dev` or `main`; don't force-add them.
-- Docs on `dev`/`main` may only point to planning docs on the owner's dev branch (for example "`avy_docs/dbplan.md` on `avy-dev`"), not copy them.
+- Planning and research docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked; don't force-add them, and don't link to them from tracked docs.
 
 ## Troubleshooting
 
