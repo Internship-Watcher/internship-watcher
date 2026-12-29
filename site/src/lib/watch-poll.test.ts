@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkResponse, checkWatchBatch, clearReadOnPage, lateWatchHits, pageWatchHits, RateLimitedError } from './watch-poll.ts';
-import { startWatch, type WatchHit } from './watch-state.ts';
+import { parseWatch, startWatch, type Watch, type WatchHit } from './watch-state.ts';
 import { parseFilters } from './feed.ts';
 import { watchQuery } from './watch-store.ts';
 
@@ -25,16 +25,20 @@ test('clears read hits for the watched query regardless of posted window', () =>
   assert.deepEqual(clearReadOnPage(watch, filters, t0 + 2000).unread, []);
 });
 
- test('backlog is bounded to five pages and resumes without replay after seen ids expire', async () => {
+test('backlog is bounded to five pages and resumes from the saved watch without replay', async () => {
   const many = Array.from({ length: 650 }, (_, i) => ({ ...hits[0], id: String(i).padStart(4, '0') }));
   const fetchPage = async (cursor: { firstSeen: string; id: string } | null) => pageWatchHits(many, t0, cursor);
+  const reload = (watch: Watch) => parseWatch(JSON.stringify(watch), query => query)!;
   const first = await checkWatchBatch(startWatch('/', t0, [], false, false), fetchPage);
   assert.equal(first.fresh.length, 500);
   assert.equal(first.more, true);
   assert.equal(first.watch.unreadOverflow, true);
-  const second = await checkWatchBatch(first.watch, fetchPage);
+  const second = await checkWatchBatch(reload(first.watch), fetchPage);
   assert.equal(second.fresh.length, 150);
-  assert.equal((await checkWatchBatch(second.watch, fetchPage)).fresh.length, 0);
+  const saved = reload(second.watch);
+  assert.equal((await checkWatchBatch(saved, fetchPage)).fresh.length, 0);
+  // The saved position alone also prevents a replay, without the list of seen jobs.
+  assert.equal((await checkWatchBatch({ ...saved, seen: [] }, fetchPage)).fresh.length, 0);
 });
 
 test('matches arriving between checks are all surfaced exactly once', async () => {
@@ -49,11 +53,18 @@ test('matches arriving between checks are all surfaced exactly once', async () =
   assert.equal(new Set(ids).size, 150);
 });
 
-test('a page reports the newest match so a baseline cursor never skips past unloaded jobs', () => {
+test('a watch started at the newest loaded match alerts only on jobs loaded later', async () => {
   const page = pageWatchHits(hits, t0, null);
   assert.equal(page.more, true);
   assert.deepEqual(page.tip, { firstSeen: hits[149].firstSeen, id: hits[149].id });
   assert.equal(pageWatchHits([], t0, null).tip, null);
+  // The server clock is already past both new jobs; the snapshot had not loaded them yet.
+  const added = [{ ...hits[0], id: '150' }, { ...hits[0], id: 'later', firstSeen: new Date(t0 + 2000).toISOString() }];
+  const started = { ...startWatch('/', t0, [], false, false), cursor: page.tip };
+  const fetchPage = async (cursor: { firstSeen: string; id: string } | null) => pageWatchHits([...hits, ...added], t0, cursor);
+  const checked = await checkWatchBatch(started, fetchPage);
+  assert.deepEqual(checked.fresh.map(hit => hit.id), ['150', 'later']);
+  assert.deepEqual((await checkWatchBatch(checked.watch, fetchPage)).fresh, []);
 });
 
 test('a pay-filtered watch alerts once on a job whose pay details arrive in a later index', async () => {
