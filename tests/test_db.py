@@ -2,10 +2,11 @@ import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import monotonic, sleep
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import psycopg
 
@@ -31,6 +32,9 @@ class RecordingBoardConnection:
     def __exit__(self, *args):
         pass
 
+    def transaction(self):
+        return nullcontext(self)
+
     def execute(self, statement, params=()):
         self.statements.append(statement)
         if "insert into public.state_docs" in statement:
@@ -42,6 +46,8 @@ class RecordingBoardConnection:
             return [(source, job_id, last_seen) for source in params[0]
                     for job_id, (last_seen, closed) in self.jobs.items()
                     if job_id.startswith(source + ":") and closed is None]
+        elif "select id, title, location, terms" in statement:
+            return Mock(fetchall=lambda: [(job_id, "Intern", "Remote", []) for job_id in params[0]])
         elif "as sightings" in statement:
             now, ids, sightings = params
             for job_id, sighting in zip(ids, sightings):
@@ -59,7 +65,8 @@ class RecordingBoardConnection:
         elif "update public.jobs" in statement:
             now, close, cutoff = params
             for job_id, (last_seen, closed) in list(self.jobs.items()):
-                if closed is None and job_id in close and last_seen <= cutoff:
+                older = last_seen < cutoff if "and last_seen < %s" in statement else last_seen <= cutoff
+                if closed is None and job_id in close and older:
                     self.jobs[job_id] = (last_seen, now)
         elif "update public.state_docs" in statement:
             if "as returning_jobs" in statement:
@@ -77,6 +84,20 @@ class RecordingBoardConnection:
 
 
 class WorkdayUpsertUnitTests(unittest.TestCase):
+    def test_upsert_locks_all_workday_checkpoints_before_jobs(self):
+        from unittest.mock import MagicMock
+
+        conn = MagicMock()
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        job_ids = ["greenhouse:acme:1", "workday:z/Careers/wd5:/job/A/1", "workday:a/Careers/wd5:/job/A/2"]
+        db.upsert_jobs([{"id": job_id} for job_id in job_ids], now, conn=conn)
+        statements = [call.args[0] for call in conn.execute.call_args_list]
+        self.assertIn("insert into public.state_docs", statements[0])
+        self.assertIn("order by name for update", statements[1])
+        self.assertNotIn("missing' ?|", statements[1])
+        self.assertEqual(conn.execute.call_args_list[1].args[1][0],
+                         ["missing-board:workday:a/Careers/wd5", "missing-board:workday:z/Careers/wd5"])
+
     def test_upsert_sql_checks_closed_at_before_updating_a_conflict(self):
         from unittest.mock import MagicMock
 
@@ -119,7 +140,7 @@ class WorkdayUpsertUnitTests(unittest.TestCase):
 
 
 class BoardClosureUnitTests(unittest.TestCase):
-    def test_empty_board_waits_seventy_two_hours_and_nonempty_board_waits_one_day(self):
+    def test_empty_board_waits_ninety_six_hours_and_nonempty_board_waits_one_day(self):
         now = datetime(2026, 12, 29, tzinfo=timezone.utc)
         empty, partial = "greenhouse:empty", "greenhouse:partial"
         jobs = {source + ":gone": (now - timedelta(hours=1), None) for source in (empty, partial)}
@@ -141,10 +162,10 @@ class BoardClosureUnitTests(unittest.TestCase):
              patch.multiple(db, connect=lambda: conn, sync_default_top_companies=lambda cfg: None,
                             upsert_jobs=lambda *args, **kwargs: set(), refresh_feed_snapshot=lambda: None,
                             read_data_summary=lambda stamp: {"open_jobs": 0}):
-            for hour in (0, 24, 71, 72):
+            for hour in (0, 24, 72, 95, 96):
                 observed = now + timedelta(hours=hour)
                 self.assertEqual(pipeline.main(), 0)
-                self.assertEqual(conn.jobs[empty + ":gone"][1], observed if hour == 72 else None)
+                self.assertEqual(conn.jobs[empty + ":gone"][1], observed if hour == 96 else None)
                 self.assertEqual(conn.jobs[partial + ":gone"][1], now + timedelta(hours=24) if hour else None)
 
     def test_every_workday_board_uses_grace_and_reappearance_resets_it(self):
@@ -306,7 +327,11 @@ class LaptopBoardClosureTests(unittest.TestCase):
         self.scan(23, runner_hour=26)
         self.assertIsNone(self.conn.jobs[self.job_id][1])
         self.scan(24, runner_hour=27)
-        self.assertEqual(self.conn.jobs[self.job_id][1], self.start + timedelta(hours=27))
+        self.assertEqual(self.conn.jobs[self.job_id][1], self.start + timedelta(hours=24))
+
+    def test_explicit_workday_removal_records_scan_time(self):
+        self.scan(0, runner_hour=1, capped=True, probe="removed")
+        self.assertEqual(self.conn.jobs[self.job_id][1], self.start)
 
     def test_legacy_runner_checkpoint_does_not_count_toward_laptop_grace(self):
         self.conn.states[self.key] = {"checked_at": self.start.timestamp(),
@@ -418,17 +443,83 @@ class JobsDatabaseTests(unittest.TestCase):
             self.assertEqual(conn.execute("select closed_at from public.jobs where id = %s",
                                           (job["id"],)).fetchone(), (observed,))
 
+    def test_overlapping_workday_upsert_and_board_closure_do_not_deadlock(self):
+        start = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        workday_source = "workday:example/Careers/wd5"
+        greenhouse = self.job()
+        workday = self.job(id=workday_source + ":/job/A/1", source="workday")
+        end = start + timedelta(days=1)
+        db.upsert_jobs([greenhouse, workday], start - timedelta(hours=1))
+        db.close_missing_jobs({"greenhouse:acme", workday_source}, {workday["id"]}, start)
+
+        with psycopg.connect(TEST_URL) as closer, psycopg.connect(TEST_URL) as upserter, \
+             ThreadPoolExecutor(max_workers=1) as pool:
+            pid = upserter.info.backend_pid
+            closer.execute("set local lock_timeout = '5s'")
+            upserter.execute("set local lock_timeout = '5s'")
+            closer.execute("select name from public.state_docs order by name for update")
+            closer.execute("select id from public.jobs where id = %s for update", (workday["id"],))
+
+            def upsert():
+                try:
+                    db.upsert_jobs([greenhouse, workday], end + timedelta(minutes=1), conn=upserter)
+                    upserter.commit()
+                except BaseException:
+                    upserter.rollback()
+                    raise
+
+            future = pool.submit(upsert)
+            try:
+                deadline = monotonic() + 3
+                while not closer.execute("select pg_blocking_pids(%s)", (pid,)).fetchone()[0]:
+                    if future.done():
+                        future.result()
+                        self.fail("Upsert finished while closure held the Workday locks")
+                    self.assertLess(monotonic(), deadline, "Upsert did not wait for closure")
+                    sleep(0.01)
+                with patch.object(db, "connect", return_value=closer):
+                    db.close_missing_jobs({"greenhouse:acme"}, set(), end)
+            finally:
+                if not closer.closed:
+                    closer.rollback()
+            future.result(timeout=5)
+        with db.connect() as conn:
+            self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs")),
+                             {greenhouse["id"]: None, workday["id"]: None})
+
+    def test_newer_laptop_scan_reopens_a_job_closed_by_an_older_scan(self):
+        start = datetime(2026, 12, 29, 10, tzinfo=timezone.utc)
+        read_at = start + timedelta(minutes=35)
+        for method in ("absence", "probe"):
+            with self.subTest(method=method):
+                source = f"workday:{method}/Careers/wd5"
+                job = self.job(id=source + ":/job/A/1", source="workday")
+                db.upsert_jobs([job], start - timedelta(days=2))
+                if method == "absence":
+                    prior = start - timedelta(days=1)
+                    db.close_missing_jobs({source}, set(), prior, workday_checked_at=prior)
+                    db.close_missing_jobs({source}, set(), read_at, workday_checked_at=start)
+                else:
+                    db.close_confirmed_workday_jobs({job["id"]}, set(), read_at, start)
+                query = "select closed_at from public.jobs where id = %s"
+                db.upsert_jobs([job], read_at, workday_checked_at=start - timedelta(minutes=1))
+                with db.connect() as conn:
+                    self.assertEqual(conn.execute(query, (job["id"],)).fetchone(), (start,))
+                db.upsert_jobs([job], read_at + timedelta(minutes=5), workday_checked_at=start + timedelta(minutes=30))
+                with db.connect() as conn:
+                    self.assertEqual(conn.execute(query, (job["id"],)).fetchone(), (None,))
+
     def test_empty_board_and_nonempty_board_close_at_different_thresholds(self):
         start = datetime(2026, 12, 29, tzinfo=timezone.utc)
         sources = {"greenhouse:empty", "greenhouse:partial"}
         db.upsert_jobs([self.job(id=source + ":gone") for source in sources], start - timedelta(hours=1))
-        for hour in (0, 24, 71, 72):
+        for hour in (0, 24, 72, 95, 96):
             observed = start + timedelta(hours=hour)
             db.close_missing_jobs(sources, {"greenhouse:partial:other"}, observed,
                                   empty_board_sources={"greenhouse:empty"})
             with db.connect() as conn:
                 self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs")), {
-                    "greenhouse:empty:gone": observed if hour == 72 else None,
+                    "greenhouse:empty:gone": observed if hour == 96 else None,
                     "greenhouse:partial:gone": start + timedelta(hours=24) if hour else None,
                 })
 
@@ -486,7 +577,7 @@ class JobsDatabaseTests(unittest.TestCase):
         db.close_missing_jobs({source}, {other["id"]}, now, workday_checked_at=start + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
             closed_at, = conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()
-        self.assertEqual(closed_at, now)
+        self.assertEqual(closed_at, start + timedelta(hours=24))
 
     def test_returns_only_new_ids_and_keeps_first_seen_stable(self):
         first = datetime(2026, 11, 25, tzinfo=timezone.utc)
@@ -910,7 +1001,6 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
                 conn.execute("delete from public.workday_results")
 
     def test_laptop_role_keeps_newest_results(self):
-        from contextlib import nullcontext
 
         import workday_results
         board, newer = self.results()

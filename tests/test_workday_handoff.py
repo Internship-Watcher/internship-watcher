@@ -119,6 +119,21 @@ class HandoffTests(unittest.TestCase):
         self.assertTrue(all(len(job['title']) <= 500 for job in result['jobs']))
         self.assertTrue(result['truncated'] or len(result['jobs']) == 2)
 
+    def test_laptop_quarantines_db_invalid_text_in_each_listing_field(self):
+        good = {'externalPath': '/job/A/B', 'title': 'Intern', 'locationsText': 'USA', 'postedOn': 'Today'}
+        for field in good:
+            for char in ('\0', '\ud800'):
+                with self.subTest(field=field, char=repr(char)):
+                    bad = {**good, 'externalPath': '/job/A/C'}
+                    bad[field] += char
+                    response = Mock(status_code=200, headers={}, json=lambda: {
+                        'total': 2, 'jobPostings': [good, bad]})
+                    with patch.object(watcher.requests, 'post', return_value=response), \
+                         patch.object(workday_fetch, 'load_backoff', return_value={'blocks': 0, 'retry_at': 0}):
+                        result = workday_fetch.collect(CFG)['boards'][BOARD]
+                    self.assertTrue(result['ok'] and result['truncated'])
+                    self.assertEqual([job['id'].rsplit(':', 1)[1] for job in result['jobs']], ['/job/A/B'])
+
     def test_board_deadline_fails_unfinished_and_unstarted_boards(self):
         other = {**COMPANY, 'name': 'Other', 'tenant': 'other'}
         elapsed = 0

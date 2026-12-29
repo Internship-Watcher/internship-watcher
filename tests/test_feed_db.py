@@ -221,7 +221,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         db.close_confirmed_workday_jobs({workday}, set(), now, now - timedelta(minutes=5))
         with db.connect() as conn:
             self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs where id = any(%s)", (list(ids),))),
-                             {workday: now, jobright: now, unknown: live_at + timedelta(minutes=35)})
+                             {workday: now - timedelta(minutes=5), jobright: now, unknown: live_at + timedelta(minutes=35)})
 
     def test_simplify_reopens_an_old_known_listing_after_quarantining_invalid_status(self):
         t0 = datetime.now(timezone.utc) - timedelta(days=9)

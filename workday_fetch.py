@@ -14,11 +14,10 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import watcher
-from job_feeds import board_url, company_board
+from job_feeds import INVALID_DB_TEXT, board_url, company_board
 from project_config import validate_config
-from workday_results import (CLOCK_SKEW, JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS,
-                             MAX_JOBRIGHT_CHECKS, MAX_RESULTS_BYTES, RESULTS_MAX_AGE,
-                             detail_path, parse_fetched_at, read_check_candidates_db,
+from workday_results import (JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS, MAX_RESULTS_BYTES,
+                             detail_path, read_check_candidates_db,
                              read_jobright_check_candidates_db, valid_job, validate_results,
                              write_results_db)
 
@@ -64,7 +63,7 @@ def load_jobright_state(path):
             not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id) for job_id in checked
         ):
             raise ValueError('Invalid Jobright check history')
-        return state
+        return {key: state[key] for key in ('blocks', 'retry_at', 'checked') if key in state}
     except (OSError, ValueError, RecursionError):
         warn_bad_check_state(path, 'Jobright')
         return None
@@ -74,15 +73,22 @@ def load_workday_state(path):
     try:
         state = json.loads(Path(path).read_text(encoding='utf-8'))
         cursor = state.get('cursor') if isinstance(state, dict) else None
-        if not isinstance(cursor, str) or '\0' in cursor:
+        if not isinstance(cursor, str) or INVALID_DB_TEXT.search(cursor):
             raise ValueError('Invalid detail-check cursor')
-        cursor.encode('utf-8')  # a lone surrogate would fail later, in the database query
         if cursor:
             # The cursor is a database sort key, including for skipped candidates.
             ats, board, path = cursor.split(':', 2)
             if ats != 'workday' or len(board.split('/')) != 3 or not path.startswith('/job/'):
                 raise ValueError('Invalid detail-check cursor')
-        return state
+        removed = state.get('removed', [])
+        if not isinstance(removed, list) or len(removed) > MAX_DETAIL_CHECKS:
+            raise ValueError('Invalid Workday removal history')
+        for job_id in removed:
+            if not isinstance(job_id, str) or INVALID_DB_TEXT.search(job_id):
+                raise ValueError('Invalid Workday removal history')
+            _, board, _ = job_id.split(':', 2)
+            detail_path(board, job_id)
+        return {key: state[key] for key in ('cursor', 'removed') if key in state}
     except FileNotFoundError:
         return {'cursor': ''}
     except (OSError, ValueError, RecursionError):
@@ -232,7 +238,8 @@ def check_jobright(database_url, state, *, deadline=float('inf')):
             state['retry_at'] = retry
             print('Jobright detail checks paused after a challenge or rate limit')
             break
-        checked.append(job_id)
+        if status != 'removed':
+            checked.append(job_id)
     return checks
 
 
@@ -242,11 +249,13 @@ def check_missing(boards, database_url, state, blocked, *, deadline=float('inf')
     if state is None or not capped or blocked.is_set() or time.monotonic() >= deadline:
         return 0
     cursor = state['cursor']
+    removed = state.get('removed', [])
+    priority = set(removed)
     seen = {job['id'] for result in boards.values() for job in result['jobs']}
     from psycopg import Error  # only the database path needs it
 
     try:
-        candidates = read_check_candidates_db(database_url, capped, seen, cursor)
+        candidates = read_check_candidates_db(database_url, capped, seen, cursor, removed)
     except Error as exc:
         print(f'Workday detail checks unknown: {type(exc).__name__}')
         return 0
@@ -260,14 +269,16 @@ def check_missing(boards, database_url, state, blocked, *, deadline=float('inf')
             detail_path(board, job_id)
         except ValueError as exc:
             print(f'[warn] Skipping invalid Workday detail candidate for {board}: {exc}', file=sys.stderr)
-            cursor = job_id
+            if job_id not in priority:
+                cursor = job_id
             continue
         time.sleep(DETAIL_DELAY)  # serial probes, including a gap after board fetching
         if time.monotonic() >= deadline:
             break
         status, retry = probe_job(board, job_id)
         boards[board].setdefault('checks', {})[job_id] = status
-        cursor = job_id
+        if job_id not in priority:
+            cursor = job_id
         if retry is not None:
             blocked.set()
             retry_at = retry
@@ -278,72 +289,6 @@ def check_missing(boards, database_url, state, blocked, *, deadline=float('inf')
               for status in ('removed', 'live', 'unknown')}
     print('Workday detail checks: ' + ', '.join(f'{count} {status}' for status, count in counts.items()))
     return retry_at
-
-
-def recent_checks(state, fresh, now, fetched_at, limit, valid_id, seen=()):
-    """Keep original scan times locally, while sending only schema-1 status strings."""
-    previous = state.get('recent_checks')
-    checks = {}
-    if isinstance(previous, dict):
-        for job_id, entry in previous.items():
-            if (isinstance(entry, list) and len(entry) == 2 and type(entry[0]) in (int, float)
-                    and now - RESULTS_MAX_AGE < entry[0] <= now + CLOCK_SKEW
-                    and entry[1] in ('removed', 'live', 'unknown') and valid_id(job_id)):
-                checks[job_id] = entry
-    checks.update({job_id: [fetched_at, status] for job_id, status in fresh.items()})
-    for job_id in seen:
-        checks.pop(job_id, None)
-    # This scan's checks always go out; replays only fill the space left, removals first.
-    # Otherwise already-used removals could crowd out the "still live" checks that keep jobs visible.
-    ordered = sorted(checks, key=lambda job_id: (job_id not in fresh, checks[job_id][1] != 'removed',
-                                                 -checks[job_id][0]))
-    if checks or 'recent_checks' in state:
-        state['recent_checks'] = {job_id: checks[job_id] for job_id in ordered[:20 * limit]}
-    return {job_id: checks[job_id][1] for job_id in ordered}
-
-
-def retain_checks(data, workday_state, jobright_state, quarantined):
-    fetched_at = parse_fetched_at(data['fetched_at']).timestamp()
-    now = datetime.now(timezone.utc).timestamp()
-    boards = data['boards']
-    payload = {**data, 'boards': {board: dict(result) for board, result in boards.items()}}
-    if workday_state is not None:
-        def workday_id(job_id):
-            parts = job_id.split(':', 2)
-            if len(parts) != 3 or parts[1] not in boards:
-                return False
-            try:
-                detail_path(parts[1], job_id)
-            except ValueError:
-                return False
-            return True
-
-        seen = {job['id'] for result in boards.values() for job in result['jobs']}
-        seen.update(job_id for ids in quarantined.values() for job_id in ids)
-        fresh = {job_id: status for result in boards.values()
-                 for job_id, status in result.get('checks', {}).items()}
-        checks = recent_checks(workday_state, fresh, now, fetched_at, MAX_DETAIL_CHECKS, workday_id, seen)
-        outgoing = {}
-        for job_id, status in checks.items():
-            board = job_id.split(':', 2)[1]
-            if boards[board]['ok'] and boards[board]['truncated'] and board not in quarantined:
-                outgoing[job_id] = status
-                if len(outgoing) == MAX_DETAIL_CHECKS:
-                    break
-        for result in payload['boards'].values():
-            result.pop('checks', None)
-        for job_id, status in outgoing.items():
-            board = job_id.split(':', 2)[1]
-            payload['boards'][board].setdefault('checks', {})[job_id] = status
-    if jobright_state is not None:
-        checks = recent_checks(jobright_state, data.get('jobright_checks', {}), now, fetched_at,
-                               MAX_JOBRIGHT_CHECKS, JOBRIGHT_ID.fullmatch)
-        if checks:
-            payload['jobright_checks'] = dict(list(checks.items())[:MAX_JOBRIGHT_CHECKS])
-    # Replay is optional. A batch near the size limit still gets its fresh results out.
-    if len(json.dumps(payload)) > MAX_RESULTS_BYTES:
-        return data
-    return payload
 
 
 def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT_WORKERS,
@@ -412,8 +357,13 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
         checks = check_jobright(database_url, jobright_state, deadline=detail_deadline)
         if checks:
             data['jobright_checks'] = checks
-    if database_url and not dry_run and published_workday_state is not None:
-        data = retain_checks(data, workday_state, jobright_state, quarantined)
+    if workday_state is not None:
+        checks = {job_id: status for result in boards.values()
+                  for job_id, status in result.get('checks', {}).items()}
+        removed = [job_id for job_id, status in checks.items() if status == 'removed']
+        # A run that checked nothing (blocked, or its boards failed) keeps the earlier list.
+        if checks and (removed or 'removed' in workday_state):
+            workday_state['removed'] = removed
     if published_workday_state is not None and workday_state != previous_workday_state:
         published_workday_state.update(workday_state)
     validate_results(data, [company_board(c) for c in companies])

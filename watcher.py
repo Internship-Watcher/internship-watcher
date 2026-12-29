@@ -31,7 +31,7 @@ import requests
 
 from job_utils import (load_json, save_json, canonical_url, job_identity, clean_job,
                        fingerprint, term_matches, preference_matches)
-from job_feeds import BOARD_APIS, board_text, board_url, company_board, feed_items, valid_posting_id
+from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
 from project_config import (DEFAULT_DEDUP_DAYS, DEFAULT_DISCORD_LIMIT, DEFAULT_MAX_DELIVERY_ATTEMPTS,
                             DEFAULT_SITE_EXPORT_DAYS, load_personal_webhooks,
                             notifications_enabled, validate_config)
@@ -374,13 +374,14 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     # Exhausting a configured search cannot establish absence from the default search.
     truncated = bool(workday_facets or workday_searches)
     raw_postings = 0
+    quarantined = set()
     for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
         if index:
             time.sleep(page_delay)
         SOURCE_HEALTH[url] = dict(previous)
         result = _fetch_workday_search(board, url, search["search_text"],
                                        search.get("facets", workday_facets), max_pages, page_delay,
-                                       previous, deadline)
+                                       previous, deadline, quarantined)
         if result is None:
             failure = SOURCE_HEALTH[url]
             if failure.get("skipped") or time.monotonic() >= deadline:
@@ -398,12 +399,14 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     if success is None:
         return []
     SOURCE_HEALTH[url] = {**success, "raw_postings": raw_postings}
-    if truncated:
+    if truncated or quarantined:
         SOURCE_HEALTH[url]["truncated"] = True
+    if quarantined:
+        SOURCE_HEALTH[url]["quarantined_ids"] = quarantined
     return list(jobs.values())
 
 
-def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline):
+def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline, quarantined):
     tenant, site, host = board.split("/")
     jobs = []
     paths = set()
@@ -436,6 +439,14 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
                  and re.fullmatch(r"/job/[^?#\s]+", j["externalPath"])
                  and isinstance(j.get("locationsText"), str)
                  and (j.get("postedOn") is None or isinstance(j.get("postedOn"), str))]
+        usable = []
+        for j in valid:
+            if any(INVALID_DB_TEXT.search(j.get(field) or "")
+                   for field in ("externalPath", "title", "locationsText", "postedOn")):
+                quarantined.add(f"workday:{board}:{j['externalPath']}")
+            else:
+                usable.append(j)
+        valid = usable
         if valid and all(j["externalPath"] in paths for j in valid):
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Repeated pagination page"}
             return None
@@ -492,6 +503,19 @@ def title_excluded(title, cfg):
                for pattern in cfg.get("title_exclude", []))
 
 
+def listing_matches(job, cfg):
+    title = job["title"]
+    terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
+    return (not title_excluded(title, cfg)
+            and matches(title, cfg.get("include_keywords", ["intern"]), cfg.get("exclude_keywords", []))
+            and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
+            and term_matches(job, terms, cfg.get("keep_unknown_terms", True)))
+
+
+def board_roles(cfg):
+    return _keyword_regex(tuple(role for channel in cfg.get("alert_channels", []) for role in channel.get("roles", [])))
+
+
 def _excluded_feed_ids(items, source, cfg):
     excluded, kept = set(), set()
     for item in items:
@@ -521,12 +545,38 @@ def _feed_status_ids(items, source):
 
 
 def _feed_status_snapshot(items, source, url):
-    present, inactive = _feed_status_ids(items, source)
-    if present is None:
+    valid = [item for item in items if _valid_json_feed_row(item, source)]
+    if len(valid) != len(items):
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
-                              "alert_only": True, "error": "Malformed listing status or visibility"}
-        items = [item for item in items if _valid_feed_status(item)]
-    return items, present, inactive
+                              "alert_only": True, "error": "Malformed feed listing"}
+        return valid, None, None
+    present, inactive = _feed_status_ids(valid, source)
+    return valid, present, inactive
+
+
+def _valid_json_feed_row(item, source):
+    if not _valid_feed_status(item):
+        return False
+    for field in ("company_name", "title", "url"):
+        value = item.get(field, "")
+        if not isinstance(value, str) or INVALID_DB_TEXT.search(value):
+            return False
+    label = item.get("category" if source == "simplify" else "season")
+    if label is not None and (not isinstance(label, str) or INVALID_DB_TEXT.search(label)):
+        return False
+    for field in ("locations", "terms"):
+        values = item.get(field, [])
+        if not isinstance(values, list) or any(not isinstance(value, str) or INVALID_DB_TEXT.search(value)
+                                                for value in values):
+            return False
+    date = item.get("date_posted")
+    if date is not None and (type(date) not in (int, float) or not float("-inf") < date < float("inf")):
+        return False
+    try:
+        urlparse(item.get("url", ""))
+    except ValueError:
+        return False
+    return True
 
 
 def fetch_simplify(cfg):
@@ -538,7 +588,8 @@ def fetch_simplify(cfg):
     cached = (CONDITIONAL_FETCH and record.get("ok") and record.get("etag")
               and record.get("filter_digest") == digest
               and time.time() - record.get("full_fetch", 0) < FULL_FETCH_INTERVAL)
-    data = source_items(url, etag=record["etag"] if cached else None, track_etag=CONDITIONAL_FETCH)
+    data = source_items(url, etag=record["etag"] if cached else None, track_etag=CONDITIONAL_FETCH,
+                        allow_bad_rows=True)
     if "raw_postings" in SOURCE_HEALTH.get(url, {}):
         SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if data is NOT_MODIFIED:
@@ -603,7 +654,7 @@ def fetch_vanshb03(cfg):
     year = feed.get("year", 2027)
     out, aged = [], []
     url = feed.get("url", VANSHB03_URL)
-    items = source_items(url)
+    items = source_items(url, allow_bad_rows=True)
     if "raw_postings" in SOURCE_HEALTH.get(url, {}):
         SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if items is NOT_MODIFIED:
@@ -663,7 +714,10 @@ def fetch_jobright(cfg):
                     malformed = True
                 continue
             company = m["company"] or company  # ↳ rows inherit the company
-            if not company:
+            if not company or INVALID_DB_TEXT.search(company):
+                malformed = True
+                continue
+            if any(INVALID_DB_TEXT.search(m[field]) for field in ("title", "location", "url")):
                 malformed = True
                 continue
             # "Jun 09" has no year: assume the most recent past occurrence
@@ -671,6 +725,7 @@ def fetch_jobright(cfg):
                 posted = datetime.strptime(m["date"] + f" {now.year}", "%b %d %Y").replace(tzinfo=timezone.utc)
                 if posted > now:
                     posted = posted.replace(year=now.year - 1)
+                link = canonical_url(m["url"])
             except ValueError:
                 malformed = True
                 continue
@@ -686,7 +741,7 @@ def fetch_jobright(cfg):
                     "company": company,
                     "title": m["title"],
                     "location": m["location"],
-                    "url": canonical_url(m["url"]),
+                    "url": link,
                     "date_posted": posted.timestamp(),
                 }
             )
@@ -789,9 +844,6 @@ def discover(cfg):
     feed_present_ids = {}
     feed_inactive_ids = {}
     feed_title_excluded_ids = {}
-    include = cfg.get("include_keywords", ["intern"])
-    exclude = cfg.get("exclude_keywords", [])
-
     def company_jobs(c):
         try:
             fetcher = ATS_FETCHERS[c["ats"]]
@@ -874,7 +926,7 @@ def discover(cfg):
     print(f"Checking {len(companies)} company boards...")
     with ThreadPoolExecutor(max_workers=24) as executor:
         other_results = list(executor.map(company_jobs, others))
-    roles = _keyword_regex(tuple(r for ch in cfg.get("alert_channels", []) for r in ch.get("roles", [])))
+    roles = board_roles(cfg)
     for company, found in other_results + [workday_jobs(c) for c in workday]:
         # Non-top boards are broad employers: keep only titles in a configured role.
         wanted = found if company.get("top", True) or roles is None else [
@@ -909,7 +961,6 @@ def discover(cfg):
                         feed_title_excluded_ids[name] = getattr(found, "title_excluded_ids", set())
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
-    terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
     def eligible(listings):
         for job in listings:
             try:
@@ -917,9 +968,7 @@ def discover(cfg):
                 raw_terms = job.get("terms")
                 if raw_terms is not None and (not isinstance(raw_terms, list) or any(not isinstance(t, str) for t in raw_terms)):
                     continue
-                if (not title_excluded(job["title"], cfg) and matches(job["title"], include, exclude)
-                        and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
-                        and term_matches(job, terms, cfg.get("keep_unknown_terms", True))):
+                if listing_matches(job, cfg):
                     yield job
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue  # Retain raw source IDs for closure, but quarantine this listing.

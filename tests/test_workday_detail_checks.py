@@ -200,38 +200,38 @@ class PublishedCheckTests(unittest.TestCase):
         self.assertEqual(workday_fetch.main(['--db']), 0)
         return self.write.call_args.args[1]
 
-    def test_republish_unconsumed_verdicts_until_original_expiry(self):
-        self.workday.return_value = [(BOARD, JOB_ID)]
-        self.jobright.return_value = ['jobright:ab']
-        first = self.scan(0)
-        self.workday.return_value = []
-        self.jobright.return_value = None
-        second = self.scan(30)
-        self.assertEqual(second['boards'][BOARD]['checks'], first['boards'][BOARD]['checks'])
-        self.assertEqual(second['jobright_checks'], first['jobright_checks'])
-        expired = self.scan(180)
-        self.assertFalse(expired['boards'][BOARD].get('checks'))
-        self.assertNotIn('jobright_checks', expired)
+    def test_unprobed_verdicts_are_never_republished(self):
+        for index, status in enumerate(('removed', 'live')):
+            with self.subTest(status=status):
+                self.workday.return_value = [(BOARD, JOB_ID)]
+                self.jobright.return_value = ['jobright:ab']
+                self.probe_workday.return_value = self.probe_jobright.return_value = (status, None)
+                first = self.scan(index * 60)
+                self.assertEqual(first['boards'][BOARD]['checks'], {JOB_ID: status})
+                self.assertEqual(first['jobright_checks'], {'jobright:ab': status})
+                self.workday.return_value = []
+                self.jobright.return_value = None
+                later = self.scan(index * 60 + 30)
+                self.assertFalse(later['boards'][BOARD].get('checks'))
+                self.assertNotIn('jobright_checks', later)
 
-    def test_listing_and_newer_check_supersede_retained_removals(self):
-        other_id = JOB_ID + '2'
-        self.workday.return_value = [(BOARD, JOB_ID), (BOARD, other_id)]
+    def test_removed_workday_ids_are_rechecked_without_advancing_rotation(self):
+        other = JOB_ID + '2'
+        self.cursor.write_text(json.dumps({'cursor': ''}))
+        self.workday.return_value = [(BOARD, JOB_ID), (BOARD, other)]
+        self.probe_workday.side_effect = [('removed', None), ('live', None), ('live', None)]
         self.scan(0)
-        self.probe_workday.return_value = ('unknown', None)
-        self.workday.return_value = [(BOARD, other_id)]
-        self.post.return_value = self.page('/job/US-CA/Intern_JR1')
-        complete = self.scan(30)
-        self.assertFalse(complete['boards'][BOARD]['truncated'])
-        self.assertFalse(complete['boards'][BOARD].get('checks'))
-        self.post.return_value = self.page()
-        later = self.scan(60)
-        self.assertEqual(later['boards'][BOARD]['checks'], {other_id: 'unknown'})
-        self.workday.return_value = []
-        self.assertEqual(self.scan(90)['boards'][BOARD]['checks'], {other_id: 'unknown'})
+        self.assertEqual(json.loads(self.cursor.read_text()), {'cursor': other, 'removed': [JOB_ID]})
+        self.workday.return_value = [(BOARD, JOB_ID)]
+        second = self.scan(30)
+        self.assertEqual(self.workday.call_args.args, ('unused', [BOARD], set(), other, [JOB_ID]))
+        self.assertEqual(second['boards'][BOARD]['checks'], {JOB_ID: 'live'})
+        self.assertEqual(json.loads(self.cursor.read_text()), {'cursor': other, 'removed': []})
 
     def test_upload_failure_does_not_commit_rotation(self):
         self.workday.return_value = [(BOARD, JOB_ID)]
         self.jobright.return_value = ['jobright:ab']
+        self.probe_jobright.return_value = ('live', None)
         self.write.side_effect = ValueError('publication failed')
         with self.assertRaisesRegex(ValueError, 'publication failed'):
             self.scan(0)
@@ -242,7 +242,7 @@ class PublishedCheckTests(unittest.TestCase):
         self.assertEqual(json.loads(self.cursor.read_text())['cursor'], JOB_ID)
         self.assertEqual(json.loads(self.jobright_cursor.read_text())['checked'], ['jobright:ab'])
 
-    def test_retained_checks_stay_within_legacy_reader_rules(self):
+    def test_checks_stay_within_legacy_reader_rules(self):
         from urllib.parse import urlsplit
 
         def ids(start):
@@ -263,7 +263,6 @@ class PublishedCheckTests(unittest.TestCase):
         self.assertEqual(payload['schema'], 1)
         checks = payload['jobright_checks']
         self.assertEqual(len(checks), 40)
-        # Fresh "live" checks fill the budget ahead of replayed removals.
         self.assertEqual(set(checks.values()), {'live'})
         for job_id, status in checks.items():
             self.assertRegex(job_id, r'^jobright:[0-9a-f]+$')
@@ -283,27 +282,20 @@ class PublishedCheckTests(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(payload)), 5 * 1024 * 1024)
         self.assertEqual(payload['fetched_at'], '2026-12-29T00:30:00+00:00')
 
-    def test_replayed_removals_use_the_space_fresh_checks_leave(self):
-        self.jobright.return_value = [f'jobright:{i:x}' for i in range(40)]
-        self.scan(0)
-        self.jobright.return_value = [f'jobright:{i:x}' for i in range(40, 70)]
-        self.probe_jobright.return_value = ('live', None)
-        checks = self.scan(30)['jobright_checks']
-        self.assertEqual(sum(status == 'live' for status in checks.values()), 30)
-        self.assertEqual(sum(status == 'removed' for status in checks.values()), 10)
-
-    def test_failed_board_defers_retained_check_and_state_write_failure_is_nonfatal(self):
+    def test_failed_board_keeps_removals_for_recheck_and_state_write_failure_is_nonfatal(self):
         self.workday.return_value = [(BOARD, JOB_ID)]
         self.scan(0)
-        self.workday.return_value = []
         self.post.return_value = response(503, {})
         failed = self.scan(30)['boards'][BOARD]
         self.assertFalse(failed['ok'])
         self.assertFalse(failed.get('checks'))
+        self.assertEqual(json.loads(self.cursor.read_text())['removed'], [JOB_ID])
         self.post.return_value = self.page()
         self.jobright.return_value = ['jobright:aa']
+        self.probe_jobright.return_value = ('live', None)
         with patch.object(workday_fetch, 'atomic_write', side_effect=OSError), redirect_stderr(StringIO()) as output:
             recovered = self.scan(60)
+        self.assertEqual(self.workday.call_args.args[-1], [JOB_ID])
         self.assertEqual(recovered['boards'][BOARD]['checks'], {JOB_ID: 'removed'})
         self.assertIn('after publishing', output.getvalue())
 
@@ -430,7 +422,7 @@ class DetailBudgetTests(unittest.TestCase):
             self.assertTrue(all(call.args == (1,) for call in sleep.call_args_list))
             self.assertEqual(state['cursor'], candidates[49][1])
             workday_fetch.check_missing(self.boards(), 'unused', state, threading.Event())
-            self.assertEqual(read.call_args.args[-1], candidates[49][1])
+            self.assertEqual(read.call_args.args[3], candidates[49][1])
             self.assertFalse(self.path.exists())
 
     def test_block_stops_probes_and_dry_run_does_not_write(self):

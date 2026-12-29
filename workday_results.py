@@ -4,6 +4,8 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import unquote, urlsplit
 
+from job_feeds import INVALID_DB_TEXT
+
 MAX_RESULTS_BYTES = 5 * 1024 * 1024
 RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
@@ -49,7 +51,8 @@ def parse_fetched_at(value):
 
 def valid_job(job, board):
     """Quarantine malformed listing data, but fail closed on URL or ID mismatches."""
-    if not isinstance(job, dict):
+    if not isinstance(job, dict) or any(isinstance(value, str) and INVALID_DB_TEXT.search(value)
+                                       for value in job.values()):
         return False
     job_id, link = job.get('id'), job.get('url')
     if isinstance(link, str):
@@ -171,10 +174,11 @@ def write_results_db(url, data):
         raise ValueError('Results not saved: a newer scan is stored, or this clock is over 5 minutes ahead')
 
 
-def read_check_candidates_db(url, boards, seen_ids, cursor=''):
+def read_check_candidates_db(url, boards, seen_ids, cursor='', removed_ids=()):
     """Read a bounded circular slice of open IDs, excluding this scan's listings.
 
-    The local cursor rotates across *all* eligible boards, so live/unknown jobs
+    Open removals from the previous scan use the first slots. The cursor rotates
+    across *all* eligible boards, so live/unknown jobs
     do not permanently starve IDs later in the sort order.
     """
     if not boards:
@@ -183,8 +187,8 @@ def read_check_candidates_db(url, boards, seen_ids, cursor=''):
         rows = conn.execute(
             """select board, id from public.workday_check_candidates
                where board = any(%s::text[]) and not (id = any(%s::text[]))
-               order by (id <= %s), id limit %s""",
-            (list(boards), list(seen_ids), cursor, MAX_DETAIL_CHECKS),
+               order by (id = any(%s::text[])) desc, (id <= %s), id limit %s""",
+            (list(boards), list(seen_ids), list(removed_ids), cursor, MAX_DETAIL_CHECKS),
         ).fetchall()
     return rows
 

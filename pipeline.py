@@ -33,6 +33,24 @@ def monitor_source(record):
     return {key: record[key] for key in fields if key in record}
 
 
+def eligible_live_jobs(conn, ids, cfg):
+    if not ids:
+        return set()
+    try:
+        with conn.transaction():
+            rows = conn.execute("""select id, title, location, terms from public.jobs
+                                   where id = any(%s::text[]) and closed_at is null""", (sorted(ids),)).fetchall()
+    except psycopg.Error as exc:
+        print(f"Live-check eligibility lookup failed: {type(exc).__name__}", file=sys.stderr)
+        return set()
+    roles = watcher.board_roles(cfg)
+    limited = {watcher.company_board(c) for c in cfg.get("companies", [])
+               if c["ats"] == "workday" and c.get("top") is False}
+    return {job_id for job_id, title, location, terms in rows
+            if (roles is None or job_id.split(":", 2)[1] not in limited or roles.search(title.lower()))
+            and watcher.listing_matches({"title": title, "location": location, "terms": terms}, cfg)}
+
+
 def publish_monitor_health(health):
     """Send only source status/timestamps, never jobs, error bodies or credentials.
 
@@ -129,16 +147,20 @@ def main():
             if job.get("feed") in eligible_ids:
                 eligible_ids[job["feed"]].add(job["id"])
         jobright_checks = getattr(all_jobs, "jobright_checks", {})
+        workday_checks = getattr(all_jobs, "workday_checks", {})
         workday_checked_at = getattr(all_jobs, "workday_checked_at", None)
         jobright_live_ids = {job_id for job_id, status in jobright_checks.items() if status == "live"}
+        workday_live_ids = {job_id for job_id, status in workday_checks.items() if status == "live"}
         # Count prior open rows first and commit their closures with the new listings.
         with db.connect() as conn:
+            live_eligible_ids = eligible_live_jobs(conn, jobright_live_ids | workday_live_ids, cfg)
             db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
                                        jobright_missing_grace_days=cfg.get("jobright", {}).get(
                                            "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
                                        title_excluded_ids=getattr(all_jobs, "feed_title_excluded_ids", {}),
                                        eligible_ids=eligible_ids,
                                        jobright_live_ids=jobright_live_ids,
+                                       live_eligible_ids=live_eligible_ids,
                                        jobright_checked_at=workday_checked_at, conn=conn)
             if jobright_checks and "jobright" in feed_seen_ids:
                 try:
@@ -168,15 +190,14 @@ def main():
         raw_board_seen_ids = {job["id"] for board in boards.values() for job in board}
         board_seen_ids = {job["id"] for board in boards.values() for job in board
                           if not watcher.title_excluded(job.get("title"), cfg)}
-        workday_checks = getattr(all_jobs, "workday_checks", {})
         workday_present_ids = {job["id"] for source, board in boards.items()
                                if source.startswith("workday:") and source not in board_sources_ok
                                for job in board}
-        workday_live_ids = {job_id for job_id, status in workday_checks.items() if status == "live"}
         workday_present_ids.update(workday_live_ids)
         db.close_missing_jobs(board_sources_ok, board_seen_ids, now,
                               workday_checked_at=workday_checked_at, workday_present_ids=workday_present_ids,
                               workday_live_ids=workday_live_ids,
+                              live_eligible_ids=live_eligible_ids,
                               empty_board_sources={source for source in board_sources_ok if not boards[source]})
         removed = {job_id for job_id, status in workday_checks.items() if status == "removed"}
         if removed:

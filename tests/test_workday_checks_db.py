@@ -84,7 +84,7 @@ class WorkdayChecksDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             rows = dict(conn.execute('select id, closed_at from public.jobs').fetchall())
             candidates = {row[0] for row in conn.execute('select id from public.workday_check_candidates')}
-        self.assertEqual(rows[removed], now)
+        self.assertEqual(rows[removed], checked_at)
         for job_id in (live, unknown, seen, newer, 'greenhouse:other:1'):
             self.assertIsNone(rows[job_id])
         self.assertNotIn(removed, candidates)

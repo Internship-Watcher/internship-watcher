@@ -51,6 +51,13 @@ def load_known_job_ids(ids):
             "select id from public.jobs where id = any(%s::text[])", (sorted(ids),))}
 
 
+def _ensure_board_checkpoints(conn, keys):
+    conn.execute("""insert into public.state_docs (name, kind, value)
+                    select name, 'value', '{}'::jsonb
+                    from unnest(%s::text[]) as names(name) order by name
+                    on conflict do nothing""", (keys,))
+
+
 def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
     """Upsert in batches and return new IDs. The caller owns a supplied connection."""
     now = _timestamp(now)
@@ -114,22 +121,21 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
     with (connect() if conn is None else nullcontext(conn)) as conn:
         if workday_returns:
             # Lock checkpoints before jobs, in the same order as close_missing_jobs.
+            keys = sorted(workday_returns)
+            _ensure_board_checkpoints(conn, keys)
+            conn.execute("""select name from public.state_docs where name = any(%s::text[])
+                            order by name for update""", (keys,))
             # An unchanged listing may not write last_seen inside the hourly window.
             observed = _timestamp(workday_checked_at) if workday_checked_at is not None else now
-            conn.execute("""with locked as (
-                              select state.name, state.value, returning_jobs.ids
-                              from jsonb_to_recordset(%s::jsonb) as returning_jobs(name text, ids text[])
-                              join public.state_docs as state using (name)
-                              where state.value->'missing' ?| returning_jobs.ids
-                                and (state.value->>'checked_at')::double precision <
-                                    case when state.value->>'laptop' = 'true'
-                                         then %s::double precision else %s::double precision end
-                              order by state.name for update of state
-                            )
-                            update public.state_docs as state
-                            set value = jsonb_set(locked.value, '{missing}', (locked.value->'missing') - locked.ids),
+            conn.execute("""update public.state_docs as state
+                            set value = jsonb_set(state.value, '{missing}', (state.value->'missing') - returning_jobs.ids),
                                 updated_at = now()
-                            from locked where state.name = locked.name""",
+                            from jsonb_to_recordset(%s::jsonb) as returning_jobs(name text, ids text[])
+                            where state.name = returning_jobs.name
+                              and state.value->'missing' ?| returning_jobs.ids
+                              and (state.value->>'checked_at')::double precision <
+                                  case when state.value->>'laptop' = 'true'
+                                       then %s::double precision else %s::double precision end""",
                          (Jsonb([{"name": key, "ids": ids} for key, ids in workday_returns.items()]),
                           observed.timestamp(), now.timestamp()))
         for start in range(0, len(rows), batch_size):
@@ -144,6 +150,8 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
 
 
 def _refresh_live_jobs(conn, source, ids, checked_at):
+    if not ids:
+        return
     return conn.execute("""update public.jobs set last_seen = %s
                             where source = %s and id = any(%s::text[])
                               and closed_at is null and last_seen < %s
@@ -151,7 +159,7 @@ def _refresh_live_jobs(conn, source, ids, checked_at):
 
 
 def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=None,
-                       workday_present_ids=(), workday_live_ids=(), empty_board_sources=()):
+                       workday_present_ids=(), workday_live_ids=(), empty_board_sources=(), live_eligible_ids=None):
     """Apply board observations, with a longer grace period for entirely empty boards."""
     complete = set(board_sources_ok)
     # Capped listings and live probes are evidence of presence only.
@@ -171,15 +179,15 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
     keys = [f"missing-board:{source}" for source in sources]
     with connect() as conn:
         # Both insertion and locking follow the same order in every scan.
-        conn.execute("""insert into public.state_docs (name, kind, value)
-                        select name, 'value', '{}'::jsonb
-                        from unnest(%s::text[]) as names(name) order by name
-                        on conflict do nothing""", (keys,))
+        _ensure_board_checkpoints(conn, keys)
         states = dict(conn.execute(
             """select name, value from public.state_docs
                where name = any(%s::text[]) order by name for update""", (keys,)))
         if workday_live_ids and workday_checked_at is not None:
-            _refresh_live_jobs(conn, "workday", workday_live_ids, _timestamp(workday_checked_at))
+            refresh = set(workday_live_ids)
+            if live_eligible_ids is not None:
+                refresh.intersection_update(live_eligible_ids)
+            _refresh_live_jobs(conn, "workday", refresh, _timestamp(workday_checked_at))
         current = [source for source in sources
                    if states[f"missing-board:{source}"].get("checked_at", 0) < stamps[source]]
         previous = {source: {} for source in current if source in complete}
@@ -249,7 +257,7 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
                             from unnest(%s::text[], %s::timestamptz[]) as sightings(id, last_seen)
                             where job.id = sightings.id and job.closed_at is null
                               and job.last_seen = sightings.last_seen""",
-                         (now, list(close_laptop), list(close_laptop.values())))
+                         (_timestamp(workday_checked_at), list(close_laptop), list(close_laptop.values())))
         if updates:
             conn.execute("""update public.state_docs as state
                             set value = changes.value, updated_at = now()
@@ -271,7 +279,7 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
             """update public.jobs set closed_at = %s
                where id = any(%s::text[]) and id like 'workday:%%'
                  and closed_at is null and last_seen < %s""",
-            (_timestamp(now), ids, checked_at),
+            (_timestamp(checked_at), ids, _timestamp(checked_at)),
         )
 
 
@@ -281,8 +289,8 @@ FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60
-# Matches the direct-board quiet alert in internship-pinger/worker.js.
-EMPTY_BOARD_GRACE_SECONDS = 72 * 60 * 60
+# Give the 72-hour direct-board quiet alert a day before closing jobs.
+EMPTY_BOARD_GRACE_SECONDS = 96 * 60 * 60
 
 
 def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
@@ -308,7 +316,7 @@ def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
                             title_excluded_ids=None, *, jobright_live_ids=frozenset(),
-                            jobright_checked_at=None, conn=None, eligible_ids=None):
+                            jobright_checked_at=None, conn=None, eligible_ids=None, live_eligible_ids=None):
     """Close removals and confirmed absences. The caller owns a supplied connection."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     checked_at = _timestamp(jobright_checked_at)
@@ -335,10 +343,11 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             prior = state.get("missing", {})
             if live:
                 prior = prior.copy()
-                for job_id, in _refresh_live_jobs(conn, source, live, checked_at):
-                    if job_id in prior:
-                        # Keep the ID eligible for laptop rechecks once a day has passed.
-                        prior[job_id] = max(prior[job_id], checked_at.timestamp())
+                refresh = live if live_eligible_ids is None else live & live_eligible_ids
+                _refresh_live_jobs(conn, source, refresh, checked_at)
+                for job_id in prior.keys() & live:
+                    # Keep the ID eligible for laptop rechecks once a day has passed.
+                    prior[job_id] = max(prior[job_id], checked_at.timestamp())
             if state.get("checked_at", 0) >= stamp or not (present or inactive):
                 if prior != state.get("missing", {}):
                     conn.execute("""update public.state_docs set value = %s, updated_at = now()
