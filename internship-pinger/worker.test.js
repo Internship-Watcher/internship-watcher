@@ -195,6 +195,46 @@ test("a failure on page two is detected; history truncation is not false green",
   assert.equal((await h.tick(20)).monitorOk, false);
 });
 
+test("an old waiting run beyond the recent history cutoff still alerts", async () => {
+  const h = harness();
+  const waiting = run(42, { status: "waiting", conclusion: null, created_at: at(-26 * 60) });
+  h.runs = [run(1, { created_at: at(-25 * 60) }), waiting];
+  h.pages = [
+    Array.from({ length: 100 }, (_, i) => run(1000 + i, { created_at: at(-25 * 60) })),
+    [waiting],
+  ];
+  await h.tick(); await h.tick(10);
+  assert.ok(h.messages.some((m) => m.includes("waiting for approval") && m.includes("runs/42")));
+});
+
+test("a later success resolves a legacy failure with no finish time", async () => {
+  const h = harness();
+  h.runs = [run(42, { conclusion: "failure", updated_at: null })];
+  await h.tick(); await h.tick(10);
+  assert.equal(h.data.get("state").incidents[`${TARGET}/failed/42:1`].historicalAt, null);
+  h.restart();
+  for (const minute of [20, 30, 80]) { h.fresh(minute); await h.tick(minute); }
+  assert.equal(h.data.get("state").incidents[`${TARGET}/failed/42:1`].closedAt, BASE + 30 * MIN);
+  assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
+  assert.ok(!h.messages.some((m) => m.includes("Still failing") && m.includes("runs/42")));
+});
+
+test("one attempt recheck saves the corrected finish and a real failure keeps reminding", async () => {
+  const h = harness();
+  h.runs = [run(42, { conclusion: "failure", updated_at: null })];
+  await h.tick(); await h.tick(10);
+  h.runs = [run(43, { conclusion: "skipped", updated_at: at(20), created_at: at(20) })];
+  h.directRun = run(42, { conclusion: "failure", updated_at: at(5) });
+  await h.tick(20);
+  assert.equal(h.data.get("state").incidents[`${TARGET}/failed/42:1`].historicalAt, BASE + 5 * MIN);
+  h.directStatus = 503;
+  h.restart(); await h.tick(80);
+  assert.equal(h.requests.filter((u) => u.endsWith("/runs/42/attempts/1")).length, 1);
+  assert.ok(h.messages.some((m) => m.includes("Still failing") && m.includes("runs/42")));
+  for (const minute of [90, 100]) { h.fresh(minute); await h.tick(minute); }
+  assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
+});
+
 test("API lookup failure cannot falsely recover an already open run incident", async () => {
   const h = harness(); h.runs = [run(2, { conclusion: "failure" })];
   await h.tick(); await h.tick(10);
@@ -265,9 +305,17 @@ test("timed-out webhook retries the same durable event ID without exposing excep
   const h = harness(); h.dispatchStatus = 500; h.discordStatus = "timeout";
   await h.tick(); await h.tick(10);
   const first = h.messages[0];
+  const outboxIds = () => h.data.get("state").incidents[`${TARGET}/dispatch`].outbox.map(({ id }) => id);
+  const ids = outboxIds();
+  assert.equal(ids.length, 1);
+  assert.ok(ids[0]);
+  h.restart(); await h.tick(20);
+  assert.deepEqual(outboxIds(), ids);
   h.discordStatus = 204;
-  await h.tick(20);
+  await h.tick(30);
+  assert.deepEqual(outboxIds(), []);
   assert.equal(h.messages[1], first);
+  assert.equal(h.messages[2], first);
   assert.ok(!h.messages.join("\n").includes("secret URL"));
 });
 
@@ -931,6 +979,37 @@ test("a full alert backlog and every default target stay inside 50 subrequests",
   await h.tick(10);
   // Busy targets page through run history, which can add about six more GitHub requests.
   assert.ok(h.requests.length <= 43, `subrequests: ${h.requests.length}`);
+});
+
+test("399 recent runs per default target and a backlog stay within 50 requests", async (t) => {
+  const h = withHeartbeat(dataHarness());
+  h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";
+  await healthData(h, GOOD_DATA);
+  const incidents = {};
+  for (let i = 0; i < 60; i++) incidents[`backlog/${i}`] = {
+    scope: "none", message: "m", firstSeen: BASE, confirmed: true,
+    healthySince: null, lastSent: BASE, sequence: 1,
+    outbox: [{ id: `backlog/${i}`, kind: "Alert", message: "m", createdAt: BASE }],
+  };
+  h.data.set("state", { incidents, lastTick: null, result: null });
+  h.pages = Array.from({ length: 4 }, (_, page) =>
+    Array.from({ length: page === 3 ? 99 : 100 }, (_, i) => run(1000 + page * 100 + i)));
+  const result = await h.tick();
+  const requests = h.requests.length + h.pings.length;
+  t.diagnostic(`${requests} outgoing fetches, ${requests + 2} budgeted calls including Durable Object and health`);
+  const firstPages = h.requests.map((u) => new URL(u)).filter((url) =>
+    url.pathname.endsWith("/runs") && url.searchParams.get("per_page") === "100" &&
+    url.searchParams.get("page") === "1" && !url.searchParams.has("status"));
+  assert.equal(new Set(firstPages.map((url) => url.pathname)).size, 5);
+  // The scheduled entry point also calls the Durable Object, which reads health from storage.
+  assert.ok(requests + 2 <= 50, `outgoing fetches: ${requests}, plus Durable Object and health calls`);
+  assert.equal(h.requests.filter((u) => u.endsWith("/dispatches")).length, 3);
+  assert.equal(h.messages.length, 14);
+  assert.ok(h.requests.some((u) => u.includes("per_page=100&page=3")));
+  assert.equal(result.monitorOk, false);
+  assert.ok(result.problems.some((p) => p.includes("request limit") && p.includes("incomplete")));
+  assert.equal(h.data.get("state").result.monitorOk, false);
+  assert.ok(h.pings.at(-1).url.endsWith("/fail"));
 });
 
 test("source drops confirm independently with a minimum baseline of 50 and recover at half", async () => {

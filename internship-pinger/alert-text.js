@@ -84,6 +84,7 @@ export function githubTrouble(message = "") {
   const http = /HTTP (\d{3})/.exec(message);
   if (http) return `GitHub API error, HTTP ${http[1]}`;
   if (/network|timeout/i.test(message)) return "GitHub didn't respond";
+  if (/request limit|recheck limit/.test(message)) return message;
   if (/pagination/.test(message)) return "too many runs to read; history incomplete";
   if (/malformed|invalid JSON|unknown workflow state/i.test(message)) return "GitHub sent data we couldn't read";
   return "GitHub API error";
