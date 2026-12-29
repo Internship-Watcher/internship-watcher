@@ -178,7 +178,7 @@ Outbox events persist **before** Discord delivery. Missing webhook, HTTP errors
 and timeouts never mark an event sent. Retry occurs on the next distinct cron
 tick (10-minute backoff), even if the underlying problem recovered. Initial alerts
 precede their queued all-clears. At most 14 messages are attempted per tick;
-excess stays queued. Event IDs remain internal; messages suppress link previews. Discord has no idempotency
+excess stays queued. New alerts and all-clears go before reminders, oldest first. Event IDs remain internal; messages suppress link previews. Discord has no idempotency
 key: acceptance followed by a lost response, or a crash before recording delivery,
 can still duplicate a message. This is **not exactly-once delivery**.
 
