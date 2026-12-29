@@ -4,7 +4,7 @@ GitHub runners are blocked by Workday's Cloudflare (HTTP 429), so a home Windows
 
 ## How it works
 
-- `laptop\run_workday.ps1` runs `workday_fetch.py --db`. It fetches every `workday` board in `config.json` and writes one row to `public.workday_results` through the restricted `workday_laptop` database role (`WORKDAY_DATABASE_URL`).
+- `laptop\run_workday.ps1` runs `workday_fetch.py --db`. It fetches every `workday` board in `config.json` and writes the scan to `public.workday_results` through the restricted `workday_laptop` database role (`WORKDAY_DATABASE_URL`) if its fetch timestamp is newer than the stored scan.
 - `pipeline.py` reads that row (using its own `DATABASE_URL`) when `config.json` sets `"workday_source": "laptop"`, which it does now. Results older than 3 hours are not used and Workday is skipped quietly; a longer outage shows up as a down source in the health summary.
 - Capped boards (those that hit the page cap) are not closed just because a job is missing. The laptop reads open IDs from `public.workday_check_candidates` (migration `20261214000400`), probes at most 50 per run one second apart, and reports each as live, removed or unknown. Only a confirmed removal closes a job. The rotation position lives in `laptop\.workday_checks.json`.
 - The laptop needs Python, Git, this public code, and the session-pooler URL for the `workday_laptop` role. It needs no Discord, Notion or watcher secrets. Never commit that URL or password.

@@ -73,6 +73,8 @@ def validate_results(data, boards):
             raise ValueError('Invalid board result metadata')
         if (result['ok'] and result['error'] is not None) or (not result['ok'] and (not result['error'] or result['jobs'])):
             raise ValueError('Invalid board status')
+        if result['ok'] and result.get('total', 0) > len(result['jobs']):
+            result['truncated'] = True
         checks = result.get('checks', {})
         if (not isinstance(checks, dict) or
                 (checks and (not result['ok'] or result.get('truncated') is not True))):
@@ -140,7 +142,10 @@ def write_results_db(url, data):
         conn.execute(
             """insert into public.workday_results (id, fetched_at, data) values (1, %s, %s)
                on conflict (id) do update set fetched_at = excluded.fetched_at, data = excluded.data,
-                   updated_at = now()""",
+                   updated_at = now()
+               where public.workday_results.fetched_at < excluded.fetched_at
+                  -- A row dated in the future came from a wrong laptop clock.
+                  or public.workday_results.fetched_at > now() + interval '10 minutes'""",
             (data['fetched_at'], Jsonb(data)),
         )
 
@@ -160,10 +165,6 @@ def read_check_candidates_db(url, boards, seen_ids, cursor=''):
                order by (id <= %s), id limit %s""",
             (list(boards), list(seen_ids), cursor, MAX_DETAIL_CHECKS),
         ).fetchall()
-    for board, job_id in rows:
-        if board not in boards:
-            raise ValueError('Unexpected check board')
-        detail_path(board, job_id)
     return rows
 
 

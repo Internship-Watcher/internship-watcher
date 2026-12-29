@@ -75,8 +75,10 @@ def load_workday_cursor(path):
             raise ValueError('Invalid detail-check cursor')
         cursor.encode('utf-8')  # a lone surrogate would fail later, in the database query
         if cursor:
-            _, board, _ = cursor.split(':', 2)
-            detail_path(board, cursor)
+            # The cursor is a database sort key, including for skipped candidates.
+            ats, board, path = cursor.split(':', 2)
+            if ats != 'workday' or len(board.split('/')) != 3 or not path.startswith('/job/'):
+                raise ValueError('Invalid detail-check cursor')
         return cursor
     except FileNotFoundError:
         return ''
@@ -211,10 +213,15 @@ def check_missing(boards, database_url, check_path, dry_run, blocked):
     for board, job_id in candidates[:MAX_DETAIL_CHECKS]:
         if board not in capped or job_id in seen:
             continue
+        cursor = job_id
+        try:
+            detail_path(board, job_id)
+        except ValueError as exc:
+            print(f'[warn] Skipping invalid Workday detail candidate for {board}: {exc}', file=sys.stderr)
+            continue
         time.sleep(DETAIL_DELAY)  # serial probes, including a gap after board fetching
         status, retry = probe_job(board, job_id)
         boards[board].setdefault('checks', {})[job_id] = status
-        cursor = job_id
         if retry is not None:
             blocked.set()
             retry_at = retry
