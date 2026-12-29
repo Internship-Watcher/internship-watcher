@@ -18,6 +18,33 @@ export type Watch = {
 };
 
 export const UNREAD_LIMIT = 100;
+export const WATCH_ID_BATCH_SIZE = 500;
+
+// Source opening IDs from v1.1.0 are namespaced. Grouped role IDs are base64url.
+export function isLegacyWatchId(id: string) {
+  return id.includes(":");
+}
+
+export function legacyWatchIds(watch: Watch) {
+  const ids = watch.cursor ? [...watch.seen, watch.cursor.id] : watch.seen;
+  return [...new Set([...ids, ...watch.unread.map(hit => hit.id)].filter(isLegacyWatchId))];
+}
+
+function translateWatch(watch: Watch, aliases?: ReadonlyMap<string, string>): Watch {
+  if (!aliases?.size || !legacyWatchIds(watch).some(id => aliases.has(id))) return watch;
+  const translate = (id: string) => aliases.get(id) ?? id;
+  const unread = new Map<string, WatchHit>();
+  for (const hit of watch.unread) {
+    const id = translate(hit.id);
+    if (!unread.has(id)) unread.set(id, id === hit.id ? hit : { ...hit, id });
+  }
+  return {
+    ...watch,
+    seen: [...new Set(watch.seen.map(translate))],
+    unread: [...unread.values()],
+    cursor: watch.cursor && { ...watch.cursor, id: translate(watch.cursor.id) },
+  };
+}
 
 /** Distinct, unseen hits first seen strictly after `startedAt` (unix ms), in input order. */
 export function freshMatches(hits: WatchHit[], startedAt: number, seen: readonly string[]): WatchHit[] {
@@ -70,7 +97,8 @@ export function parseWatch(raw: string | null, normalize: (query: string) => str
 
 // Keep seen role IDs for the life of the watch. If an older opening closes,
 // the same role can cross the watch cursor again with a newer timestamp.
-export function recordHits(watch: Watch, hits: WatchHit[]): { watch: Watch; fresh: WatchHit[] } {
+export function recordHits(watch: Watch, hits: WatchHit[], aliases?: ReadonlyMap<string, string>): { watch: Watch; fresh: WatchHit[] } {
+  watch = translateWatch(watch, aliases);
   const fresh = freshMatches(hits, watch.startedAt, watch.seen);
   if (!fresh.length) return { watch, fresh };
   const unreadIds = new Set(fresh.map(hit => hit.id));

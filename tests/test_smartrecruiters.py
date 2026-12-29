@@ -56,6 +56,20 @@ class SmartRecruitersTests(unittest.TestCase):
         self.assertEqual([call.kwargs["params"]["offset"] for call in get.call_args_list], [0, 100, 0])
         self.assertFalse(watcher.SOURCE_HEALTH[URL].get("truncated", False))
 
+    def test_changing_totals_within_a_search_mark_the_board_truncated(self):
+        for first_total, last_total, remaining in ((200, 0, 0), (101, 102, 2)):
+            with self.subTest(first_total=first_total, last_total=last_total), patch.object(
+                watcher.requests, "get", side_effect=[
+                    page(*(posting(i) for i in range(100)), total=first_total),
+                    page(*(posting(i) for i in range(100, 100 + remaining)), total=last_total),
+                    page(posting(201)),
+                ],
+            ):
+                jobs = watcher.fetch_smartrecruiters("Example")
+                self.assertEqual(len(jobs), 101 + remaining)
+                self.assertTrue(watcher.SOURCE_HEALTH[URL]["ok"])
+                self.assertTrue(watcher.SOURCE_HEALTH[URL].get("truncated", False))
+
     def test_cap_marks_board_truncated_and_a_complete_scan_clears_it(self):
         def get_page(url, *, params, **kwargs):
             if params["q"] == "co-op":
@@ -93,3 +107,19 @@ class SmartRecruitersTests(unittest.TestCase):
             ):
                 self.assertEqual(watcher.fetch_smartrecruiters("Example"), [])
                 self.assertFalse(watcher.SOURCE_HEALTH[URL]["ok"])
+
+    def test_invalid_posting_ids_reject_the_entire_board(self):
+        for job_id in ("1\0", "１２", "1" * 33, "1\n", "abc", "", 123, None):
+            malformed = {**posting(2), "id": job_id}
+            with self.subTest(job_id=job_id), patch.object(watcher.requests, "get", side_effect=[
+                page(posting(1)), page(malformed),
+            ]):
+                self.assertEqual(watcher.fetch_smartrecruiters("Example"), [])
+                self.assertFalse(watcher.SOURCE_HEALTH[URL]["ok"])
+                self.assertEqual(watcher.SOURCE_HEALTH[URL]["error"], "Unexpected feed schema")
+
+    def test_posting_id_length_boundaries(self):
+        longest = "0" + "1" * 31
+        with patch.object(watcher.requests, "get", side_effect=[page(posting("1"), posting(longest)), page()]):
+            jobs = watcher.fetch_smartrecruiters("Example")
+        self.assertEqual([job["id"] for job in jobs], ["smartrecruiters:Example:1", f"smartrecruiters:Example:{longest}"])

@@ -221,6 +221,29 @@ class RawFeedPresenceTests(unittest.TestCase):
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
 
 class FeedSnapshotTests(unittest.TestCase):
+    def test_fresh_live_jobright_check_vetoes_absence_closure(self):
+        from datetime import datetime, timedelta, timezone
+
+        close_missing = db.close_missing_feed_jobs
+        old = datetime.now(timezone.utc) - timedelta(days=31)
+        live, unknown, missing = 'jobright:1', 'jobright:2', 'jobright:3'
+        with self.pipeline_calls() as calls:
+            scan = watcher.discover.return_value
+            scan.feed_present_ids = {'jobright': {'jobright:4'}}
+            scan.jobright_checks = {live: 'live', unknown: 'unknown'}
+            scan.workday_checked_at = datetime.now(timezone.utc)
+            conn = calls.transaction.return_value.__enter__.return_value
+            conn.execute.side_effect = [
+                None, MagicMock(fetchone=lambda: ({'missing': dict.fromkeys(
+                    (live, unknown, missing), old.timestamp())},)),
+                [(job_id, old) for job_id in (live, unknown, missing)], None, None, None,
+            ]
+            calls.feed.side_effect = close_missing
+            self.assertEqual(pipeline.main(), 0)
+        closed, = [call.args[1][2] for call in conn.execute.call_args_list
+                   if 'set closed_at' in call.args[0]]
+        self.assertEqual(set(closed), {unknown, missing})
+
     def test_jobright_closure_database_error_does_not_abort_upsert(self):
         with self.pipeline_calls() as calls, redirect_stderr(StringIO()) as stderr:
             scan = watcher.discover.return_value

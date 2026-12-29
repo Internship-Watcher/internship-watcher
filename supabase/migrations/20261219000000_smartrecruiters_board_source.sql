@@ -15,8 +15,15 @@ with identity_terms as (
                     (j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters')) desc,
                     j.first_seen, j.id))[1] as preferred_id,
          bool_or(j.closed_at is null) as has_open,
+         -- A moved Workday job closes one row and opens another. An open board row wins
+         -- only if it was seen after the closed one, so an outdated link cannot revive a job.
          bool_or(j.closed_at is not null and
-                 j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters')) as has_closed_board,
+                 j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters'))
+           and not coalesce(
+             max(j.last_seen) filter (where j.closed_at is null and
+                 j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters'))
+             > max(j.last_seen) filter (where j.closed_at is not null and
+                 j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters')), false) as has_closed_board,
          min(j.first_seen) as first_seen,
          max(j.last_seen) filter (where j.closed_at is null) as last_seen,
          coalesce(max(coalesce(j.closed_at, j.last_seen)) filter

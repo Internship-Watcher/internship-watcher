@@ -9,7 +9,7 @@ RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
 MAX_FIELD_CHARS = 500
 MAX_DETAIL_CHECKS = 50
-MAX_JOBRIGHT_CHECKS = 8
+MAX_JOBRIGHT_CHECKS = 40
 JOBRIGHT_ID = re.compile(r'jobright:[0-9a-f]+')
 FETCHED_AT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)')
 
@@ -73,6 +73,8 @@ def validate_results(data, boards):
             raise ValueError('Invalid board result metadata')
         if (result['ok'] and result['error'] is not None) or (not result['ok'] and (not result['error'] or result['jobs'])):
             raise ValueError('Invalid board status')
+        if result['ok'] and result.get('total', 0) > len(result['jobs']):
+            result['truncated'] = True
         checks = result.get('checks', {})
         if (not isinstance(checks, dict) or
                 (checks and (not result['ok'] or result.get('truncated') is not True))):
@@ -137,12 +139,19 @@ def write_results_db(url, data):
     if len(raw) > MAX_RESULTS_BYTES:
         raise ValueError('Results too large')
     with _connect(url) as conn:
-        conn.execute(
-            """insert into public.workday_results (id, fetched_at, data) values (1, %s, %s)
+        saved = conn.execute(
+            """insert into public.workday_results (id, fetched_at, data)
+               select 1, %(fetched_at)s, %(data)s
+               where %(fetched_at)s::timestamptz <= now() + make_interval(secs => %(skew)s)
                on conflict (id) do update set fetched_at = excluded.fetched_at, data = excluded.data,
-                   updated_at = now()""",
-            (data['fetched_at'], Jsonb(data)),
-        )
+                   updated_at = now()
+               where public.workday_results.fetched_at < excluded.fetched_at
+                  -- A row dated in the future came from a wrong laptop clock.
+                  or public.workday_results.fetched_at > now() + make_interval(secs => %(skew)s)""",
+            {'fetched_at': data['fetched_at'], 'data': Jsonb(data), 'skew': CLOCK_SKEW},
+        ).rowcount
+    if saved == 0:
+        raise ValueError('Results not saved: a newer scan is stored, or this clock is over 5 minutes ahead')
 
 
 def read_check_candidates_db(url, boards, seen_ids, cursor=''):
@@ -160,10 +169,6 @@ def read_check_candidates_db(url, boards, seen_ids, cursor=''):
                order by (id <= %s), id limit %s""",
             (list(boards), list(seen_ids), cursor, MAX_DETAIL_CHECKS),
         ).fetchall()
-    for board, job_id in rows:
-        if board not in boards:
-            raise ValueError('Unexpected check board')
-        detail_path(board, job_id)
     return rows
 
 

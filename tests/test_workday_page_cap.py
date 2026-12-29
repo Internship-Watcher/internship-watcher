@@ -111,6 +111,24 @@ class WorkdayPageCapTests(unittest.TestCase):
                     pipeline.main()
                     self.assertNotIn(f'workday:{BOARD}', close.call_args.args[0])
 
+    def test_total_that_changes_between_pages(self):
+        postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
+                    for i in range(40)]
+        # Workday often reports 0 after the first page; only a higher total means missed jobs.
+        for later_total, truncated in ((41, True), (40, False), (0, False), (None, False)):
+            with self.subTest(later_total=later_total):
+                watcher.SOURCE_HEALTH.clear()
+                pages = [{'total': 40, 'jobPostings': postings[:20]},
+                         {'total': later_total, 'jobPostings': postings[20:]}]
+                with patch.object(watcher.requests, 'post', side_effect=[
+                        Mock(status_code=200, headers={}, json=lambda page=page: page) for page in pages]) as post, \
+                     patch.object(watcher.time, 'sleep'):
+                    self.assertEqual(len(watcher.fetch_workday(BOARD, max_pages=5)), 40)
+                # An extra request that fails would discard the jobs already read.
+                self.assertEqual(post.call_count, 2)
+                health = watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]
+                self.assertEqual(health.get('truncated', False), truncated)
+
     def test_empty_legacy_laptop_result_is_capped(self):
         for metadata in ({'truncated': False}, {'total': 0}):
             with self.subTest(metadata=metadata):
@@ -157,22 +175,54 @@ class WorkdayPageCapTests(unittest.TestCase):
         cfg = {**CFG, 'workday_source': 'laptop',
                'companies': [{**COMPANY, 'workday_searches': [{'search_text': 'internship'}]}]}
         response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [{'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}]})
-        with patch.object(watcher.requests, 'post', return_value=response) as post:
-            data = workday_fetch.collect(cfg, dry_run=True)
+        missing = f'workday:{BOARD}:/job/A/1'
+        with patch.object(watcher.requests, 'post', return_value=response) as post, \
+             patch.object(workday_fetch, 'read_check_candidates_db', return_value=[(BOARD, missing)]) as candidates, \
+             patch.object(workday_fetch, 'probe_job', return_value=('live', None)) as probe, \
+             patch.object(workday_fetch.time, 'sleep'):
+            data = workday_fetch.collect(cfg, dry_run=True, database_url='unused')
         self.assertEqual(post.call_args.kwargs['json']['searchText'], 'internship')
-        self.assertFalse(data['boards'][BOARD]['truncated'])
+        self.assertTrue(data['boards'][BOARD]['truncated'])
+        self.assertEqual(candidates.call_args.args[1], [BOARD])
+        probe.assert_called_once_with(BOARD, missing)
+        self.assertEqual(data['boards'][BOARD]['checks'], {missing: 'live'})
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
-             patch.object(pipeline.state_db, 'save_health'), \
+             patch.object(pipeline.state_db, 'save_health') as save, \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
              patch.object(pipeline.db, 'connect'), \
              patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, 'upsert_jobs', return_value=set()), \
              patch.object(pipeline.db, 'close_missing_jobs') as close, \
              patch.object(workday_results, 'read_results_db', return_value=data), \
-             patch.dict('os.environ', {'DATABASE_URL': 'unused'}):
+             patch.object(pipeline, 'os', Mock(environ={'DATABASE_URL': 'unused'})):
             self.assertEqual(pipeline.main(), 0)
-        self.assertEqual(close.call_args.args[0], {f'workday:{BOARD}'})
+        self.assertEqual(close.call_args.args[0], set())
+        self.assertIn(missing, close.call_args.kwargs['workday_present_ids'])
+        health = save.call_args.args[0]
+        self.assertTrue(health['sources'][watcher.board_url('workday', BOARD)]['ok'])
+        self.assertEqual(health['failed_sources'], 0)
+
+    def test_complete_faceted_result_is_truncated_but_healthy(self):
+        cfg = {**CFG, 'companies': [{**COMPANY, 'workday_facets': {'workerSubType': ['intern']}}]}
+        posting = {'externalPath': '/job/A/0', 'title': 'Intern', 'locationsText': 'USA'}
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 1, 'jobPostings': [posting]})
+        with patch.object(watcher.requests, 'post', return_value=response):
+            found = watcher.discover(cfg)
+        record = watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]
+        self.assertTrue(record.get('truncated', False))
+        self.assertTrue(record['ok'])
+        self.assertEqual(len(found.boards[f'workday:{BOARD}']), 1)
+
+    def test_narrowed_board_ignores_complete_flag_from_older_laptop(self):
+        job = {'id': f'workday:{BOARD}:/job/A/0', 'title': 'Intern', 'location': '',
+               'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/0'}
+        data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(),
+                'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [job], 'truncated': False}}}
+        cfg = {**CFG, 'companies': [{**COMPANY, 'workday_searches': [{'search_text': 'internship'}]}]}
+        with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', return_value=data):
+            watcher.discover(cfg)
+        self.assertTrue(watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]['truncated'])
 
     def test_complete_run_after_capped_run_closes_missing_jobs(self):
         postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}

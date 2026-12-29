@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
 import { DEFAULT_FILTERS, feedHref, type FeedFilters, type FeedRow } from "@/lib/feed";
+import type { RoleCursor } from "@/lib/feed-pagination";
 import { companyKey } from "@/lib/listing-text";
 import { JobRow } from "./job-row";
 
@@ -25,6 +26,7 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, 
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [hasMore, setHasMore] = useState(initialHasMore);
+  const [cursor, setCursor] = useState<RoleCursor | null>(null);
 
   // The divider sits after the last row that is newer than the last visit, once older rows are loaded below it.
   const lastNew = lastVisit ? rows.findLastIndex((row) => new Date(row.firstSeen).getTime() > lastVisit) : -1;
@@ -50,12 +52,17 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, 
       const response = await fetch(url, {
         method: "POST", cache: "no-store",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shown: rows.map(row => row.roleId), before: now }),
+        body: JSON.stringify(cursor ? { cursor, before: now } : { shown: rows.map(row => row.roleId), before: now }),
       });
       if (!response.ok) throw new Error("Feed unavailable");
-      const result: { rows: FeedRow[]; hasMore: boolean } = await response.json();
+      const result: { rows: FeedRow[]; hasMore: boolean; cursor: RoleCursor | null } = await response.json();
       setHasMore(result.hasMore);
-      setRows(current => [...current, ...result.rows]);
+      setCursor(result.cursor);
+      setRows(current => {
+        if (!cursor) return [...current, ...result.rows];
+        const shown = new Set(current.map(row => row.roleId));
+        return [...current, ...result.rows.filter(row => !shown.has(row.roleId))];
+      });
     } catch {
       setLoadError("Couldn’t load more roles. Please try again.");
     } finally {

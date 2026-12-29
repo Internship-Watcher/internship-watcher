@@ -3,7 +3,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from functools import partial
 from io import StringIO
@@ -171,6 +171,48 @@ class DetailBudgetTests(unittest.TestCase):
         self.assertNotIn('checks', data['boards'][BOARD])
         probe.assert_not_called()
 
+    def test_deadline_during_pacing_leaves_unprobed_jobs_after_the_cursor(self):
+        elapsed = 0
+        candidates = [(BOARD, JOB_ID), (BOARD, JOB_ID + '2')]
+
+        def fetch(company, blocked):
+            nonlocal elapsed
+            elapsed = 14 * 60 - 2
+            return BOARD, {'ok': True, 'error': None, 'jobs': [], 'truncated': True}, {}
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with patch.object(workday_fetch, '_fetch_board', side_effect=fetch), \
+             patch.object(workday_fetch, 'read_check_candidates_db', return_value=candidates), \
+             patch.object(workday_fetch, 'probe_job', return_value=('live', None)) as probe, \
+             patch.object(workday_fetch.time, 'monotonic', side_effect=lambda: 200 + elapsed), \
+             patch.object(workday_fetch.time, 'sleep', side_effect=sleep):
+            data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
+                                         backoff_path=self.path.with_name('backoff.json'))
+        probe.assert_called_once_with(BOARD, JOB_ID)
+        self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'live'})
+        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+
+    def test_invalid_stored_candidate_warns_and_other_checks_still_publish(self):
+        invalid = f'workday:{BOARD}:/job/123'
+        result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
+        with patch.object(workday_fetch, '_fetch_board', return_value=(BOARD, result, {})), \
+             patch.object(workday_results, '_connect') as connect, \
+             patch.object(watcher.requests, 'get', return_value=response(404, {
+                 'errorCode': 'S21', 'httpStatus': 404})) as get, \
+             patch.object(workday_fetch.time, 'sleep'), redirect_stderr(StringIO()) as stderr:
+            connect.return_value.__enter__.return_value.execute.return_value.fetchall.return_value = [
+                (BOARD, invalid), (BOARD, JOB_ID)]
+            data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
+                                         backoff_path=self.path.with_name('backoff.json'))
+        self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'removed'})
+        get.assert_called_once()
+        warning, = stderr.getvalue().splitlines()
+        self.assertIn('invalid Workday detail candidate', warning)
+        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+
     def test_bad_cursor_warns_without_probing_or_preventing_publish(self):
         config_path = self.path.with_name('config.json')
         config_path.write_text(json.dumps(CFG))
@@ -276,6 +318,34 @@ class DetailBudgetTests(unittest.TestCase):
             with patch.object(watcher.requests, 'get', return_value=response(429, {}, **{'Retry-After': retry})), \
                  patch.object(workday_fetch.time, 'time', return_value=10000):
                 self.assertEqual(workday_fetch.probe_job(BOARD, JOB_ID), ('unknown', expected))
+
+
+    def test_unknown_probe_logs_why_without_untrusted_text(self):
+        hostile = 'S99\n[error] fake\x1b[31m'
+        cases = [
+            (response(403, {'errorCode': 'S99', 'httpStatus': 403}), 'HTTP 403 S99'),
+            (response(404, {'errorCode': hostile, 'httpStatus': 404}), 'HTTP 404 no-code'),
+            (response(200, {'jobPostingInfo': {}}), 'HTTP 200 no-code'),
+            (response(200, []), 'HTTP 200 no-code'),
+            (response(302, {}, Location='https://evil.test'), 'HTTP 302 no-code'),
+            (Mock(status_code=500, headers={'Content-Type': 'text/html; charset=utf-8'}), 'HTTP 500 no-code'),
+            (Mock(status_code=503, headers={'Content-Type': 'text/plain'}), 'HTTP 503 no-code'),
+            (watcher.requests.ConnectionError('secret host'), 'ConnectionError'),
+        ]
+        for detail, reason in cases:
+            effect = {'side_effect': detail} if isinstance(detail, Exception) else {'return_value': detail}
+            with self.subTest(reason=reason), patch.object(watcher.requests, 'get', **effect), \
+                 redirect_stdout(StringIO()) as output:
+                self.assertEqual(workday_fetch.probe_job(BOARD, JOB_ID)[0], 'unknown')
+                self.assertEqual(output.getvalue(), f'Workday detail check unknown: {BOARD}: {reason}\n')
+
+    def test_conclusive_probes_log_nothing(self):
+        for detail in (response(200, {'jobPostingInfo': {'id': 'x'}}),
+                       response(403, {'errorCode': 'S22', 'httpStatus': 403})):
+            with patch.object(watcher.requests, 'get', return_value=detail), \
+                 redirect_stdout(StringIO()) as output:
+                self.assertNotEqual(workday_fetch.probe_job(BOARD, JOB_ID)[0], 'unknown')
+                self.assertEqual(output.getvalue(), '')
 
 
 class LaptopImportTests(unittest.TestCase):

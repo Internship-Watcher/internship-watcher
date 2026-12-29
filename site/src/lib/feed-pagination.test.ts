@@ -25,3 +25,18 @@ test("the next page skips shown roles, keeps ones that moved up, and ignores rol
     { items: [refreshed[1], refreshed[3]], hasMore: true });
   assert.deepEqual(nextRoles(refreshed, ["shown", "moved-up", "next"], 100, 2), { items: [refreshed[4]], hasMore: false });
 });
+
+test("an opening that stopped representing its role still resumes at the next tied role", () => {
+  const tied = Array.from({ length: 51 }, (_, i) => {
+    const id = "opening-" + String(i).padStart(2, "0");
+    return { id, first_seen: time, openings: [{ id }] };
+  });
+  const firstPage = pageWindow(tied, 50);
+  const last = firstPage.items.at(-1)!;
+  const after = { id: last.id, firstSeen: last.first_seen };
+  const refreshed = [...tied];
+  const representative = { id: "z-new-opening" };
+  refreshed[49] = { ...last, ...representative, openings: [representative, ...last.openings] };
+
+  assert.deepEqual(pageWindow(refreshed, 50, after), { items: [tied[50]], hasMore: false });
+});

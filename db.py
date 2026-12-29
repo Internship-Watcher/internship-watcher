@@ -250,7 +250,8 @@ def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
 
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
-                            title_excluded_ids=None, *, conn=None):
+                            title_excluded_ids=None, *, jobright_live_ids=frozenset(),
+                            jobright_checked_at=None, conn=None):
     """Close removals and confirmed absences. The caller owns a supplied connection."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     if not sources:
@@ -286,6 +287,7 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                                   and last_seen <= %s - interval '1 hour'""",
                              (now, source, list(present), now))
             grace = jobright_missing_grace_days * 86400 if source == "jobright" else MISSING_GRACE_SECONDS
+            live = jobright_live_ids if source == "jobright" else frozenset()
             pending = {}
             close = []
             prior = state.get("missing", {})
@@ -293,7 +295,9 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                 since = prior.get(job_id, stamp)
                 if previous[job_id].timestamp() > since:
                     since = stamp  # seen again since the previous absence
-                if job_id in inactive or stamp - since >= grace:
+                if job_id in live and jobright_checked_at is not None:
+                    since = max(since, min(stamp, _timestamp(jobright_checked_at).timestamp()))
+                if job_id not in live and (job_id in inactive or stamp - since >= grace):
                     close.append(job_id)
                 else:
                     pending[job_id] = since

@@ -166,9 +166,10 @@ def company_matches(company: str, keywords) -> bool:
 
 
 # "City, ST" with a US state code (no overlap with Canadian provinces), "City, State",
-# or an explicit USA mention. The (?=\W|$) stops ", IN" from matching ", India".
+# an explicit USA mention, or the city names SimplifyJobs shortens to "NYC" and "SF".
+# The (?=\W|$) stops ", IN" from matching ", India".
 _US_HINT = re.compile(
-    r"\b(?:usa|u\.s\.|united states|new mexico)\b|,\s*(?:"
+    r"\b(?:usa|u\.s\.|united states|new mexico|nyc|sf)\b|,\s*(?:"
     r"AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|"
     r"MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|"
     r"WA|WV|WI|WY|DC|"
@@ -276,7 +277,7 @@ def _smartrecruiters_page(url, search, offset):
     items = feed_items(data, "content")
     total = data.get("totalFound") if isinstance(data, dict) else None
     if (items is None or type(total) is not int or total < 0
-            or any(not isinstance(job["id"], str) or not job["id"]
+            or any(not isinstance(job["id"], str) or not re.fullmatch(r"[0-9]{1,32}", job["id"])
                    or not isinstance(job.get("name"), str) for job in items)):
         raise ValueError("Unexpected feed schema")
     return items, total
@@ -292,9 +293,13 @@ def fetch_smartrecruiters(company_id: str):
     try:
         for search in ("intern", "co-op"):
             seen = set()
+            highest_total = 0
             for page in range(SMARTRECRUITERS_MAX_PAGES):
                 offset = page * SMARTRECRUITERS_PAGE_SIZE
                 items, total = _smartrecruiters_page(url, search, offset)
+                if page and total != highest_total:
+                    truncated = True
+                highest_total = max(highest_total, total)
                 for job in items:
                     posting_id = job["id"]
                     seen.add(posting_id)
@@ -317,8 +322,8 @@ def fetch_smartrecruiters(company_id: str):
                     })
                 if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
                     break
-            truncated = truncated or len(seen) < total
-            all_searches_empty = all_searches_empty and total == 0
+            truncated = truncated or len(seen) < highest_total
+            all_searches_empty = all_searches_empty and highest_total == 0
     except (requests.RequestException, ValueError) as exc:
         error = type(exc).__name__ if isinstance(exc, requests.RequestException) else str(exc)
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "error": error}
@@ -364,7 +369,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
     SOURCE_HEALTH[url] = dict(previous)
     jobs = {}
-    truncated = False
+    # Exhausting a configured search cannot establish absence from the default search.
+    truncated = bool(workday_facets or workday_searches)
     raw_postings = 0
     for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
         if index:
@@ -390,6 +396,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     paths = set()
     total = None
     raw_postings = 0
+    total_grew = False
     for page in range(max_pages):
         offset = page * WORKDAY_PAGE_SIZE
         data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
@@ -403,6 +410,9 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
             return None
         if page == 0:
             total = data["total"]
+        elif type(data.get("total")) is int and data["total"] > total:
+            # Later pages often report 0, but a higher total means jobs were added mid-scan.
+            total_grew = True
         items = data["jobPostings"]
         raw_postings += len(items)
         valid = [j for j in items if isinstance(j, dict) and isinstance(j.get("title"), str)
@@ -424,7 +434,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
                          "posted_date": workday_posted_date(j.get("postedOn"))})
         if len(items) < WORKDAY_PAGE_SIZE or offset + len(items) >= total:
             # An empty search is not proof of removal (a facet may have been retired).
-            return jobs, total == 0 or len(paths) < total, raw_postings
+            return jobs, total_grew or total == 0 or len(paths) < total, raw_postings
         if page + 1 == max_pages:
             return jobs, True, raw_postings
         time.sleep(page_delay)
@@ -803,9 +813,9 @@ def discover(cfg):
             result = laptop["boards"].get(board) if laptop else None
             if result and result["ok"]:
                 jobs = result["jobs"]
-                SOURCE_HEALTH[url] = {"ok": True, "last_success": now,
-                                      "truncated": not jobs or result.get("truncated",
-                                          result.get("total", float("inf")) > len(jobs))}
+                truncated = (not jobs or bool(c.get("workday_facets") or c.get("workday_searches"))
+                             or result.get("truncated", result.get("total", float("inf")) > len(jobs)))
+                SOURCE_HEALTH[url] = {"ok": True, "last_success": now, "truncated": truncated}
                 raw_postings = len(jobs) or result.get("total")
                 if raw_postings is not None:
                     SOURCE_HEALTH[url].update(raw_postings=raw_postings,

@@ -92,3 +92,25 @@ test('a 429 mid-batch propagates without recording hits', async () => {
   const err = new RateLimitedError(t0 + 30_000);
   await assert.rejects(checkWatchBatch(startWatch('/', t0, [], false, false), async () => { throw err; }), error => error === err);
 });
+
+test("a v1.1.0 cursor rechecks the reordered tie without replaying a seen opening", async () => {
+  const old = { ...hits[0], id: "ashby:acme:1" };
+  const grouped = { ...old, id: "z8hsC_F9OMSU1sJO" };
+  const unseen = { ...hits[1], id: "A8hsC_F9OMSU1sJO" };
+  const watch = { ...startWatch("/", t0, [old], false, true), cursor: { id: old.id, firstSeen: old.firstSeen } };
+  const fetchPage = async (cursor: { firstSeen: string; id: string } | null) => pageWatchHits([grouped, unseen], t0, cursor);
+  let lookups = 0;
+  const resolve = async (ids: string[]) => {
+    assert.deepEqual(ids, [old.id]);
+    lookups++;
+    return new Map([[old.id, grouped.id]]);
+  };
+
+  const first = await checkWatchBatch(watch, fetchPage, resolve);
+  assert.deepEqual(first.fresh, [unseen]);
+  assert.deepEqual(first.watch.seen, [grouped.id, unseen.id]);
+  assert.deepEqual(first.watch.cursor, { id: grouped.id, firstSeen: grouped.firstSeen });
+  const second = await checkWatchBatch(first.watch, fetchPage, resolve);
+  assert.deepEqual(second.fresh, []);
+  assert.equal(lookups, 1);
+});

@@ -1,5 +1,5 @@
 import { watchQuery } from './watch-store.ts';
-import { recordHits, type Watch, type WatchHit, type WatchCursor } from './watch-state.ts';
+import { isLegacyWatchId, legacyWatchIds, recordHits, type Watch, type WatchHit, type WatchCursor } from './watch-state.ts';
 import type { FeedFilters } from './feed.ts';
 
 const LIMIT = 100;
@@ -39,13 +39,20 @@ export function lateWatchHits(hits: WatchHit[], since: number, cursor: WatchCurs
 
 type WatchPage = { hits: WatchHit[]; more: boolean; late?: WatchHit[]; indexAt?: number | null };
 
-export async function checkWatchBatch(watch: Watch, fetchPage: (cursor: WatchCursor | null, indexAt?: number) => Promise<WatchPage>) {
-  let next = watch;
+export async function checkWatchBatch(watch: Watch, fetchPage: (cursor: WatchCursor | null, indexAt?: number) => Promise<WatchPage>,
+  resolveLegacyIds?: (ids: string[]) => Promise<ReadonlyMap<string, string>>) {
+  const legacyIds = resolveLegacyIds ? legacyWatchIds(watch) : [];
+  const aliases = resolveLegacyIds && legacyIds.length ? await resolveLegacyIds(legacyIds) : undefined;
+  let next = recordHits(watch, [], aliases).watch;
   let more = false;
   const fresh: WatchHit[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     // Only the first page asks for rechecks, so they are counted once per check.
-    const result = await fetchPage(next.cursor ?? null, page === 0 ? next.indexAt ?? undefined : undefined);
+    // The old job order and role ID order disagree within a tie. Replay that
+    // timestamp once using a lower bound that sorts before every role ID.
+    const cursor = page === 0 && watch.cursor && isLegacyWatchId(watch.cursor.id)
+      ? { firstSeen: watch.cursor.firstSeen, id: "!" } : next.cursor ?? null;
+    const result = await fetchPage(cursor, page === 0 ? next.indexAt ?? undefined : undefined);
     more = result.more;
     if (result.late?.length) {
       const late = recordHits(next, result.late);
@@ -61,7 +68,7 @@ export async function checkWatchBatch(watch: Watch, fetchPage: (cursor: WatchCur
     if (!more) break;
   }
   if (more || next.unreadOverflow || fresh.length > 100) next = { ...next, unreadOverflow: true };
-  return { watch: next, fresh, more };
+  return { watch: next, fresh, more, aliases };
 }
 
 export function clearReadOnPage(watch: Watch, filters: FeedFilters, pageNow: number): Watch {

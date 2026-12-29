@@ -8,11 +8,25 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+### Changed
+
+- The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
+- RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
+- Walmart is read to 5 pages instead of 20. Its other internships are in the first three pages; the rest were pharmacy listings.
+- The laptop log says why a Workday detail check was inconclusive (HTTP status and Workday error code).
+
+### Fixed
+
+- `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.
+
+## [1.2.0] - 2026-12-28
+
+Rollout: between pipeline runs, apply migrations `20261218000100_jobright_check_candidates.sql`, `20261219000000_smartrecruiters_board_source.sql` and `20261228000100_smartrecruiters_identities.sql`, in that order, before this reaches `main`. Remove `source-doctor.yml` from the alert Worker's live `TARGETS` before the merge, and deploy the Worker after the first pipeline run. No new secret.
+
 ### Added
 
 - Pipeline health tracks sustained empty job sources before filtering and records 24-hour open-job highs for each source group.
 - Discord `#alerts` reports company boards empty for 72 hours, SimplifyJobs or vanshb03 empty for 5 hours, and source groups whose open jobs fall by more than half from a 24-hour high of at least 50. A laptop outage pauses both new Workday checks.
-- Block many more locations outside the US, including three-letter country codes such as `SGP`, and military-only SkillBridge postings. Roles that also list a US location stay.
 - Jobright's Product Management internship list. The site shows matching roles under PM.
 - SmartRecruiters internship and co-op searches read up to 10 pages per search. Boards with results beyond the cap or zero results across both searches are protected from closure by absence.
 - SmartRecruiters boards for AbbVie, CRB, LinkedIn, Lawrence Livermore National Laboratory, NBCUniversal, SAP and Wellmark.
@@ -39,6 +53,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 - Workday boards can set `max_pages` up to 20 on both the direct and laptop fetch paths.
 - Every Workday board now requires at least 24 hours of confirmed absence before closing a missing job, like other company boards. A Workday search that returns no jobs no longer counts as a complete scan, so an empty result closes a job only after a laptop detail check confirms removal.
 - After a complete Jobright scan, the pipeline can close listings absent for at least a day when the detail page confirms removal. Release the pipeline reader to `main` and apply the candidate-view migration before running the updated laptop collector.
+- Block many more locations outside the US, including three-letter country codes such as `SGP`, and military-only SkillBridge postings. Roles that also list a US location stay. "NYC" and "SF" now count as US locations, so roles like "London, UK, NYC" are no longer dropped.
 
 ### Removed
 
@@ -46,14 +61,25 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- SmartRecruiters boards with changing page totals or fewer unique postings than reported no longer count as complete scans for closure.
+- SmartRecruiters posting IDs outside 1–32 ASCII digits are rejected as a board schema error before jobs reach the database.
+- A Workday job that moves to a new location stays visible when its old listing closes.
 - The same job listed by two sources with links that differ only by `www.` or an end slash now appears once. Links and saved jobs are unchanged.
+- Removed Deel’s Ashby board (`deel`), which has returned HTTP 404 since Dec 21, 2026; no replacement board was found.
+- Workday rate-limit handling and the Worker’s laptop-outage grouping match the URL host (`*.myworkdayjobs.com`) instead of a substring, so a lookalike URL is not treated as Workday.
+- Missing jobs on Workday boards with custom facets or searches require laptop detail confirmation before closing.
+- The laptop stops starting optional Workday and Jobright detail probes after 14 minutes of collection and publishes the results it has.
+- Apply `20261228000100_smartrecruiters_identities.sql` before releasing SmartRecruiters boards. It migrates existing feed copies and recommendation dismissals to the board identity while preserving jobs and tracker history.
 - The laptop warns and skips the affected detail checks when `.jobright_checks.json` or `.workday_checks.json` is unreadable or invalid, while Workday collection and publishing continue.
 - Workday absence grace uses distinct laptop scan times. Capped listings, live detail checks, and sightings committed before a checkpoint failure reset pending absences. Empty laptop results count as capped even when older collectors marked them complete.
 - Jobright detail-closure errors allow the pipeline to continue only after the savepoint leaves the outer transaction active.
-- Removed Deel’s Ashby board (`deel`), which has returned HTTP 404 since Dec 21, 2026; no replacement board was found.
-- Workday rate-limit handling and the Worker’s laptop-outage grouping match the URL host (`*.myworkdayjobs.com`) instead of a substring, so a lookalike URL is not treated as Workday.
+- Browser search watches saved in v1.1.0 upgrade opening IDs to grouped role IDs on the first check that can resolve them.
+- Fresh Jobright checks that confirm a listing is live restart its 30-day absence wait.
+- A Workday board whose total grows while it is being read no longer counts as a complete scan for closure.
+- The laptop run fails visibly when its results are not saved, because a newer scan is stored or its clock is more than five minutes ahead.
 - Shield AI’s board moved from Lever (`shieldai`, now empty) to Ashby (`shield`).
-- Workday detail-candidate read errors no longer interrupt laptop collection.
+- Workday detail-candidate read errors no longer interrupt laptop collection. Invalid stored candidates are skipped with a warning while other checks continue.
+- The laptop handoff keeps the newest scan and treats a board as capped when its reported total exceeds the jobs supplied.
 - Still-listed feed jobs keep a current last-seen time, so the site’s 45-day window does not drop them.
 - Exclude pharmacy intern and pharmacy grad intern listings while retaining technical roles in pharmacy.
 

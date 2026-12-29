@@ -466,7 +466,6 @@ class FetchRetryAfterTest(unittest.TestCase):
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [1])
 
 
-
 class LocationTrimTests(unittest.TestCase):
     def setUp(self):
         self.cfg = json.loads(Path('config.json').read_text())
@@ -488,6 +487,12 @@ class LocationTrimTests(unittest.TestCase):
                          'Georgia', 'Puerto Rico', 'New Jersey', 'New England', 'Seattle AND Boston',
                          'Remote EST', 'AUS Office', 'you can work anywhere',
                          '2 Locations', 'Hybrid', 'In-Office', '', 'unknown'):
+            with self.subTest(location=location):
+                self.assertFalse(watcher.location_excluded(location, self.cfg['exclude_locations']))
+
+    def test_us_city_abbreviations_keep_mixed_locations(self):
+        for location in ('London, UK, NYC', 'Dubai - United Arab Emirates, NYC', 'SF, Munich, Germany',
+                         'London, UK, Remote in India, SF, Jaipur, Rajasthan, India'):
             with self.subTest(location=location):
                 self.assertFalse(watcher.location_excluded(location, self.cfg['exclude_locations']))
 

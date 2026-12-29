@@ -170,3 +170,28 @@ test("multiple histories across members are flagged for review", async () => {
   const { tracked } = await fetchTracking(db, "viewer", [{ identity, member_identities: [identity, short] }]);
   assert.equal(tracked.get(identity), "multiple");
 });
+
+test("a 1,000-opening role uses at most four concurrent tracker queries", async () => {
+  const identities = Array.from({ length: 1000 }, (_, i) =>
+    "url:https://example.test/role/" + "x".repeat(59) + String(i).padStart(4, "0"));
+  const selected = [0, 999].map(i => ({ ...saved, job_id: "saved:" + i, jobs: { identity: identities[i] } }));
+  let active = 0, peak = 0, queries = 0;
+  const db = createClient<Database>("https://example.test", "placeholder", {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async input => {
+      queries++;
+      peak = Math.max(peak, ++active);
+      const filter = new URL(String(input)).searchParams.get("jobs.identity")!;
+      const sent: string[] = JSON.parse("[" + filter.slice(4, -1) + "]");
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return Response.json(selected.filter(row => sent.includes(row.jobs.identity)));
+    } },
+  });
+  const result = await fetchTracking(db, "viewer", [{ identity: "single-role", member_identities: identities }]);
+
+  assert.equal(queries, 21);
+  assert.deepEqual([...result.tracked], [["single-role", "multiple"]]);
+  assert.equal(result.error, null);
+  assert.equal(peak, 4);
+});
