@@ -169,7 +169,7 @@ class JobrightPayloadTests(unittest.TestCase):
         payload = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(), 'boards': {}}
         for checks in ([], None, {'jobright:': 'removed'}, {'jobright:ABC': 'removed'},
                        {'jobright:cd/': 'removed'}, {'other:cd': 'removed'}, {1: 'removed'},
-                       {ID: True}, {ID: 'missing'}, {f'jobright:{i:x}': 'live' for i in range(9)}):
+                       {ID: True}, {ID: 'missing'}, {f'jobright:{i:x}': 'live' for i in range(workday_results.MAX_JOBRIGHT_CHECKS + 1)}):
             with self.subTest(checks=checks), self.assertRaisesRegex(ValueError, 'Jobright'):
                 workday_results.validate_results({**payload, 'jobright_checks': checks}, [])
         with self.assertRaises(ValueError):
