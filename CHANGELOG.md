@@ -46,6 +46,8 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Fixed
 
+- SmartRecruiters boards with changing page totals or fewer unique postings than reported no longer count as complete scans for closure.
+- SmartRecruiters posting IDs outside 1–32 ASCII digits are rejected as a board schema error before jobs reach the database.
 - The same job listed by two sources with links that differ only by `www.` or an end slash now appears once. Links and saved jobs are unchanged.
 - Removed Deel’s Ashby board (`deel`), which has returned HTTP 404 since Dec 21, 2026; no replacement board was found.
 - Workday rate-limit handling and the Worker’s laptop-outage grouping match the URL host (`*.myworkdayjobs.com`) instead of a substring, so a lookalike URL is not treated as Workday.
