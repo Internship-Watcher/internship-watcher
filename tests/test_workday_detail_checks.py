@@ -91,6 +91,17 @@ class DetailClosureTests(unittest.TestCase):
                 self.assertEqual(data['boards'][BOARD]['checks'][JOB_ID], 'removed')
                 self.assertNotIn(JOB_ID, self.run_pipeline(data))
 
+    def test_http_404_code_requires_json_and_matching_status(self):
+        body = {'errorCode': 'HTTP_404', 'httpStatus': 404, 'message': ''}
+        for reply, expected in (
+                (response(404, body), 'removed'),
+                (response(404, {**body, 'httpStatus': 403}), 'unknown'),
+                (response(404, {**body, 'httpStatus': '404'}), 'unknown'),
+                (response(404, body, **{'Content-Type': 'text/html'}), 'unknown'),
+                (response(429, body), 'unknown')):
+            with self.subTest(reply=reply), patch.object(watcher.requests, 'get', return_value=reply):
+                self.assertEqual(workday_fetch.probe_job(BOARD, JOB_ID)[0], expected)
+
     def test_live_job_past_cap_is_not_closed(self):
         data = self.collect(response(200, {'jobPostingInfo': {'id': 'public-id', 'title': 'Intern'}}))
         self.assertEqual(data['boards'][BOARD]['checks'][JOB_ID], 'live')
@@ -150,6 +161,153 @@ class DetailClosureTests(unittest.TestCase):
                 workday_results.validate_results(data, [BOARD])
 
 
+class PublishedCheckTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.environ.get('PANE_SCRATCH_DIR'))
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.cursor = root / 'workday.json'
+        self.jobright_cursor = root / 'jobright.json'
+        cfg = {**CFG, 'jobright': {'enabled': True}}
+        config = root / 'config.json'
+        config.write_text(json.dumps(cfg))
+        self.enterContext(patch.dict(os.environ, {'WORKDAY_DATABASE_URL': 'unused'}))
+        self.enterContext(patch.object(watcher, 'CONFIG_PATH', config))
+        self.enterContext(patch.object(workday_fetch, 'CHECK_PATH', self.cursor))
+        self.enterContext(patch.object(workday_fetch, 'JOBRIGHT_CHECK_PATH', self.jobright_cursor))
+        self.enterContext(patch.object(workday_fetch, 'collect', partial(
+            workday_fetch.collect, check_path=self.cursor, backoff_path=root / 'backoff.json')))
+        self.enterContext(patch.object(workday_fetch.time, 'sleep'))
+        self.post = self.enterContext(patch.object(watcher.requests, 'post', return_value=self.page()))
+        self.workday = self.enterContext(patch.object(workday_fetch, 'read_check_candidates_db', return_value=[]))
+        self.jobright = self.enterContext(patch.object(workday_fetch, 'read_jobright_check_candidates_db',
+                                                       return_value=None))
+        self.probe_workday = self.enterContext(patch.object(workday_fetch, 'probe_job', return_value=('removed', None)))
+        self.probe_jobright = self.enterContext(patch.object(
+            workday_fetch, 'probe_jobright', return_value=('removed', None)))
+        self.write = self.enterContext(patch.object(workday_fetch, 'write_results_db'))
+        self.clock = self.enterContext(patch.object(workday_fetch, 'datetime'))
+        self.clock.now.return_value = datetime(2026, 12, 29, tzinfo=timezone.utc)
+
+    @staticmethod
+    def page(*paths):
+        return response(200, {'total': len(paths), 'jobPostings': [
+            {'externalPath': path, 'title': 'Intern', 'locationsText': 'USA'} for path in paths]})
+
+    def scan(self, minutes):
+        from datetime import timedelta
+        self.clock.now.return_value = datetime(2026, 12, 29, tzinfo=timezone.utc) + timedelta(minutes=minutes)
+        self.assertEqual(workday_fetch.main(['--db']), 0)
+        return self.write.call_args.args[1]
+
+    def test_republish_unconsumed_verdicts_until_original_expiry(self):
+        self.workday.return_value = [(BOARD, JOB_ID)]
+        self.jobright.return_value = ['jobright:ab']
+        first = self.scan(0)
+        self.workday.return_value = []
+        self.jobright.return_value = None
+        second = self.scan(30)
+        self.assertEqual(second['boards'][BOARD]['checks'], first['boards'][BOARD]['checks'])
+        self.assertEqual(second['jobright_checks'], first['jobright_checks'])
+        expired = self.scan(180)
+        self.assertFalse(expired['boards'][BOARD].get('checks'))
+        self.assertNotIn('jobright_checks', expired)
+
+    def test_listing_and_newer_check_supersede_retained_removals(self):
+        other_id = JOB_ID + '2'
+        self.workday.return_value = [(BOARD, JOB_ID), (BOARD, other_id)]
+        self.scan(0)
+        self.probe_workday.return_value = ('unknown', None)
+        self.workday.return_value = [(BOARD, other_id)]
+        self.post.return_value = self.page('/job/US-CA/Intern_JR1')
+        complete = self.scan(30)
+        self.assertFalse(complete['boards'][BOARD]['truncated'])
+        self.assertFalse(complete['boards'][BOARD].get('checks'))
+        self.post.return_value = self.page()
+        later = self.scan(60)
+        self.assertEqual(later['boards'][BOARD]['checks'], {other_id: 'unknown'})
+        self.workday.return_value = []
+        self.assertEqual(self.scan(90)['boards'][BOARD]['checks'], {other_id: 'unknown'})
+
+    def test_upload_failure_does_not_commit_rotation(self):
+        self.workday.return_value = [(BOARD, JOB_ID)]
+        self.jobright.return_value = ['jobright:ab']
+        self.write.side_effect = ValueError('publication failed')
+        with self.assertRaisesRegex(ValueError, 'publication failed'):
+            self.scan(0)
+        self.assertFalse(self.cursor.exists())
+        self.assertFalse(self.jobright_cursor.exists())
+        self.write.side_effect = None
+        self.scan(30)
+        self.assertEqual(json.loads(self.cursor.read_text())['cursor'], JOB_ID)
+        self.assertEqual(json.loads(self.jobright_cursor.read_text())['checked'], ['jobright:ab'])
+
+    def test_retained_checks_stay_within_legacy_reader_rules(self):
+        from urllib.parse import urlsplit
+
+        def ids(start):
+            return [(BOARD, JOB_ID + str(i)) for i in range(start, start + 50)]
+
+        self.workday.return_value = ids(0)
+        self.jobright.return_value = [f'jobright:{i:x}' for i in range(40)]
+        self.scan(0)
+        self.workday.return_value = ids(50)
+        self.jobright.return_value = [f'jobright:{i:x}' for i in range(40, 80)]
+        self.probe_workday.return_value = self.probe_jobright.return_value = ('live', None)
+        self.post.return_value = response(200, {'total': 2, 'jobPostings': [
+            {'externalPath': '/job/A/B', 'title': 'Intern ' + 'x' * 500, 'locationsText': 'USA'},
+        ]})
+        payload = self.scan(30)
+        # The f0951193 reader accepts schema 1 with these fields and budgets.
+        self.assertEqual(set(payload), {'schema', 'fetched_at', 'boards', 'jobright_checks'})
+        self.assertEqual(payload['schema'], 1)
+        checks = payload['jobright_checks']
+        self.assertEqual(len(checks), 40)
+        # Fresh "live" checks fill the budget ahead of replayed removals.
+        self.assertEqual(set(checks.values()), {'live'})
+        for job_id, status in checks.items():
+            self.assertRegex(job_id, r'^jobright:[0-9a-f]+$')
+            self.assertIn(status, ('removed', 'live', 'unknown'))
+        self.assertEqual(sum(len(result.get('checks', {})) for result in payload['boards'].values()), 50)
+        self.assertEqual(set(payload['boards'][BOARD]['checks'].values()), {'live'})
+        for board, result in payload['boards'].items():
+            self.assertLessEqual(set(result), {'ok', 'error', 'jobs', 'truncated', 'total', 'checks'})
+            self.assertTrue(result['ok'] and result['truncated'])
+            for job_id, status in result['checks'].items():
+                self.assertTrue(job_id.startswith(f'workday:{board}:/job/'))
+                self.assertIn(status, ('removed', 'live', 'unknown'))
+            for job in result['jobs']:
+                self.assertLessEqual(len(job['title']), 500)
+                self.assertLessEqual(len(job['location']), 500)
+                self.assertEqual(urlsplit(job['url']).hostname, 'nvidia.wd5.myworkdayjobs.com')
+        self.assertLessEqual(len(json.dumps(payload)), 5 * 1024 * 1024)
+        self.assertEqual(payload['fetched_at'], '2026-12-29T00:30:00+00:00')
+
+    def test_replayed_removals_use_the_space_fresh_checks_leave(self):
+        self.jobright.return_value = [f'jobright:{i:x}' for i in range(40)]
+        self.scan(0)
+        self.jobright.return_value = [f'jobright:{i:x}' for i in range(40, 70)]
+        self.probe_jobright.return_value = ('live', None)
+        checks = self.scan(30)['jobright_checks']
+        self.assertEqual(sum(status == 'live' for status in checks.values()), 30)
+        self.assertEqual(sum(status == 'removed' for status in checks.values()), 10)
+
+    def test_failed_board_defers_retained_check_and_state_write_failure_is_nonfatal(self):
+        self.workday.return_value = [(BOARD, JOB_ID)]
+        self.scan(0)
+        self.workday.return_value = []
+        self.post.return_value = response(503, {})
+        failed = self.scan(30)['boards'][BOARD]
+        self.assertFalse(failed['ok'])
+        self.assertFalse(failed.get('checks'))
+        self.post.return_value = self.page()
+        self.jobright.return_value = ['jobright:aa']
+        with patch.object(workday_fetch, 'atomic_write', side_effect=OSError), redirect_stderr(StringIO()) as output:
+            recovered = self.scan(60)
+        self.assertEqual(recovered['boards'][BOARD]['checks'], {JOB_ID: 'removed'})
+        self.assertIn('after publishing', output.getvalue())
+
+
 class DetailBudgetTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get('PANE_SCRATCH_DIR'))
@@ -175,28 +333,34 @@ class DetailBudgetTests(unittest.TestCase):
         elapsed = 0
         candidates = [(BOARD, JOB_ID), (BOARD, JOB_ID + '2')]
 
-        def fetch(company, blocked):
+        result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
+        state = {}
+
+        def read_candidates(*args):
             nonlocal elapsed
             elapsed = 14 * 60 - 2
-            return BOARD, {'ok': True, 'error': None, 'jobs': [], 'truncated': True}, {}
+            return candidates
 
         def sleep(seconds):
             nonlocal elapsed
             elapsed += seconds
 
-        with patch.object(workday_fetch, '_fetch_board', side_effect=fetch), \
-             patch.object(workday_fetch, 'read_check_candidates_db', return_value=candidates), \
+        with patch.object(workday_fetch, '_fetch_board', return_value=(BOARD, result, {})), \
+             patch.object(workday_fetch, 'read_check_candidates_db', side_effect=read_candidates), \
              patch.object(workday_fetch, 'probe_job', return_value=('live', None)) as probe, \
              patch.object(workday_fetch.time, 'monotonic', side_effect=lambda: 200 + elapsed), \
              patch.object(workday_fetch.time, 'sleep', side_effect=sleep):
             data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
-                                         backoff_path=self.path.with_name('backoff.json'))
+                                         backoff_path=self.path.with_name('backoff.json'),
+                                         published_workday_state=state)
         probe.assert_called_once_with(BOARD, JOB_ID)
         self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'live'})
-        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+        self.assertEqual(state['cursor'], JOB_ID)
+        self.assertFalse(self.path.exists())
 
     def test_invalid_stored_candidate_warns_and_other_checks_still_publish(self):
         invalid = f'workday:{BOARD}:/job/123'
+        state = {}
         result = {'ok': True, 'error': None, 'jobs': [], 'truncated': True}
         with patch.object(workday_fetch, '_fetch_board', return_value=(BOARD, result, {})), \
              patch.object(workday_results, '_connect') as connect, \
@@ -206,12 +370,14 @@ class DetailBudgetTests(unittest.TestCase):
             connect.return_value.__enter__.return_value.execute.return_value.fetchall.return_value = [
                 (BOARD, invalid), (BOARD, JOB_ID)]
             data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
-                                         backoff_path=self.path.with_name('backoff.json'))
+                                         backoff_path=self.path.with_name('backoff.json'),
+                                         published_workday_state=state)
         self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'removed'})
         get.assert_called_once()
         warning, = stderr.getvalue().splitlines()
         self.assertIn('invalid Workday detail candidate', warning)
-        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+        self.assertEqual(state['cursor'], JOB_ID)
+        self.assertFalse(self.path.exists())
 
     def test_bad_cursor_warns_without_probing_or_preventing_publish(self):
         config_path = self.path.with_name('config.json')
@@ -249,22 +415,23 @@ class DetailBudgetTests(unittest.TestCase):
                 else:
                     self.assertEqual(cursor_path.read_bytes(), raw)
 
-    def test_serial_budget_and_persistent_cursor(self):
+    def test_serial_budget_and_pending_cursor(self):
         import threading
         candidates = [(BOARD, f'{JOB_ID}{i:03}') for i in range(60)]
         with patch.object(workday_fetch, 'read_check_candidates_db', return_value=candidates) as read, \
              patch.object(workday_fetch, 'probe_job', return_value=('live', None)) as probe, \
              patch.object(workday_fetch.time, 'sleep') as sleep:
             boards = self.boards()
-            workday_fetch.check_missing(boards, 'unused', self.path, False, threading.Event())
+            state = {'cursor': ''}
+            workday_fetch.check_missing(boards, 'unused', state, threading.Event())
             self.assertEqual(probe.call_count, 50)
             self.assertEqual(len(boards[BOARD]['checks']), 50)
             self.assertEqual(sleep.call_count, 50)
             self.assertTrue(all(call.args == (1,) for call in sleep.call_args_list))
-            self.assertEqual(json.loads(self.path.read_text()), {'cursor': candidates[49][1]})
-            workday_fetch.check_missing(self.boards(), 'unused', self.path, True, threading.Event())
+            self.assertEqual(state['cursor'], candidates[49][1])
+            workday_fetch.check_missing(self.boards(), 'unused', state, threading.Event())
             self.assertEqual(read.call_args.args[-1], candidates[49][1])
-            self.assertEqual(json.loads(self.path.read_text()), {'cursor': candidates[49][1]})
+            self.assertFalse(self.path.exists())
 
     def test_block_stops_probes_and_dry_run_does_not_write(self):
         import threading
@@ -274,7 +441,7 @@ class DetailBudgetTests(unittest.TestCase):
              patch.object(workday_fetch, 'probe_job', return_value=('unknown', 9999)) as probe, \
              patch.object(workday_fetch.time, 'sleep'):
             boards = self.boards()
-            self.assertEqual(workday_fetch.check_missing(boards, 'unused', self.path, True, blocked), 9999)
+            self.assertEqual(workday_fetch.check_missing(boards, 'unused', {'cursor': ''}, blocked), 9999)
         probe.assert_called_once()
         self.assertTrue(blocked.is_set())
         self.assertEqual(boards[BOARD]['checks'], {JOB_ID: 'unknown'})
@@ -289,7 +456,7 @@ class DetailBudgetTests(unittest.TestCase):
             if blocked_value:
                 event.set()
             with patch.object(workday_fetch, 'read_check_candidates_db') as read:
-                workday_fetch.check_missing({BOARD: {**result, 'jobs': []}}, 'unused', self.path, False, event)
+                workday_fetch.check_missing({BOARD: {**result, 'jobs': []}}, 'unused', {'cursor': ''}, event)
             read.assert_not_called()
 
     def test_detail_block_enters_existing_backoff_and_honors_retry_after(self):

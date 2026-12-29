@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -86,14 +87,77 @@ class HandoffTests(unittest.TestCase):
         post.assert_not_called()
         self.assertTrue(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['truncated'])
 
-    def test_results_reject_control_characters_and_huge_fields(self):
+    def test_results_reject_wrong_ids_and_control_characters_in_urls(self):
         for field, value in (('url', 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/B\n'),
                              ('url', 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A\t/B'),
-                             ('title', 'x' * 501)):
+                             ('id', f'workday:{BOARD}:/job/A/Other')):
             data = sample()
             data['boards'][BOARD]['jobs'][0][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 validate_results(data, [BOARD])
+
+    def test_reader_quarantines_bad_job_and_suppresses_closures(self):
+        data = sample()
+        result = data['boards'][BOARD]
+        good = result['jobs'][0]
+        bad = {**good, 'title': 'x' * 501, 'id': good['id'] + '2', 'url': good['url'] + '2'}
+        result.update(jobs=[good, bad], truncated=True, checks={bad['id']: 'removed'})
+        validate_results(data, [BOARD])
+        self.assertEqual(result['jobs'], [good])
+        self.assertTrue(result['truncated'])
+        self.assertFalse(result.get('checks'))
+
+    def test_laptop_publishes_good_jobs_with_an_overlong_title(self):
+        response = Mock(status_code=200, headers={}, json=lambda: {'total': 2, 'jobPostings': [
+            {'externalPath': '/job/A/B', 'title': 'Intern', 'locationsText': 'USA'},
+            {'externalPath': '/job/A/C', 'title': 'Intern ' + 'x' * 500, 'locationsText': 'USA'},
+        ]})
+        with patch.object(watcher.requests, 'post', return_value=response), \
+                patch.object(workday_fetch, 'load_backoff', return_value={'blocks': 0, 'retry_at': 0}):
+            result = workday_fetch.collect(CFG)['boards'][BOARD]
+        self.assertEqual(result['jobs'][0]['title'], 'Intern')
+        self.assertTrue(all(len(job['title']) <= 500 for job in result['jobs']))
+        self.assertTrue(result['truncated'] or len(result['jobs']) == 2)
+
+    def test_board_deadline_fails_unfinished_and_unstarted_boards(self):
+        other = {**COMPANY, 'name': 'Other', 'tenant': 'other'}
+        elapsed = 0
+
+        def response(*args, **kwargs):
+            nonlocal elapsed
+            elapsed = 14 * 60
+            return Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
+
+        with patch.object(watcher.requests, 'post', side_effect=response) as post, \
+                patch.object(workday_fetch, 'load_backoff', return_value={'blocks': 0, 'retry_at': 0}), \
+                patch.object(workday_fetch.time, 'monotonic', side_effect=lambda: elapsed), \
+                patch.object(workday_fetch.time, 'sleep'):
+            data = workday_fetch.collect({**CFG, 'companies': [COMPANY, other]}, workers=1)
+        self.assertEqual(post.call_count, 1)
+        for result in data['boards'].values():
+            self.assertFalse(result['ok'])
+            self.assertIn('deadline', result['error'].lower())
+
+    def test_board_deadline_allows_publication_before_request_returns(self):
+        entered, release, returned = (threading.Event() for _ in range(3))
+
+        def fetch(*args):
+            entered.set()
+            release.wait(timeout=2)
+            returned.set()
+            return BOARD, {'ok': True, 'error': None, 'jobs': [], 'truncated': True}, {}
+
+        try:
+            with patch.object(workday_fetch, '_fetch_board', side_effect=fetch), \
+                    patch.object(workday_fetch, 'BOARD_BUDGET', 0.2), \
+                    patch.object(workday_fetch, 'load_backoff', return_value={'blocks': 0, 'retry_at': 0}):
+                result = workday_fetch.collect(CFG)['boards'][BOARD]
+                self.assertTrue(entered.is_set())
+                self.assertFalse(returned.is_set())
+                self.assertFalse(result['ok'])
+        finally:
+            release.set()
+            returned.wait(timeout=2)
 
     def test_retry_after_is_capped(self):
         response = Mock(status_code=429, headers={'Retry-After': str(30 * 24 * 3600)})

@@ -47,6 +47,27 @@ def parse_fetched_at(value):
         raise ValueError('Invalid timestamp') from None
 
 
+def valid_job(job, board):
+    """Quarantine malformed listing data, but fail closed on URL or ID mismatches."""
+    if not isinstance(job, dict):
+        return False
+    job_id, link = job.get('id'), job.get('url')
+    if isinstance(link, str):
+        if not re.fullmatch(r'https://[A-Za-z0-9.-]+/[^\s?#]+', link):
+            raise ValueError('Invalid job URL or ID')
+        tenant, site, host = board.split('/')
+        url = urlsplit(link)
+        if (url.netloc != f'{tenant}.{host}.myworkdayjobs.com' or not url.path.startswith(f'/{site}/job/')
+                or isinstance(job_id, str) and job_id != f'workday:{board}:{url.path[len(site) + 1:]}'):
+            raise ValueError('Invalid job URL or ID')
+    return (
+        set(job) == {'id', 'title', 'location', 'url', 'posted_date'}
+        and isinstance(job_id, str) and isinstance(link, str)
+        and all(isinstance(job[k], str) and len(job[k]) <= MAX_FIELD_CHARS for k in ('title', 'location'))
+        and (job['posted_date'] is None or isinstance(job['posted_date'], str))
+    )
+
+
 def validate_results(data, boards):
     required = {'schema', 'fetched_at', 'boards'}
     if (not isinstance(data, dict) or not required <= set(data)
@@ -86,16 +107,12 @@ def validate_results(data, boards):
             detail_path(board, job_id)
             if status not in ('removed', 'live', 'unknown'):
                 raise ValueError('Invalid check status')
-        tenant, site, host = board.split('/')
-        for job in result['jobs']:
-            if not isinstance(job, dict) or set(job) != {'id', 'title', 'location', 'url', 'posted_date'} or any(not isinstance(job[k], str) for k in ('id', 'title', 'location', 'url')) or not (job['posted_date'] is None or isinstance(job['posted_date'], str)):
-                raise ValueError('Invalid job')
-            if (len(job['title']) > MAX_FIELD_CHARS or len(job['location']) > MAX_FIELD_CHARS
-                    or not re.fullmatch(r'https://[A-Za-z0-9.-]+/[^\s?#]+', job['url'])):
-                raise ValueError('Invalid job')
-            url = urlsplit(job['url'])
-            if (url.scheme != 'https' or url.netloc != f'{tenant}.{host}.myworkdayjobs.com' or not url.path.startswith(f'/{site}/job/') or url.fragment or url.query or job['id'] != f'workday:{board}:{url.path[len(site) + 1:]}'):
-                raise ValueError('Invalid job URL or ID')
+        jobs = [job for job in result['jobs'] if valid_job(job, board)]
+        if len(jobs) != len(result['jobs']):
+            result['jobs'] = jobs
+            result['truncated'] = True
+            # A skipped listing may be the same job a probe reported missing.
+            result.pop('checks', None)
     return timestamp
 
 
