@@ -16,12 +16,12 @@ export function watchQuery(filters: FeedFilters) {
 
 export function normalizeQuery(query: string) {
   if (query !== "/" && !query.startsWith("/?")) return null;
-  const filters = parseFilters(Object.fromEntries(new URLSearchParams(query.slice(1))));
+  const filters = parseFilters(new URLSearchParams(query.slice(1)));
   return watchQuery(filters);
 }
 
 export function watchFilters(watch: Watch) {
-  return parseFilters(Object.fromEntries(new URLSearchParams(watch.query.slice(1))));
+  return parseFilters(new URLSearchParams(watch.query.slice(1)));
 }
 
 export function readRaw(account: string | null) {

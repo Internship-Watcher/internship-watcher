@@ -3,9 +3,11 @@ import { POSTED, parseFilters } from "@/lib/feed";
 import { selectFeed } from "@/lib/feed-selection";
 import { userCompanies } from "@/lib/feed-server";
 import { readFeedIndex } from "@/lib/posting-index";
+import { reopenSeen } from "@/lib/listing-status";
 import { publicFeed } from "@/lib/public-feed";
 import { createClient } from "@/lib/supabase/server";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
+import { readBounded } from "@/lib/analytics-collect";
 import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
 import { roleId } from "@/lib/feed-groups";
 import { identityFilters } from "@/lib/feed-tracking";
@@ -16,6 +18,8 @@ import { isLegacyWatchId, WATCH_ID_BATCH_SIZE, type WatchHit } from "@/lib/watch
 // while jobs first seen in that span but still absent from the cached snapshot can alert later.
 const BASELINE_MS = 15 * 60_000;
 const headers = { "Cache-Control": "private, no-store" };
+// A full batch of WATCH_ID_BATCH_SIZE ids at 512 ASCII characters each is under 260 KB.
+const MAX_BODY_BYTES = 512 * 1024;
 // The poll runs about once a minute per open tab; this leaves room for several tabs.
 const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 
@@ -23,7 +27,10 @@ const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 export async function POST(request: NextRequest) {
   const limited = rejectIfLimited(limiter, request);
   if (limited) return limited;
-  const ids: unknown = await request.json().catch(() => null);
+  const text = await readBounded(request, MAX_BODY_BYTES).catch(() => "");
+  if (text === null) return new Response(null, { status: 413, headers });
+  let ids: unknown = null;
+  try { ids = JSON.parse(text); } catch { /* Not JSON: rejected below. */ }
   if (!Array.isArray(ids) || ids.length > WATCH_ID_BATCH_SIZE ||
     !ids.every(id => typeof id === "string" && id.length <= 512 && isLegacyWatchId(id))) {
     return new Response(null, { status: 400, headers });
@@ -61,7 +68,7 @@ export async function GET(request: NextRequest) {
   const params = new URL(request.url).searchParams;
   const now = Date.now();
   // The watch boundary replaces the posted window, so an old watch still sees every new match.
-  const filters = { ...parseFilters(Object.fromEntries(params)), posted: "45d" as const };
+  const filters = { ...parseFilters(params), posted: "45d" as const };
   const raw = params.get("since");
   const requested = raw === null ? now - BASELINE_MS : Number(raw);
   if (filters.forYou || (raw !== null && !/^\d{1,16}$/.test(raw)) || !Number.isSafeInteger(requested) || requested > now + 86_400_000) {
@@ -75,6 +82,15 @@ export async function GET(request: NextRequest) {
   const rawIndexAt = params.get("indexAt");
   if (rawIndexAt !== null && !/^\d{1,16}$/.test(rawIndexAt)) return new Response(null, { status: 400, headers });
   const indexAt = rawIndexAt === null ? null : Number(rawIndexAt);
+  // Where a recheck of late matches got to; absent on its first page.
+  const lateFirstSeen = params.get("lateFirstSeen");
+  const lateId = params.get("lateId");
+  const lateIndex = params.get("lateIndex");
+  if (lateFirstSeen !== null || lateId !== null || lateIndex !== null) {
+    if (!lateFirstSeen || !Number.isFinite(Date.parse(lateFirstSeen)) || !lateId || lateId.length > 512 || !/^\d{1,16}$/.test(lateIndex ?? "")) {
+      return new Response(null, { status: 400, headers });
+    }
+  }
   const signals = Boolean(filters.pay || filters.sponsor);
   try {
     // Identity is only needed for the personal top-company list.
@@ -85,11 +101,12 @@ export async function GET(request: NextRequest) {
       if (error && error.name !== "AuthSessionMissingError") throw error;
       if (user) personal = await userCompanies(db, user.id);
     }
-    const [snapshot, feedIndex] = await Promise.all([
+    const [snapshot, status] = await Promise.all([
       publicFeed(),
       // Closed-listing data is a nicety without posting filters; with them, missing data must fail.
       signals ? readFeedIndex(now) : readFeedIndex(now).catch(() => null),
     ]);
+    const feedIndex = status && reopenSeen(status, snapshot.jobs);
     // Without the posting index nothing can be judged; 503 keeps the client from recording a check.
     if (signals && !feedIndex?.index) return new Response(null, { status: 503, headers });
     const { jobs } = selectFeed(snapshot.jobs, filters, {
@@ -98,8 +115,10 @@ export async function GET(request: NextRequest) {
     const all: WatchHit[] = jobs.map(job => ({ id: job.roleId, company: job.company, title: job.title, firstSeen: job.first_seen }));
     const { hits, more, tip } = pageWatchHits(all, since, cursor);
     const updated = signals ? feedIndex?.index?.updated ?? null : null;
-    const late = updated === null ? [] : lateWatchHits(all, since, cursor, indexAt, updated);
-    return Response.json({ now, since, hits, more, tip, late, indexAt: updated }, { headers });
+    // A rebuilt index can add matches behind the continuation, so start that recheck over.
+    const after = lateFirstSeen && lateId && Number(lateIndex) === updated ? { firstSeen: lateFirstSeen, id: lateId } : null;
+    const { late, lateMore } = updated === null ? { late: [], lateMore: false } : lateWatchHits(all, since, cursor, indexAt, updated, after);
+    return Response.json({ now, since, hits, more, tip, late, lateMore, indexAt: updated }, { headers });
   } catch {
     return new Response(null, { status: 503, headers });
   }

@@ -1,4 +1,5 @@
 // Pure helpers for the /status and /analytics pages.
+import { STALE_MS } from "./stale-notice.ts";
 
 export const RANGES = ["24h", "7d", "30d", "90d"] as const;
 export type Range = (typeof RANGES)[number];
@@ -78,6 +79,12 @@ export function parseStatus(raw: unknown): StatusSnapshot | null {
     });
   }
   return { generatedAt: isoOrNull(r.generated_at), lastCheckAt: isoOrNull(r.last_check_at), components };
+}
+
+/** A snapshot whose last check is old or missing says nothing about the system now. */
+export function expireStatus(snapshot: StatusSnapshot, now: number): StatusSnapshot {
+  if (snapshot.lastCheckAt && now - Date.parse(snapshot.lastCheckAt) < STALE_MS) return snapshot;
+  return { ...snapshot, components: snapshot.components.map(c => ({ ...c, state: "unknown", detail: "Monitoring data unavailable or stale" })) };
 }
 
 export function overallStatus(components: { state: ComponentState }[]): ComponentState {

@@ -36,7 +36,7 @@ const defaultLimiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 const defaultDeps: CollectDeps = { fetch: (...args) => fetch(...args), now: Date.now, session: () => randomBytes(16).toString('hex') };
 
 /** Reads at most `max` bytes of the body, or returns null when it is larger. */
-async function readBounded(request: Request, max: number): Promise<string | null> {
+export async function readBounded(request: Request, max: number): Promise<string | null> {
   const declared = Number(request.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > max) return null;
   if (!request.body) return '';
