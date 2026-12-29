@@ -178,9 +178,8 @@ def write_results_db(url, data):
 def read_check_candidates_db(url, boards, seen_ids, cursor='', removed_ids=()):
     """Read a bounded circular slice of open IDs, excluding this scan's listings.
 
-    Open removals from the previous scan use the first slots. The cursor rotates
-    across *all* eligible boards, so live/unknown jobs
-    do not permanently starve IDs later in the sort order.
+    Return every eligible pending removal before a bounded slice of the normal
+    rotation, so the caller can tell which removals are still candidates.
     """
     if not boards:
         return []
@@ -189,22 +188,26 @@ def read_check_candidates_db(url, boards, seen_ids, cursor='', removed_ids=()):
             """select board, id from public.workday_check_candidates
                where board = any(%s::text[]) and not (id = any(%s::text[]))
                order by (id = any(%s::text[])) desc, (id <= %s), id limit %s""",
-            (list(boards), list(seen_ids), list(removed_ids), cursor, MAX_DETAIL_CHECKS),
+            (list(boards), list(seen_ids), list(removed_ids), cursor, MAX_DETAIL_CHECKS + len(removed_ids)),
         ).fetchall()
     return rows
 
 
-def read_jobright_check_candidates_db(url, checked):
+def read_jobright_check_candidates_db(url, checked, removed_ids=()):
     from psycopg import Error
 
     try:
         with _connect(url) as conn:
+            retries = conn.execute(
+                """select id from public.jobright_check_candidates where id = any(%s::text[])""",
+                (list(removed_ids),),
+            ).fetchall() if removed_ids else []
             rows = conn.execute(
                 """select id from public.jobright_check_candidates
                    where not (id = any(%s::text[])) limit %s""",
-                (checked, MAX_JOBRIGHT_CHECKS),
+                ([*checked, *removed_ids], MAX_JOBRIGHT_CHECKS),
             ).fetchall()
     except Error as exc:
         print(f'Jobright detail checks unknown: {type(exc).__name__}')
         return None
-    return [job_id for (job_id,) in rows]
+    return [job_id for (job_id,) in retries + rows]

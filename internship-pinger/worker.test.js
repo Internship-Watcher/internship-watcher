@@ -1005,6 +1005,55 @@ test("healthy default histories complete coverage across consecutive ticks", asy
   }
 });
 
+for (const oldStuck of [false, true]) {
+  test(`full default histories ${oldStuck ? "find an older stuck run within an hour" : "stay healthy for six ticks"}`, async (t) => {
+    const h = withHeartbeat(dataHarness());
+    h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";
+    const inner = globalThis.fetch;
+    const old = run(42, { status: "requested", conclusion: null, created_at: at(-30 * 24 * 60) });
+    let histories;
+    globalThis.fetch = (input, options) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith("/actions/runs/42/attempts/1")) {
+        h.requests.push(url.href);
+        return Response.json(old);
+      }
+      if (!url.pathname.endsWith("/runs")) return inner(input, options);
+      h.requests.push(url.href);
+      const workflow = url.pathname.split("/").at(-2);
+      const { status, event, page, per_page: size } = Object.fromEntries(url.searchParams);
+      const runs = histories[workflow].filter((r) =>
+        (!status || status === r.status || status === r.conclusion) && (!event || event === r.event));
+      const start = (Number(page) - 1) * Number(size);
+      return Response.json({ total_count: runs.length, workflow_runs: runs.slice(start, start + Number(size)) });
+    };
+    const counts = [];
+    const results = [];
+    for (const minute of [0, 10, 20, 30, 40, 50]) {
+      histories = Object.fromEntries(Object.entries({
+        "pipeline.yml": [2500, 10], "watch.yml": [2500, 10],
+        "postings.yml": [201, 720], "website.yml": [201, 144], "test.yml": [201, 144],
+      }).map(([name, [size, gap]]) => [name, Array.from({ length: size }, (_, i) =>
+        run(10000 + minute - i, { created_at: at(minute - i * gap), updated_at: at(minute - i * gap) }))]));
+      if (oldStuck) histories["test.yml"].push(old);
+      h.requests.length = 0; h.pings.length = 0;
+      await healthData(h, GOOD_DATA, BASE + minute * MIN);
+      const result = await h.tick(minute);
+      const count = h.requests.length + h.pings.length + 2;
+      assert.ok(count <= 50, `minute ${minute}: ${count} requests`);
+      counts.push(count);
+      results.push({ ...result, heartbeat: h.pings.at(-1).url });
+      if (minute === 20) h.restart();
+    }
+    t.diagnostic(`request counts including heartbeat, Durable Object and health: ${counts.join(", ")}`);
+    if (oldStuck) assert.ok(h.messages.some((message) => message.includes("runs/42")));
+    else assert.deepEqual(h.messages, []);
+    assert.ok(results.every(({ monitorOk }) => monitorOk));
+    assert.ok(results.every(({ problems }) => !problems.some((p) => p.includes("couldn't read all workflow runs"))));
+    assert.ok(results.every(({ heartbeat }) => heartbeat === h.env.HEALTHCHECK_URL));
+  });
+}
+
 function interruptHistory(h) {
   const inner = globalThis.fetch;
   globalThis.fetch = (input, options) => {
@@ -1412,6 +1461,31 @@ test("stuck run beyond history stays open until its attempt is definitively comp
   h.directStatus = 0; h.directRun = run(42, { created_at: at(-60), updated_at: at(55) });
   await h.tick(60); await h.tick(70);
   assert.ok(h.messages.some((m) => m.includes("Resolved") && m.includes("runs/42")));
+});
+
+test("eleven finished legacy stuck attempts clear during incomplete history", async () => {
+  const h = interruptHistory(harness());
+  const keys = Array.from({ length: 11 }, (_, i) => `${TARGET}/stuck/${i + 42}:1`);
+  h.data.set("state", { lastTick: null, result: null, incidents: Object.fromEntries(keys.map((key) => [key, {
+    scope: `${TARGET}/runs`, message: key, firstSeen: BASE - 60 * MIN, confirmed: true,
+    healthySince: null, lastSent: BASE, sequence: 1, outbox: [],
+  }])) });
+  const inner = globalThis.fetch;
+  const attempts = new Set();
+  globalThis.fetch = (input, options) => {
+    const match = /\/runs\/(\d+)\/attempts\/1$/.exec(new URL(input).pathname);
+    if (!match) return inner(input, options);
+    attempts.add(match[1]);
+    return Response.json(run(Number(match[1]), { created_at: at(-90), updated_at: at(-20) }));
+  };
+  for (const minute of [0, 10, 20, 30, 40, 50]) {
+    h.fresh(minute);
+    assert.equal((await h.tick(minute)).monitorOk, false);
+    if (minute === 10) h.restart();
+  }
+  assert.equal(attempts.size, 11);
+  assert.ok(keys.every((key) => h.data.get("state").incidents[key].closedAt != null));
+  assert.equal(h.messages.filter((message) => message.includes("Resolved")).length, 11);
 });
 
 test("hourly reminders from many failures never hold back a new alert", async () => {

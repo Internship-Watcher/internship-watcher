@@ -17,7 +17,7 @@ from typing import Any
 import watcher
 from job_feeds import INVALID_DB_TEXT, board_url, company_board
 from project_config import validate_config
-from workday_results import (JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS, MAX_RESULTS_BYTES,
+from workday_results import (JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS, MAX_JOBRIGHT_CHECKS, MAX_RESULTS_BYTES,
                              detail_path, read_check_candidates_db,
                              read_jobright_check_candidates_db, valid_job, validate_results,
                              write_results_db)
@@ -30,6 +30,7 @@ BACKOFF_MAX = 6 * 3600
 CHECK_PATH = watcher.ROOT / "laptop" / ".workday_checks.json"
 JOBRIGHT_CHECK_PATH = watcher.ROOT / "laptop" / ".jobright_checks.json"
 DETAIL_DELAY = 1
+MAX_PENDING_REMOVALS = 200
 BOARD_BUDGET = 12 * 60
 BACKOFF_PATH = watcher.ROOT / "laptop" / ".workday_backoff.json"
 JOBRIGHT_DETAIL = re.compile(
@@ -60,11 +61,15 @@ def load_jobright_state(path) -> dict[str, Any] | None:
     try:
         state = load_backoff(path)
         checked = state.get('checked', [])
-        if not isinstance(checked, list) or any(
-            not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id) for job_id in checked
-        ):
-            raise ValueError('Invalid Jobright check history')
-        return {key: state[key] for key in ('blocks', 'retry_at', 'checked') if key in state}
+        removed = state.get('removed', [])
+        for ids in (checked, removed):
+            if not isinstance(ids, list) or any(
+                not isinstance(job_id, str) or not JOBRIGHT_ID.fullmatch(job_id) for job_id in ids
+            ):
+                raise ValueError('Invalid Jobright check history')
+        if len(removed) > MAX_PENDING_REMOVALS:
+            raise ValueError('Invalid Jobright removal history')
+        return {key: state[key] for key in ('blocks', 'retry_at', 'checked', 'removed') if key in state}
     except (OSError, ValueError, RecursionError):
         warn_bad_check_state(path, 'Jobright')
         return None
@@ -82,7 +87,7 @@ def load_workday_state(path) -> dict[str, Any] | None:
             if ats != 'workday' or len(board.split('/')) != 3 or not path.startswith('/job/'):
                 raise ValueError('Invalid detail-check cursor')
         removed = state.get('removed', [])
-        if not isinstance(removed, list) or len(removed) > MAX_DETAIL_CHECKS:
+        if not isinstance(removed, list) or len(removed) > MAX_PENDING_REMOVALS:
             raise ValueError('Invalid Workday removal history')
         for job_id in removed:
             if not isinstance(job_id, str) or INVALID_DB_TEXT.search(job_id):
@@ -216,18 +221,40 @@ def probe_jobright(job_id):
     return 'unknown', None
 
 
+def probe_batch(candidates, removed, limit):
+    pending = dict.fromkeys(removed)
+    eligible = set(candidates)
+    rotation = [job_id for job_id in candidates if job_id not in pending]
+    retry_slots = max(limit // 2, limit - len(rotation))
+    retries = [job_id for job_id in pending if job_id in eligible][:retry_slots]
+    return retries + rotation[:limit - len(retries)]
+
+
+def update_removals(pending, checks):
+    # Unchecked IDs keep their place. Newly confirmed removals join the tail.
+    removed = [job_id for job_id in dict.fromkeys(pending) if job_id not in checks]
+    removed.extend(job_id for job_id, status in checks.items() if status == 'removed')
+    return removed[-MAX_PENDING_REMOVALS:]
+
+
 def check_jobright(database_url, state, *, deadline=float('inf')):
     if time.monotonic() >= deadline or time.time() < state['retry_at']:
         return {}
     checked = state.setdefault('checked', [])
-    candidates = read_jobright_check_candidates_db(database_url, checked)
+    removed = state.get('removed', [])
+    candidates = (read_jobright_check_candidates_db(database_url, checked, removed) if removed
+                  else read_jobright_check_candidates_db(database_url, checked))
     if candidates == [] and checked:
         checked.clear()  # the next pass can revisit live or inconclusive jobs
         candidates = read_jobright_check_candidates_db(database_url, checked)
     if candidates is None:
         return {}
+    priority = set(removed).intersection(candidates)
+    if candidates and len(priority) == len(candidates):
+        # Finish this pass with the pending retries. The next run starts a new pass.
+        checked.clear()
     checks = {}
-    for job_id in candidates:
+    for job_id in probe_batch(candidates, removed, MAX_JOBRIGHT_CHECKS):
         if time.monotonic() >= deadline:
             break
         time.sleep(DETAIL_DELAY)
@@ -241,6 +268,8 @@ def check_jobright(database_url, state, *, deadline=float('inf')):
             break
         if status != 'removed':
             checked.append(job_id)
+    if removed or any(status == 'removed' for status in checks.values()):
+        state['removed'] = update_removals((job_id for job_id in removed if job_id in priority), checks)
     return checks
 
 
@@ -261,7 +290,12 @@ def check_missing(boards, database_url, state, blocked, *, deadline=float('inf')
         print(f'Workday detail checks unknown: {type(exc).__name__}')
         return 0
     retry_at = 0
-    for board, job_id in candidates[:MAX_DETAIL_CHECKS]:
+    candidate_boards = {job_id: board for board, job_id in candidates}
+    if removed:
+        state['removed'] = [job_id for job_id in removed
+                            if job_id in candidate_boards or job_id.split(':', 2)[1] not in capped]
+    for job_id in probe_batch(candidate_boards, removed, MAX_DETAIL_CHECKS):
+        board = candidate_boards[job_id]
         if board not in capped or job_id in seen:
             continue
         if time.monotonic() >= deadline:
@@ -361,9 +395,11 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
     if workday_state is not None:
         checks = {job_id: status for result in boards.values()
                   for job_id, status in result.get('checks', {}).items()}
-        removed = [job_id for job_id, status in checks.items() if status == 'removed']
-        # A run that checked nothing (blocked, or its boards failed) keeps the earlier list.
-        if checks and (removed or 'removed' in workday_state):
+        pending = [job_id for job_id in workday_state.get('removed', [])
+                   if job_id.split(':', 2)[1] in boards]
+        seen = {job['id'] for result in boards.values() for job in result['jobs']}
+        removed = update_removals((job_id for job_id in pending if job_id not in seen), checks)
+        if removed or 'removed' in workday_state:
             workday_state['removed'] = removed
     if published_workday_state is not None and workday_state != previous_workday_state:
         published_workday_state.update(workday_state)
