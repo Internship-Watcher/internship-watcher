@@ -10,7 +10,7 @@ import psycopg
 import db
 import workday_results
 
-TEST_URL = os.environ.get('TEST_DATABASE_URL')
+TEST_URL = os.environ.get('TEST_DATABASE_URL', '')
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = 'nvidia/NVIDIAExternalCareerSite/wd5'
 
@@ -27,10 +27,10 @@ class WorkdayChecksDatabaseTests(unittest.TestCase):
             conn.execute('drop schema if exists auth cascade')
             for role in ('anon', 'authenticated', 'service_role'):
                 conn.execute(f'drop role if exists {role}')
-            conn.execute((ROOT / 'supabase/tests/local_auth_stub.sql').read_text())
+            conn.execute((ROOT / 'supabase/tests/local_auth_stub.sql').read_bytes())
             for name in ('20261126000000_init.sql', '20261129000000_workday_results.sql',
                          '20261214000400_workday_check_candidates.sql'):
-                conn.execute((ROOT / 'supabase/migrations' / name).read_text())
+                conn.execute((ROOT / 'supabase/migrations' / name).read_bytes())
         self.first = datetime.now(timezone.utc) - timedelta(hours=2)
         jobs = [{'id': f'workday:{BOARD}:/job/A/{i:03}', 'company': 'NVIDIA', 'title': 'Intern',
                  'url': f'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/{i:03}'}
@@ -61,7 +61,7 @@ class WorkdayChecksDatabaseTests(unittest.TestCase):
         self.assertEqual({id for board, id in first + second + third}, set(self.ids) - seen)
         self.assertTrue(all(board == BOARD for board, id in first + second + third))
         with self.restricted_connection() as conn:
-            self.assertEqual(conn.execute('select count(*) from public.workday_check_candidates').fetchone()[0], 105)
+            self.assertEqual(conn.execute('select count(*) from public.workday_check_candidates').fetchall()[0][0], 105)
         for sql in ('select * from public.jobs', 'select * from public.profiles',
                     'update public.workday_check_candidates set id = id',
                     'delete from public.workday_check_candidates'):
@@ -92,4 +92,4 @@ class WorkdayChecksDatabaseTests(unittest.TestCase):
         db.upsert_jobs([{'id': removed, 'url': 'https://example.com/reopened'}], now)
         db.close_confirmed_workday_jobs({removed}, set(), now, checked_at)
         with psycopg.connect(TEST_URL) as conn:
-            self.assertIsNone(conn.execute('select closed_at from public.jobs where id = %s', (removed,)).fetchone()[0])
+            self.assertIsNone(conn.execute('select closed_at from public.jobs where id = %s', (removed,)).fetchall()[0][0])

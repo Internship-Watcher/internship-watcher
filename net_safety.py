@@ -13,7 +13,7 @@ def is_public_url(url):
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return False
     try:
-        addresses = {info[4][0].split("%")[0] for info in socket.getaddrinfo(parts.hostname, None)}
+        addresses = {str(info[4][0]).split("%")[0] for info in socket.getaddrinfo(parts.hostname, None)}
     except (OSError, UnicodeError):
         return False
     return bool(addresses) and all(ipaddress.ip_address(a).is_global for a in addresses)

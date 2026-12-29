@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from functools import partial
 from io import StringIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import psycopg
@@ -492,7 +493,7 @@ class DetailBudgetTests(unittest.TestCase):
             (watcher.requests.ConnectionError('secret host'), 'ConnectionError'),
         ]
         for detail, reason in cases:
-            effect = {'side_effect': detail} if isinstance(detail, Exception) else {'return_value': detail}
+            effect: dict[str, Any] = {'side_effect': detail} if isinstance(detail, Exception) else {'return_value': detail}
             with self.subTest(reason=reason), patch.object(watcher.requests, 'get', **effect), \
                  redirect_stdout(StringIO()) as output:
                 self.assertEqual(workday_fetch.probe_job(BOARD, JOB_ID)[0], 'unknown')

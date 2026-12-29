@@ -18,7 +18,7 @@ COMPANY = {'name': 'NVIDIA', 'ats': 'workday', 'tenant': 'nvidia', 'site': 'NVID
 CFG = {'companies': [COMPANY], 'simplify': {'enabled': False}, 'jobright': {'enabled': False}, 'vanshb03': {'enabled': False}}
 
 
-def sample(now=None):
+def sample(now=None) -> dict:
     return {'schema': 1, 'fetched_at': (now or datetime.now(timezone.utc)).isoformat(), 'boards': {
         BOARD: {'ok': True, 'error': None, 'jobs': [{'id': f'workday:{BOARD}:/job/A/B', 'title': 'Intern', 'location': '',
           'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/B', 'posted_date': None}]}}}
@@ -58,7 +58,8 @@ class HandoffTests(unittest.TestCase):
         with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', loader), patch.object(watcher.requests, 'post') as post:
             current['data'] = sample()
             self.assertEqual(len(watcher.discover(CFG)), 1)
-            for data in (sample(datetime.now(timezone.utc)-timedelta(hours=3)), {'schema': 1}, sample()):
+            cases: tuple[dict, ...] = (sample(datetime.now(timezone.utc)-timedelta(hours=3)), {'schema': 1}, sample())
+            for data in cases:
                 if 'boards' in data and data['fetched_at'] > (datetime.now(timezone.utc)-timedelta(hours=1)).isoformat():
                     data['boards'][BOARD]['jobs'][0]['url'] = 'https://nvidia.wd5.myworkdayjobs.com.evil.test/job/A'
                 current['data'] = data

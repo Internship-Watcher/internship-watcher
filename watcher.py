@@ -7,11 +7,13 @@ import hashlib
 import json
 import re
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, urlparse
 
 import requests
@@ -47,7 +49,7 @@ def _keyword_regex(keywords):
     return re.compile(r"(?<!\w)(?:" + "|".join(parts) + r")s?(?!\w)") if parts else None
 
 
-def matches(title: str, include_kw, exclude_kw) -> bool:
+def matches(title: str | None, include_kw, exclude_kw) -> bool:
     t = (title or "").lower()
     include, exclude = _keyword_regex(tuple(include_kw)), _keyword_regex(tuple(exclude_kw))
     if include is None or not include.search(t):
@@ -62,8 +64,10 @@ FULL_FETCH_INTERVAL = 3600  # always refetch in full at least hourly as a safety
 
 def _retry_after_seconds(value):
     """Seconds to wait from a Retry-After header (delta or HTTP date), capped; None if absent/invalid."""
+    if value is None:
+        return None
     try:
-        return min(max(0, float(value)), MAX_RETRY_AFTER) if value is not None else None
+        return min(max(0, float(value)), MAX_RETRY_AFTER)
     except (TypeError, ValueError):
         try:
             return min(max(0, parsedate_to_datetime(value).timestamp() - time.time()), MAX_RETRY_AFTER)
@@ -181,7 +185,8 @@ def location_excluded(location: str, patterns) -> bool:
 
 # ------------------------------------------------------------- ATS fetchers
 
-def source_items(url, key=None, etag=None, track_etag=False, *, allow_bad_rows=False):
+def source_items(url, key=None, etag=None, track_etag=False, *, allow_bad_rows=False) -> Any:
+    """The feed's rows, or NOT_MODIFIED when an ETag was sent and nothing changed."""
     previous = dict(SOURCE_HEALTH.get(url, {}))
     data = get(url, etag=etag, track_etag=track_etag) if (etag or track_etag) else get(url)
     if data is NOT_MODIFIED:
@@ -318,7 +323,7 @@ WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
 MAX_RETRY_AFTER = 10  # cap a server-supplied Retry-After on ordinary fetches; keeps a mass 429 inside the 15-minute job timeout (24 threads)
 WORKDAY_MAX_RETRY_AFTER = 6 * 3600  # cap a server-supplied Retry-After
-WORKDAY_RESULTS_LOADER = None  # callable(boards) -> validated laptop results, set by pipeline.py
+WORKDAY_RESULTS_LOADER: Callable[[list[str]], dict[str, Any]] | None = None  # callable(boards) -> validated laptop results, set by pipeline.py
 
 
 def workday_posted_date(value, now=None):
@@ -385,7 +390,7 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     tenant, site, host = board.split("/")
     jobs = []
     paths = set()
-    total = None
+    total = 0  # set by the first page
     raw_postings = 0
     total_grew = False
     for page in range(max_pages):
@@ -770,14 +775,15 @@ def discover(cfg):
     workday = [c for c in companies if c["ats"] == "workday"]
     others = [c for c in companies if c["ats"] != "workday"]
     # pipeline.py sets WORKDAY_RESULTS_LOADER to read laptop results from Supabase.
-    use_laptop = WORKDAY_RESULTS_LOADER is not None
+    loader = WORKDAY_RESULTS_LOADER
+    use_laptop = loader is not None
     jobright_enabled = cfg.get("jobright", {}).get("enabled", False)
     laptop = None
     laptop_checked_at = None
     if use_laptop and (workday or jobright_enabled):
         laptop_health_url = "workday:laptop-results"
         try:
-            loaded = WORKDAY_RESULTS_LOADER([company_board(c) for c in workday])
+            loaded = loader([company_board(c) for c in workday])
             laptop_checked_at = parse_fetched_at(loaded["fetched_at"])
             laptop = loaded
             SOURCE_HEALTH[laptop_health_url] = {"ok": True, "last_success": time.time()}
@@ -811,7 +817,7 @@ def discover(cfg):
                              or result.get("truncated", result.get("total", float("inf")) > len(jobs)))
                 SOURCE_HEALTH[url] = {"ok": True, "last_success": now, "truncated": truncated}
                 raw_postings = len(jobs) or result.get("total")
-                if raw_postings is not None:
+                if raw_postings is not None and laptop_checked_at is not None:
                     SOURCE_HEALTH[url].update(raw_postings=raw_postings,
                                               raw_scan_at=laptop_checked_at.timestamp())
                 if result.get("truncated") is True:

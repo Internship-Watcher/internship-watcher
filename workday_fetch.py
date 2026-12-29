@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import Any
 
 import watcher
 from job_feeds import INVALID_DB_TEXT, board_url, company_board
@@ -55,7 +56,7 @@ def warn_bad_check_state(path, source):
           file=sys.stderr)
 
 
-def load_jobright_state(path):
+def load_jobright_state(path) -> dict[str, Any] | None:
     try:
         state = load_backoff(path)
         checked = state.get('checked', [])
@@ -69,7 +70,7 @@ def load_jobright_state(path):
         return None
 
 
-def load_workday_state(path):
+def load_workday_state(path) -> dict[str, Any] | None:
     try:
         state = json.loads(Path(path).read_text(encoding='utf-8'))
         cursor = state.get('cursor') if isinstance(state, dict) else None

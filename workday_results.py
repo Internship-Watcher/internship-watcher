@@ -2,6 +2,7 @@
 import json
 import re
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from job_feeds import INVALID_DB_TEXT
@@ -133,7 +134,7 @@ def check_fresh(data, boards, now=None):
 def _connect(url):
     import psycopg  # only the database paths need it
     from psycopg.conninfo import conninfo_to_dict
-    params = conninfo_to_dict(url)
+    params: dict[str, Any] = conninfo_to_dict(url)
     # Require TLS for remote databases unless the URL chooses an sslmode itself.
     if 'sslmode' not in params and params.get('host') not in (None, 'localhost', '127.0.0.1', '::1'):
         params['sslmode'] = 'require'
