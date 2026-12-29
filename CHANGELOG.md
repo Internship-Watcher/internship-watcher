@@ -21,6 +21,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
+- Text, buttons and rows are larger across the site, and pages use more of a wide screen.
 - The Discord DM switch in Settings is off and marked Coming soon until those messages exist.
 - The status page shows Unknown when its last check is over 30 minutes old.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.

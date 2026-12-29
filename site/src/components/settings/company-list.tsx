@@ -243,7 +243,7 @@ export function CompanyList({
         >
           Reset to default
         </button>
-        <span className="muted" style={{ fontSize: 12 }}>
+        <span className="muted" style={{ fontSize: 14 }}>
           New default companies stay in sync automatically.
         </span>
       </div>
