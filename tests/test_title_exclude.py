@@ -32,7 +32,7 @@ class TitleExcludeTests(unittest.TestCase):
                 self.assertFalse(watcher.matches(title, cfg['include_keywords'], cfg['exclude_keywords']))
         for title in ('2027 Data Analytics Intern, Specialty Pharmacy (Undergraduate)',
                       'Pharmacy Services Data Analytics Intern', 'Undergraduate Software Intern',
-                      'Software Engineering Intern (Pre-Graduate)', 'Graduate Intern - Data Science'):
+                      'Software Engineering Pre-Grad Intern', 'Data Science Pre Grad Intern'):
             with self.subTest(title=title):
                 self.assertTrue(watcher.matches(title, cfg['include_keywords'], cfg['exclude_keywords']))
 

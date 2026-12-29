@@ -10,14 +10,14 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ### Changed
 
-- The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close in about two days instead of eight.
+- The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
 - Walmart is read to 5 pages instead of 20. Its other internships are in the first three pages; the rest were pharmacy listings.
 - The laptop log says why a Workday detail check was inconclusive (HTTP status and Workday error code).
 
 ### Fixed
 
-- `exclude_keywords` now covers "pre-grad intern", which had let about 270 Walmart pharmacy listings onto the site.
+- `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.
 
 ## [1.2.0] - 2026-12-28
 

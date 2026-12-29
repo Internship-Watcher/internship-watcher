@@ -66,19 +66,20 @@ class JobrightProbeTests(unittest.TestCase):
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[8:])
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[:8])
 
-    def test_forty_checks_per_run_are_requested_and_accepted(self):
-        with patch.object(workday_results, '_connect') as connect:
-            execute = connect.return_value.__enter__.return_value.execute
-            execute.return_value.fetchall.return_value = []
-            workday_results.read_jobright_check_candidates_db('unused', [])
-        self.assertEqual(execute.call_args.args[1][1], 40)
-        now = datetime.now(timezone.utc).isoformat()
-        def data(count):
-            return {'schema': 1, 'fetched_at': now, 'boards': {},
-                    'jobright_checks': {f'jobright:{i:x}': 'live' for i in range(count)}}
-        workday_results.validate_results(data(40), [])
-        with self.assertRaisesRegex(ValueError, 'Invalid Jobright checks'):
-            workday_results.validate_results(data(41), [])
+    def test_forty_checks_run_and_the_rest_wait_for_the_next_run(self):
+        ids = [f'jobright:{i:x}' for i in range(41)]
+        cfg = {'companies': [], 'jobright': {'enabled': True}}
+        state = {'retry_at': 0, 'checked': []}
+        with patch.object(workday_results, '_connect') as connect, \
+             patch.object(workday_fetch, 'probe_jobright', return_value=('live', None)), \
+             patch.object(workday_fetch.time, 'sleep'):
+            def execute(sql, params):  # behaves like the view query: skip checked IDs, then LIMIT
+                checked, limit = params
+                return Mock(fetchall=lambda: [(i,) for i in ids if i not in checked][:limit])
+            connect.return_value.__enter__.return_value.execute.side_effect = execute
+            runs = [list(workday_fetch.collect(cfg, database_url='unused', jobright_state=state)['jobright_checks'])
+                    for _ in range(2)]
+        self.assertEqual(runs, [ids[:40], ids[40:]])
 
     def test_candidate_db_errors_still_allow_workday_publish(self):
         cfg = {'companies': [{'name': 'Example', 'ats': 'workday', 'tenant': 'example',
