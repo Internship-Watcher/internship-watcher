@@ -48,9 +48,13 @@ export function reconcile(state, observations, checked, now) {
     // Structured wording for Discord; absent on incidents persisted before it existed.
     incident.name = p.name; incident.reason = p.reason; incident.link = p.link;
     incident.healthySince = null;
-    if (!incident.confirmed && now - incident.firstSeen >= TICK_MS) {
-      incident.confirmed = true;
-      enqueue(incident, p.key, "Alert", now);
+    if (!incident.confirmed) {
+      if (p.confirmAfterTicks) incident.observedTicks = (incident.observedTicks ?? 0) + 1;
+      if (now - incident.firstSeen >= TICK_MS &&
+          (!p.confirmAfterTicks || incident.observedTicks >= p.confirmAfterTicks)) {
+        incident.confirmed = true;
+        enqueue(incident, p.key, "Alert", now);
+      }
     }
   }
   for (const [key, incident] of Object.entries(state.incidents)) {
@@ -61,7 +65,11 @@ export function reconcile(state, observations, checked, now) {
     const p = active.get(key);
     // Existing drop incidents retain their stored scope, but clearing them requires
     // a positive count and a valid baseline; zero or unknown is not recovery.
-    const scope = key === "data/open-jobs-drop" ? "data/open-jobs-drop" : incident.scope;
+    // Freshness incidents from older Workers used the full history's scope.
+    const freshness = /^[^/]+\/[^/:]+:[^/]+\/(?:freshness|success-timestamp)$/.test(key);
+    let scope = incident.scope;
+    if (key === "data/open-jobs-drop") scope = key;
+    if (freshness) scope = key.slice(0, key.lastIndexOf("/")) + "/freshness";
     const healthy = (p?.historical && p.resolved && incident.confirmed) ||
       (checked.has(scope) && (!p || (p.resolved && incident.confirmed)));
     if (healthy) {
@@ -77,7 +85,7 @@ export function reconcile(state, observations, checked, now) {
       incident.healthySince = null;
     }
     if (incident.closedAt == null && incident.confirmed && !healthy &&
-        (p || !incident.checkedIntermittently) &&
+        (p || (!incident.checkedIntermittently && !freshness)) &&
         !incident.outbox.length && incident.lastSent != null && now - incident.lastSent >= HOUR) {
       enqueue(incident, key, "Reminder", now);
     }
@@ -112,9 +120,10 @@ function enqueue(incident, key, kind, now) {
   incident.outbox.push(entry);
 }
 
-export async function deliverPending(state, env, now, save, send) {
+export async function deliverPending(state, env, now, save, send, available = MAX_DELIVERIES) {
   let ok = true;
   let attempted = 0;
+  const limit = Math.min(MAX_DELIVERIES, available);
   // Slots are limited, so new alerts and all-clears go before reminders, and each kind
   // goes oldest first. Otherwise a long outage's reminders could hold back a new alert.
   const incidents = Object.values(state.incidents).filter(({ outbox }) => outbox.length).sort((a, b) =>
@@ -129,7 +138,7 @@ export async function deliverPending(state, env, now, save, send) {
         outbox[0]?.quietBoard && outbox[0].kind === first.kind && !deferred.has(outbox[0].id)) : [];
       const recipients = batch.length > 10 ? batch : [incident];
       // Bound work per cron invocation. Remaining events stay durable, not lost.
-      if (attempted >= MAX_DELIVERIES) return false;
+      if (attempted >= limit) return false;
       attempted++;
       const notification = recipients.length > 1 ? quietBoardBatch(recipients.map(({ outbox }) => outbox[0])) : first;
       // The event id stays in durable state for dedupe; readers only need the alert itself.

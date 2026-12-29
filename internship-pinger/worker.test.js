@@ -963,6 +963,147 @@ test("one scan with postings does not resolve a quiet source that empties again"
   assert.equal(h.messages.length, 1);
 });
 
+test("healthy default histories complete coverage across consecutive ticks", async () => {
+  const h = withHeartbeat(dataHarness());
+  h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";
+  const inner = globalThis.fetch;
+  let histories;
+  globalThis.fetch = (input, options) => {
+    const url = new URL(input);
+    if (!url.pathname.endsWith("/runs")) return inner(input, options);
+    h.requests.push(url.href);
+    const workflow = url.pathname.split("/").at(-2);
+    const { status, event, page, per_page: size } = Object.fromEntries(url.searchParams);
+    const runs = histories[workflow].filter((r) =>
+      (!status || status === r.status || status === r.conclusion) && (!event || event === r.event));
+    const start = (Number(page) - 1) * Number(size);
+    return Response.json({ total_count: runs.length, workflow_runs: runs.slice(start, start + Number(size)) });
+  };
+  const results = [];
+  for (const minute of [0, 10, 20]) {
+    const recent = (id, age = 0) => run(id, { created_at: at(minute - age), updated_at: at(minute - age) });
+    histories = Object.fromEntries(["pipeline.yml", "watch.yml", "postings.yml", "website.yml", "test.yml"].map((name) =>
+      [name, ["pipeline.yml", "watch.yml"].includes(name)
+        ? Array.from({ length: 432 }, (_, i) => recent(1000 + minute / 10 - i, 10 * i))
+        : [recent(1)]]));
+    h.requests.length = 0; h.pings.length = 0;
+    await healthData(h, GOOD_DATA, BASE + minute * MIN);
+    const result = await h.tick(minute);
+    results.push({ monitorOk: result.monitorOk, problems: result.problems, heartbeat: h.pings.at(-1).url });
+    assert.ok(h.requests.length + h.pings.length + 2 <= 50);
+  }
+  assert.deepEqual({ results, messages: h.messages }, {
+    results: Array.from({ length: 3 }, () => ({ monitorOk: true, problems: [], heartbeat: h.env.HEALTHCHECK_URL })),
+    messages: [],
+  });
+  // Older pending work is checked with a status filter for each in-flight state.
+  for (const workflow of ["pipeline.yml", "watch.yml"]) {
+    const reads = h.requests.map((u) => new URL(u)).filter((url) => url.pathname.endsWith(`/${workflow}/runs`));
+    assert.deepEqual(reads.map((url) => url.searchParams.get("status")).filter((s) => s && s !== "success").sort(),
+      ["in_progress", "pending", "queued", "requested", "waiting"]);
+    assert.equal(reads.filter((url) => !url.searchParams.has("status") && !url.searchParams.has("event")).length, 3);
+  }
+});
+
+function interruptHistory(h) {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (input, options) => {
+    const url = new URL(input);
+    if (h.interrupted && url.pathname.endsWith("/runs") && url.searchParams.get("page") === "2" &&
+        !url.searchParams.has("status")) return new Response(null, { status: 503 });
+    return inner(input, options);
+  };
+  h.pages = [Array.from({ length: 100 }, (_, i) => run(1000 + i, { conclusion: "skipped" })), []];
+  h.interrupted = true;
+  return h;
+}
+
+test("stale success alerts and legacy freshness recovers during incomplete history", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const h = interruptHistory(harness());
+  h.runs = [run(1, { updated_at: at(-40), created_at: at(-40), event: "workflow_dispatch" })];
+  const first = await h.tick();
+  assert.ok(first.problems.some((p) => p.includes("no successful run in 40 min")), first.problems.join("\n"));
+  await h.tick(10);
+  assert.ok(h.messages.some((m) => m.includes("no successful run in 50 min")));
+  const state = h.data.get("state");
+  const key = `${TARGET}/freshness`;
+  state.incidents[key].scope = `${TARGET}/runs`; // Stored by f0951193.
+  h.data.set("state", state); h.restart();
+  for (const minute of [20, 30]) {
+    h.fresh(minute, { event: "workflow_dispatch" });
+    const result = await h.tick(minute);
+    assert.equal(result.monitorOk, false);
+    assert.ok(!result.problems.some((p) => /successful run|hasn't run on schedule/.test(p)));
+  }
+  assert.equal(h.data.get("state").incidents[key].closedAt, BASE + 30 * MIN);
+  assert.ok(h.messages.some((m) => m.startsWith("✅") && m.includes("no successful run")));
+});
+
+test("unavailable freshness evidence leaves a stored freshness incident quiet and open", async () => {
+  const h = interruptHistory(harness());
+  const inner = globalThis.fetch;
+  globalThis.fetch = (input, options) => new URL(input).searchParams.get("status") === "success"
+    ? new Response(null, { status: 503 }) : inner(input, options);
+  const key = `${TARGET}/freshness`;
+  h.data.set("state", { incidents: { [key]: {
+    scope: `${TARGET}/runs`, message: "no successful run in 1 h", firstSeen: BASE - 90 * MIN,
+    confirmed: true, healthySince: null, lastSent: BASE - 60 * MIN, sequence: 1, outbox: [],
+  } } });
+  const result = await h.tick();
+  assert.equal(result.monitorOk, false);
+  assert.ok(!result.problems.some((p) => p.includes("no successful run")));
+  assert.equal(h.data.get("state").incidents[key].healthySince, null);
+  assert.deepEqual(h.messages, []);
+});
+
+test("partial coverage stays quiet and alerts on the third consecutive tick", async () => {
+  const h = withHeartbeat(interruptHistory(harness()));
+  for (const [minute, interrupted, alerted] of [[0, true, false], [10, true, false], [20, false, false],
+    [30, true, false], [40, true, false], [50, true, true]]) {
+    h.interrupted = interrupted; h.fresh(minute);
+    const result = await h.tick(minute);
+    assert.equal(result.monitorOk, !interrupted);
+    assert.equal(h.data.get("state").targetStatus[TARGET].runState, interrupted ? "unknown" : "operational");
+    assert.equal(h.messages.length, alerted ? 1 : 0);
+    assert.equal(h.pings.at(-1).url, h.env.HEALTHCHECK_URL + (alerted ? "/fail" : ""));
+    if (minute === 40) h.restart();
+  }
+  assert.match(h.messages[0], /couldn't read all workflow runs/);
+});
+
+test("a small reserve leaves reads room and excess new alerts stay durable", async () => {
+  const h = withHeartbeat(dataHarness());
+  h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";
+  const sources = Object.fromEntries(Array.from({ length: 5 }, (_, i) =>
+    [`board-${i}`, { ok: false, failing_since: (BASE - 6 * HOURS) / 1000 }]));
+  await healthData(h, GOOD_DATA, BASE, sources);
+  await h.tick();
+  assert.equal(h.messages.length, 0);
+
+  await healthData(h, GOOD_DATA, BASE + 10 * MIN, sources);
+  h.requests.length = 0; h.pings.length = 0; h.fresh(10);
+  h.pages = Array.from({ length: 5 }, (_, page) =>
+    Array.from({ length: 100 }, (_, i) => run(1000 + page * 100 + i)));
+  assert.equal((await h.tick(10)).deliveryOk, false);
+  const sent = h.messages.length;
+  assert.ok(sent > 0 && sent < 5, `sent ${sent} new alerts while history used the read budget`);
+  assert.equal(h.requests.length + h.pings.length + 2, 50);
+  assert.equal(Object.values(h.data.get("state").incidents).flatMap((i) => i.outbox).length, 5 - sent);
+  h.restart(); h.pages = null; h.fresh(20);
+  assert.equal((await h.tick(20)).deliveryOk, true);
+  assert.equal(new Set(h.messages).size, 5);
+});
+
+test("delivery can use spare read slots beyond the new-alert reserve", async () => {
+  const h = harness();
+  h.runs.push(...Array.from({ length: 5 }, (_, i) => run(100 + i, { conclusion: "failure" })));
+  await h.tick();
+  assert.equal(h.messages.length, 0);
+  assert.equal((await h.tick(10)).deliveryOk, true);
+  assert.equal(h.messages.length, 5);
+});
+
 test("a full alert backlog and every default target stay inside 50 subrequests", async () => {
   const h = dataHarness();
   h.env.TARGETS = ""; h.env.TARGET_CONFIG = "{}";

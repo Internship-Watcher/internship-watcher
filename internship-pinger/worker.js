@@ -24,6 +24,8 @@ const isGhostQueue = (prefix, run) =>
 const HISTORY_MS = 24 * HOUR;
 const MAX_PAGES = 5;
 const REQUEST_LIMIT = 50;
+const NEW_ALERT_SLOTS = 2;
+const COVERAGE_CONFIRM_TICKS = 3;
 const INCOMPLETE_BUDGET = "request limit reached; coverage incomplete";
 const IN_FLIGHT = ["queued", "in_progress", "waiting", "pending", "requested"];
 const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
@@ -110,27 +112,30 @@ async function getRuns(base, target, read, now, filter, paginate, primary) {
     const query = new URLSearchParams({ branch: target.branch, per_page: paginate ? "100" : "1", ...filter, page: String(page) });
     let payload;
     try { payload = await read(`${base}/runs?${query}`, primary && page === 1); }
-    catch (e) { return { runs: result, incomplete: e.message }; }
+    catch (e) { return { runs: result, incomplete: e.message, partial: page > 1 || !primary || e.message === INCOMPLETE_BUDGET }; }
     if (!Array.isArray(payload?.workflow_runs) || payload.workflow_runs.some((r) =>
       !r || !Number.isSafeInteger(r.id) || typeof r.status !== "string" ||
       (r.status === "completed" && typeof r.conclusion !== "string"))) {
-      return { runs: result, incomplete: "malformed workflow run data" };
+      return { runs: result, incomplete: "malformed workflow run data", partial: page > 1 || !primary };
     }
     result.push(...payload.workflow_runs);
     if (!paginate || payload.workflow_runs.length < 100) return { runs: result };
-    // The caller checks older in-flight statuses separately when history stops here.
+    // Use status filters for older in-flight runs once the recent history ends.
     if (!filter.status && payload.workflow_runs.every((r) => {
       const at = timestamp(r.created_at, now); return at !== null && now - at > HISTORY_MS;
     })) return { runs: result, olderRuns: true };
   }
-  return { runs: result, incomplete: "workflow run pagination limit reached; history is incomplete" };
+  return { runs: result, incomplete: "workflow run pagination limit reached; history is incomplete", partial: true };
 }
 
 function tickBudget(env, targets, state, now) {
   // The scheduled entry point makes one Durable Object call and up to two heartbeat
-  // requests. Count the stored health read too, and reserve Discord's full send cap.
+  // requests. Count the stored health read too, and leave room for pending Discord
+  // messages and a few new ones. Delivery can use any slots left after checks.
   let remaining = REQUEST_LIMIT - 1 - (env.HEALTHCHECK_URL ? 2 : 0);
-  const deliveries = env.DISCORD_WEBHOOK_URL ? MAX_DELIVERIES : 0;
+  const pending = env.DISCORD_WEBHOOK_URL
+    ? Object.values(state.incidents).reduce((count, incident) => count + incident.outbox.length, 0) : 0;
+  const deliveries = env.DISCORD_WEBHOOK_URL ? Math.min(MAX_DELIVERIES, pending + NEW_ALERT_SLOTS) : 0;
   const dispatches = new Set(targets.filter((target) => {
     const last = state.dispatches?.[target.key];
     const interval = target.workflow === "postings.yml" ? 12 * HOUR : 0;
@@ -145,6 +150,7 @@ function tickBudget(env, targets, state, now) {
   let primaryReads = targets.reduce((count, target) => count + (target.scheduled ? 5 : 4), 0);
   const headers = githubHeaders(env);
   return {
+    get remaining() { return remaining; },
     health: () => take(deliveries + dispatches.size),
     read: (url, primary = false) => {
       if (primary) primaryReads--;
@@ -169,6 +175,7 @@ function tickBudget(env, targets, state, now) {
 async function checkTarget(target, budget, now, state) {
   const observations = [], checked = new Set();
   let monitorOk = true;
+  let coverageKey;
   const prefix = target.key;
   const add = (kind, reason, scope = `${prefix}/runs`, extra = {}) =>
     observations.push(observation(`${prefix}/${kind}`, scope, target.name, reason, extra));
@@ -190,14 +197,15 @@ async function checkTarget(target, budget, now, state) {
     enabled = workflow.state === "active";
     if (!enabled) add("disabled", `workflow is turned off in GitHub (${workflow.state})`, `${prefix}/workflow`);
   } catch (e) { monitorOk = false; add("workflow-api", `couldn't check the workflow (${githubTrouble(e.message)})`, `${prefix}/workflow-api`); }
+  const healthyDispatch = target.dispatch && enabled && monitorOk;
   try {
-    let runsComplete = true;
+    let runError, coverageGap;
     const readRuns = async (filter, paginate = false, primary = true) => {
       const group = await getRuns(base, target, budget.read, now, filter, paginate, primary);
-      if (group.incomplete && runsComplete) {
-        add("runs-api", `couldn't read all workflow runs (${githubTrouble(group.incomplete)})`, `${prefix}/runs-api`);
-        runsComplete = false;
-        monitorOk = false;
+      if (group.incomplete) {
+        const reason = `couldn't read all workflow runs (${githubTrouble(group.incomplete)})`;
+        if (group.partial) coverageGap ??= reason;
+        else runError ??= reason;
       }
       return group;
     };
@@ -245,12 +253,21 @@ async function checkTarget(target, budget, now, state) {
           recoveredAttempts.add(key);
         }
       } catch (e) {
-        monitorOk = false;
-        if (runsComplete) add("runs-api", `couldn't recheck a run attempt (${githubTrouble(e.message)})`, `${prefix}/runs-api`);
-        runsComplete = false;
+        coverageGap ??= `couldn't recheck a run attempt (${githubTrouble(e.message)})`;
       }
     }
+    const runsComplete = !runError && !coverageGap;
     if (runsComplete) checked.add(`${prefix}/runs`);
+    else {
+      const scope = `${prefix}/runs-api`;
+      if (runError) {
+        monitorOk = false;
+        add("runs-api", runError, scope);
+      } else {
+        coverageKey = scope;
+        add("runs-api", coverageGap, scope, { confirmAfterTicks: COVERAGE_CONFIRM_TICKS });
+      }
+    }
     const latest = recent[0];
     const lastRunAt = latest ? timestamp(latest.created_at, now) : null;
     // A normal queue or running interval is not a failure. Preserve the last
@@ -282,16 +299,25 @@ async function checkTarget(target, budget, now, state) {
       }
     }
     state.targetStatus ||= {};
-    state.targetStatus[prefix] = { lastRunAt, successAt, pending, overdue, runState: !monitorOk ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
+    state.targetStatus[prefix] = { lastRunAt, successAt, pending, overdue, runState: !monitorOk || !runsComplete ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
 
+    const freshnessScope = `${prefix}/freshness`;
     if (target.scheduled) {
-      if (!successfulRuns.length && runsComplete) add("freshness", "no successful run found");
-      else if (successfulRuns.length && successAt === null) add("success-timestamp", `can't tell when the last successful run finished (${noTime})`, undefined, { unknown: true });
-      else if (runsComplete && successAt !== null && now - successAt >= target.staleMs) add("freshness", `no successful run in ${formatDuration(now - successAt)}`);
+      const fresh = successAt !== null && now - successAt < target.staleMs;
+      // A fresh completion proves freshness even with missing pages. To declare a
+      // workflow stale, require the latest-success lookup or a complete history read.
+      if (fresh) checked.add(freshnessScope);
+      else if (successfulRuns.length && successAt === null) {
+        add("success-timestamp", `can't tell when the last successful run finished (${noTime})`, freshnessScope, { unknown: true });
+      } else if (!successes.incomplete || (!history.incomplete && !history.olderRuns)) {
+        checked.add(freshnessScope);
+        add("freshness", successAt === null ? "no successful run found"
+          : `no successful run in ${formatDuration(now - successAt)}`, freshnessScope);
+      }
       const scheduleAt = schedules.runs[0] ? timestamp(schedules.runs[0].created_at, now) : null;
       // The native cron is only a fallback for a healthy dispatched workflow.
       // Without dispatch, the native schedule is the primary trigger.
-      const fallback = target.dispatch && enabled && monitorOk && successAt !== null && now - successAt < target.staleMs;
+      const fallback = healthyDispatch && fresh;
       if (schedules.runs.length && scheduleAt === null) add("schedule-timestamp", `can't tell when it last ran on schedule (${noTime})`, undefined, { unknown: true });
       else if (!schedules.incomplete && (!schedules.runs.length || now - scheduleAt >= target.scheduleMinutes * MINUTE)) {
         const message = !schedules.runs.length ? "hasn't run on schedule (GitHub has none on record)"
@@ -299,7 +325,7 @@ async function checkTarget(target, budget, now, state) {
         if (fallback) console.warn(`[fallback schedule] ${target.label}: ${message}`);
         else add("schedule", message);
       }
-    }
+    } else checked.add(freshnessScope);
     for (const run of runs.values()) {
       if (isGhostQueue(prefix, run)) continue;
       const id = `${run.id}:${run.run_attempt || 1}`;
@@ -339,7 +365,7 @@ async function checkTarget(target, budget, now, state) {
   } catch (e) { monitorOk = false; add("runs-api", `couldn't read recent runs (${githubTrouble(e.message)})`, `${prefix}/runs-api`);
     state.targetStatus ||= {}; state.targetStatus[prefix] = { runState: "unknown", checkedAt: now }; }
   if (observations.some((p) => p.unknown)) monitorOk = false;
-  return { observations, checked, monitorOk };
+  return { observations, checked, monitorOk, coverageKey };
 }
 
 function isWorkdayHost(source) {
@@ -502,8 +528,12 @@ async function checkAll(event, env, state, storage) {
   const listed = healthEnabled && Object.keys(health?.sources ?? {}).length && now - scanAt < 30 * MINUTE && scanAt <= now + 5 * MINUTE;
   if (targets.length && !invalid.length) retire(state, new Set(targets.map((t) => t.key)), listed ? health.sources : null, now);
   reconcile(state, observations, checked, now);
+  const coverageGaps = results.flatMap(({ coverageKey }) => coverageKey ? [coverageKey] : []);
+  const coveragePending = monitorOk && coverageGaps.length > 0 &&
+    coverageGaps.every((key) => !state.incidents[key]?.confirmed);
   return { budget, result: { problems: observations.map((p) => p.message),
-    targets: targets.map((t) => t.label), monitorOk } };
+    targets: targets.map((t) => t.label), monitorOk: monitorOk && !coverageGaps.length,
+    ...(coveragePending ? { coveragePending } : {}) } };
 }
 
 function monitor(env) {
@@ -521,7 +551,7 @@ export async function runScheduled(event, env = {}) {
     });
     if (!response.ok) throw new Error(`Incident monitor failed (HTTP ${response.status})`);
     const result = await response.json();
-    const failure = result.monitorOk === false ? "Monitor checks failed"
+    const failure = result.monitorOk === false && !result.coveragePending ? "Monitor checks failed"
       : result.deliveryOk === false ? "Alert delivery failed" : "";
     await heartbeat(env.HEALTHCHECK_URL, failure ? "fail" : "success", failure);
     return result;
@@ -585,7 +615,7 @@ export class IncidentMonitor {
     state.result = { ...result, deliveryOk: false };
     const save = () => this.storage.put("state", state);
     await save(); // Outbox and tick replay protection are durable before any POST.
-    state.result.deliveryOk = await deliverPending(state, this.env, event.scheduledTime, save, budget.send);
+    state.result.deliveryOk = await deliverPending(state, this.env, event.scheduledTime, save, budget.send, budget.remaining);
     await save();
     return Response.json(state.result);
   }
