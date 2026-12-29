@@ -127,7 +127,7 @@ Times must be above zero. Invalid settings raise an alert.
 
 **`SOURCE_HEALTH_ENABLED`** turns the source and data checks on (`true`) or off (`false`). They are on by default when this repository's `pipeline.yml` is a target.
 
-**Request limit:** Cloudflare's free plan allows 50 requests per tick, and the Worker counts its own to stay inside it. It keeps room for starting workflows, waiting messages and two new alerts. The defaults need at least 25 GitHub requests, and a long run history uses more, so there is little room for extra targets. Each one adds at least four. If the limit cuts a check short, the Worker reports incomplete coverage instead of guessing.
+**Request limit:** Cloudflare's free plan allows 50 requests per tick, and the Worker counts its own to stay inside it. It keeps room for starting workflows, waiting messages and two new alerts. The defaults need at least 25 GitHub requests, and a long run history uses more, so there is little room for extra targets. Each one adds at least four. When a workflow has a long history, the Worker takes turns looking for older unfinished runs, so finding one can take a few ticks. If the limit cuts any other check short, the Worker reports incomplete coverage instead of guessing.
 
 ## Tests
 
