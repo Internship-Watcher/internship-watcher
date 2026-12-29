@@ -703,9 +703,9 @@ def discover(cfg):
             result = laptop["boards"].get(board) if laptop else None
             if result and result["ok"]:
                 jobs = result["jobs"]
-                SOURCE_HEALTH[url] = {"ok": True, "last_success": now,
-                                      "truncated": not jobs or result.get("truncated",
-                                          result.get("total", float("inf")) > len(jobs))}
+                truncated = (not jobs or bool(c.get("workday_facets") or c.get("workday_searches"))
+                             or result.get("truncated", result.get("total", float("inf")) > len(jobs)))
+                SOURCE_HEALTH[url] = {"ok": True, "last_success": now, "truncated": truncated}
                 if result.get("truncated") is True:
                     workday_checks.update(result.get("checks", {}))
                 return c, jobs

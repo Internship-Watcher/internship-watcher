@@ -171,6 +171,30 @@ class DetailBudgetTests(unittest.TestCase):
         self.assertNotIn('checks', data['boards'][BOARD])
         probe.assert_not_called()
 
+    def test_deadline_during_pacing_leaves_unprobed_jobs_after_the_cursor(self):
+        elapsed = 0
+        candidates = [(BOARD, JOB_ID), (BOARD, JOB_ID + '2')]
+
+        def fetch(company, blocked):
+            nonlocal elapsed
+            elapsed = 14 * 60 - 2
+            return BOARD, {'ok': True, 'error': None, 'jobs': [], 'truncated': True}, {}
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with patch.object(workday_fetch, '_fetch_board', side_effect=fetch), \
+             patch.object(workday_fetch, 'read_check_candidates_db', return_value=candidates), \
+             patch.object(workday_fetch, 'probe_job', return_value=('live', None)) as probe, \
+             patch.object(workday_fetch.time, 'monotonic', side_effect=lambda: 200 + elapsed), \
+             patch.object(workday_fetch.time, 'sleep', side_effect=sleep):
+            data = workday_fetch.collect(CFG, database_url='unused', check_path=self.path,
+                                         backoff_path=self.path.with_name('backoff.json'))
+        probe.assert_called_once_with(BOARD, JOB_ID)
+        self.assertEqual(data['boards'][BOARD]['checks'], {JOB_ID: 'live'})
+        self.assertEqual(json.loads(self.path.read_text()), {'cursor': JOB_ID})
+
     def test_bad_cursor_warns_without_probing_or_preventing_publish(self):
         config_path = self.path.with_name('config.json')
         config_path.write_text(json.dumps(CFG))

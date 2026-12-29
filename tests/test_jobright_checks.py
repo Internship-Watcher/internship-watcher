@@ -96,6 +96,42 @@ class JobrightProbeTests(unittest.TestCase):
                 self.assertTrue(any('unknown' in call.args[0] for call in log.call_args_list))
                 get.assert_not_called()
 
+    def test_deadline_is_shared_with_workday_and_results_are_published(self):
+        config_path = Mock()
+        config_path.read_text.return_value = json.dumps({'companies': [], 'jobright': {'enabled': True}})
+        for after_workday in (14 * 60, 14 * 60 - 2):
+            elapsed = 0
+            state = {'retry_at': 0, 'checked': []}
+            expected = [ID] if after_workday < 14 * 60 else []
+
+            def check_missing(*args, **kwargs):
+                nonlocal elapsed
+                elapsed = after_workday
+                return 0
+
+            def sleep(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+
+            with self.subTest(after_workday=after_workday), \
+                 patch.dict('os.environ', {'WORKDAY_DATABASE_URL': 'unused'}), \
+                 patch.object(watcher, 'CONFIG_PATH', config_path), \
+                 patch.object(workday_fetch, 'load_backoff', return_value={'blocks': 0, 'retry_at': 0}), \
+                 patch.object(workday_fetch, 'load_jobright_state', return_value=state), \
+                 patch.object(workday_fetch, 'check_missing', side_effect=check_missing), \
+                 patch.object(workday_fetch, 'read_jobright_check_candidates_db', return_value=[ID, 'jobright:cd']), \
+                 patch.object(workday_fetch, 'probe_jobright', return_value=('live', None)) as probe, \
+                 patch.object(workday_fetch, 'write_results_db') as write, \
+                 patch.object(workday_fetch, 'atomic_write'), \
+                 patch.object(workday_fetch.time, 'monotonic', side_effect=lambda: 200 + elapsed), \
+                 patch.object(workday_fetch.time, 'sleep', side_effect=sleep):
+                self.assertEqual(workday_fetch.main(['--db']), 0)
+                self.assertEqual([call.args[0] for call in probe.call_args_list], expected)
+                self.assertEqual(state['checked'], expected)
+                write.assert_called_once()
+                self.assertEqual(write.call_args.args[1].get('jobright_checks', {}),
+                                 {job_id: 'live' for job_id in expected})
+
 
 class JobrightPayloadTests(unittest.TestCase):
     def test_fetched_at_requires_a_utc_iso_datetime(self):

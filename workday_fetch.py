@@ -169,8 +169,8 @@ def probe_jobright(job_id):
     return 'unknown', None
 
 
-def check_jobright(database_url, state):
-    if time.time() < state['retry_at']:
+def check_jobright(database_url, state, *, deadline=float('inf')):
+    if time.monotonic() >= deadline or time.time() < state['retry_at']:
         return {}
     checked = state.setdefault('checked', [])
     candidates = read_jobright_check_candidates_db(database_url, checked)
@@ -181,7 +181,11 @@ def check_jobright(database_url, state):
         return {}
     checks = {}
     for job_id in candidates:
+        if time.monotonic() >= deadline:
+            break
         time.sleep(DETAIL_DELAY)
+        if time.monotonic() >= deadline:
+            break
         status, retry = probe_jobright(job_id)
         checks[job_id] = status
         if retry is not None:
@@ -192,9 +196,9 @@ def check_jobright(database_url, state):
     return checks
 
 
-def check_missing(boards, database_url, check_path, dry_run, blocked):
+def check_missing(boards, database_url, check_path, dry_run, blocked, *, deadline=float('inf')):
     capped = [board for board, result in boards.items() if result['ok'] and result['truncated']]
-    if not capped or blocked.is_set():
+    if not capped or blocked.is_set() or time.monotonic() >= deadline:
         return 0
     cursor = load_workday_cursor(check_path)
     if cursor is None:
@@ -211,7 +215,11 @@ def check_missing(boards, database_url, check_path, dry_run, blocked):
     for board, job_id in candidates[:MAX_DETAIL_CHECKS]:
         if board not in capped or job_id in seen:
             continue
+        if time.monotonic() >= deadline:
+            break
         time.sleep(DETAIL_DELAY)  # serial probes, including a gap after board fetching
+        if time.monotonic() >= deadline:
+            break
         status, retry = probe_job(board, job_id)
         boards[board].setdefault('checks', {})[job_id] = status
         cursor = job_id
@@ -233,6 +241,7 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
     """Fetch every Workday board. Different companies run on up to `workers`
     threads (each board still pages sequentially with a 1s gap); use 1 to keep
     the laptop quiet, for example while gaming."""
+    detail_deadline = time.monotonic() + 14 * 60  # reserve time to publish before the laptop task limit
     companies = [c for c in config['companies'] if c['ats'] == 'workday']
     state = load_backoff(backoff_path)
     if time.time() < state['retry_at']:
@@ -251,7 +260,9 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
             board, result, record = future.result()
             results[board] = (result, record)
     boards = {company_board(c): results[company_board(c)][0] for c in companies}
-    detail_retry = check_missing(boards, database_url, check_path, dry_run, blocked) if database_url else 0
+    detail_retry = 0
+    if database_url:
+        detail_retry = check_missing(boards, database_url, check_path, dry_run, blocked, deadline=detail_deadline)
     if blocked.is_set():
         retry_after = max((record.get('retry_at', 0) for _, record in results.values()), default=0)
         blocks = state['blocks'] + 1
@@ -264,7 +275,7 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
         atomic_write(backoff_path, {'blocks': 0, 'retry_at': 0})
     data = {'schema': 1, 'fetched_at': fetched_at, 'boards': boards}
     if database_url and jobright_state is not None and config.get('jobright', {}).get('enabled'):
-        checks = check_jobright(database_url, jobright_state)
+        checks = check_jobright(database_url, jobright_state, deadline=detail_deadline)
         if checks:
             data['jobright_checks'] = checks
     validate_results(data, [company_board(c) for c in companies])

@@ -196,6 +196,16 @@ class WorkdayPageCapTests(unittest.TestCase):
         self.assertTrue(record['ok'])
         self.assertEqual(len(found.boards[f'workday:{BOARD}']), 1)
 
+    def test_narrowed_board_ignores_complete_flag_from_older_laptop(self):
+        job = {'id': f'workday:{BOARD}:/job/A/0', 'title': 'Intern', 'location': '',
+               'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/0'}
+        data = {'schema': 1, 'fetched_at': datetime.now(timezone.utc).isoformat(),
+                'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [job], 'truncated': False}}}
+        cfg = {**CFG, 'companies': [{**COMPANY, 'workday_searches': [{'search_text': 'internship'}]}]}
+        with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', return_value=data):
+            watcher.discover(cfg)
+        self.assertTrue(watcher.SOURCE_HEALTH[watcher.board_url('workday', BOARD)]['truncated'])
+
     def test_complete_run_after_capped_run_closes_missing_jobs(self):
         postings = [{'externalPath': f'/job/A/{i}', 'title': 'Intern', 'locationsText': 'USA'}
                     for i in range(41)]
