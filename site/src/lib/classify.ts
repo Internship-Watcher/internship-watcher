@@ -7,9 +7,6 @@ export const CATEGORIES = ["SWE", "ML / AI", "Data", "Quant", "Hardware", "Embed
 export type Category = (typeof CATEGORIES)[number];
 
 const GRAD_TITLE = /\b(ph\.?d|doctoral|master'?s|m\.?s\.?|mba|graduate (student|intern))\b/i;
-// The same rule for PostgREST `imatch` (Postgres ARE). [[:<:]] and [[:>:]] are word boundaries;
-// [.] avoids backslashes, which would need escaping in query strings.
-export const GRAD_TITLE_SQL = "[[:<:]](ph[.]?d|doctoral|master'?s|m[.]?s|mba|graduate (student|intern))[[:>:]]";
 
 export function inferLevel(title: string): Level {
   return GRAD_TITLE.test(title) ? "grad" : "bs";
@@ -67,7 +64,7 @@ export function ageLabel(firstSeen: string | number, now: number) {
   return `${Math.floor(elapsed / DAY)}d`;
 }
 
-export const TIME_GROUPS = ["Last hour", "Earlier today", "Yesterday", "This week", "Older"] as const;
+const TIME_GROUPS = ["Last hour", "Earlier today", "Yesterday", "This week", "Older"] as const;
 export type TimeGroup = (typeof TIME_GROUPS)[number];
 
 function dayNumber(time: number, timeZone: string) {

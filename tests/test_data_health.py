@@ -103,7 +103,7 @@ class PipelineDataSummaryTests(unittest.TestCase):
     def run_pipeline(self, previous, summary):
         cfg = {"companies": [], "simplify": {"enabled": False}, "jobright": {"enabled": False}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
-             patch.object(pipeline.watcher, "validate_config"), \
+             patch.object(pipeline, "validate_config"), \
              patch.object(pipeline.watcher, "discover", return_value=[]), \
              patch.dict(pipeline.watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(pipeline.state_db, "load_health", return_value=previous), \

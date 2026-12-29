@@ -157,7 +157,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
         scans[1].feed_present_ids = {"simplify": {"simplify:filtered"}}
         cfg = {"companies": [], "simplify": {"enabled": True}, "jobright": {"missing_grace_days": 21}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
-             patch.object(watcher, "validate_config"), \
+             patch.object(pipeline, "validate_config"), \
              patch.object(watcher, "discover", side_effect=scans), \
              patch.object(pipeline.state_db, "load_health", return_value={}), \
              patch.object(pipeline.state_db, "save_health"), \
@@ -522,7 +522,7 @@ class FeedSnapshotTests(unittest.TestCase):
         scan.workday_checked_at = 1
         calls = MagicMock()
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
-             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.object(pipeline, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
              patch.object(pipeline.state_db, "load_health", return_value={}), patch.object(pipeline.state_db, "save_health"), \
              patch.object(pipeline.db, "sync_default_top_companies", calls.companies), \
              patch.object(pipeline.db, "connect", calls.transaction), \

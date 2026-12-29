@@ -16,6 +16,7 @@ import state_db
 import shortlinks
 import watcher
 import workday_results
+from project_config import validate_config
 from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
                            open_jobs_history, source_job_counts)
 
@@ -94,7 +95,7 @@ def publish_monitor_health(health):
 
 def main():
     cfg = json.loads(CONFIG_PATH.read_text())
-    watcher.validate_config(cfg)
+    validate_config(cfg)
 
     if cfg.get("workday_source") == "laptop":
         # Workday is fetched by the laptop (GitHub runners are blocked) and read from Supabase.
@@ -240,8 +241,6 @@ def main():
         now=now,
         matching_jobs=len(all_jobs),
         new_jobs=len(new_ids),
-        pending_deliveries=0,
-        sync_error=None,
     )
     source_records = {
         # skipped/last_attempt/retry_at keep the Workday hourly throttle and block cooldown working.

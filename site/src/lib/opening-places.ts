@@ -3,7 +3,7 @@ import { STATES } from "./feed.ts";
 const ALIASES: Record<string, string> = { sf: "San Francisco, CA", nyc: "New York, NY" };
 
 /** "SF", "San Francisco, California" and "San Francisco, CA, United States" are one place. */
-export function placeName(location: string) {
+function placeName(location: string) {
   const parts = location.split(",").map(part => part.trim()).filter(Boolean);
   if (parts.length > 1 && /^(united states( of america)?|usa|u\.s\.a?\.?|us)$/i.test(parts.at(-1)!)) parts.pop();
   const last = parts.length - 1;

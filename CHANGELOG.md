@@ -43,6 +43,10 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - The two public feed endpoints reject oversized requests. A filter repeated in the URL gives the same results everywhere.
 - Alert Worker: runs stuck waiting for over a day are found, a failed run without a finish time stops sending reminders after a later success, and each check stays within Cloudflare's 50 requests. A short gap in GitHub's run history no longer alerts; three in a row do.
 
+### Removed
+
+- The old Discord and email bot code, its tests and its settings (`python watcher.py`, `site_export.py`, `smtp_host`, `smtp_port`, `max_discord_per_run`, `site_export_days`, `follow_up_days`, `profiles`). The bot runs from its own repository, and the pipeline never used this copy. `alert_channels` stays because its role words filter company boards.
+
 ## [1.2.0] - 2026-12-28
 
 Rollout: between pipeline runs, apply migrations `20261218000100_jobright_check_candidates.sql`, `20261219000000_smartrecruiters_board_source.sql` and `20261228000100_smartrecruiters_identities.sql`, in that order, before this reaches `main`. Remove `source-doctor.yml` from the alert Worker's live `TARGETS` before the merge, and deploy the Worker after the first pipeline run. No new secret.

@@ -173,8 +173,6 @@ class WorkdayTests(unittest.TestCase):
         with patch.dict(watcher.ATS_FETCHERS, {'workday': Mock(side_effect=ValueError('bad data'))}):
             self.assertEqual(watcher.discover(cfg), [])
         self.assertFalse(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['ok'])
-        self.assertNotIn('workday:' + BOARD, watcher.seeded_boards({}, set(), {}, [company]))
-        self.assertIn('workday:' + BOARD, watcher.seeded_boards({}, set(), {board_url('workday', BOARD): {}}, [company]))
 
     def test_config_and_verifier(self):
         company = {'name': 'NVIDIA', 'ats': 'workday', 'tenant': 'nvidia', 'site': 'NVIDIAExternalCareerSite', 'host': 'wd5'}
