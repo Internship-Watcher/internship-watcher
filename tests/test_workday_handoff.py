@@ -1,17 +1,20 @@
+import base64
 import json
 import tempfile
 import threading
 import unittest
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import watcher
 import workday_fetch
 from job_feeds import board_url
 from source_health import (LAPTOP_RESULTS_ALERT_AFTER, build_health,
                            health_exit_code)
-from workday_results import check_fresh, validate_results
+from workday_results import (MAX_RESULTS_BYTES, check_fresh, read_results_db,
+                             validate_results, write_results_db)
 
 BOARD = 'nvidia/NVIDIAExternalCareerSite/wd5'
 COMPANY = {'name': 'NVIDIA', 'ats': 'workday', 'tenant': 'nvidia', 'site': 'NVIDIAExternalCareerSite', 'host': 'wd5'}
@@ -22,6 +25,61 @@ def sample(now=None) -> dict:
     return {'schema': 1, 'fetched_at': (now or datetime.now(timezone.utc)).isoformat(), 'boards': {
         BOARD: {'ok': True, 'error': None, 'jobs': [{'id': f'workday:{BOARD}:/job/A/B', 'title': 'Intern', 'location': '',
           'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/B', 'posted_date': None}]}}}
+
+
+class ResultsStorageTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime.now(timezone.utc)
+        self.conn = MagicMock()
+        self.conn.__enter__.return_value = self.conn
+        db_patch = patch('workday_results._connect', return_value=self.conn)
+        db_patch.start()
+        self.addCleanup(db_patch.stop)
+
+    def read(self, data):
+        self.conn.execute.return_value.fetchone.return_value = (data,)
+        return read_results_db('unused', [BOARD], self.now)
+
+    def test_writes_compressed_and_reads_both_formats(self):
+        data = sample(self.now)
+        self.assertEqual(self.read(data), data)
+        self.conn.execute.return_value.rowcount = 1
+        write_results_db('unused', data)
+        stored = self.conn.execute.call_args.args[1]['data'].obj
+        self.assertNotIn('boards', stored)
+        self.assertEqual(self.read(stored), data)
+
+    def test_compressed_data_still_validates_schema_and_freshness(self):
+        for data, error in (({'schema': 1}, 'Invalid results envelope'),
+                            (sample(self.now - timedelta(hours=3)), 'Stale results')):
+            packed = zlib.compress(json.dumps(data).encode())
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                self.read({'zlib_b64': base64.b64encode(packed).decode()})
+
+    def test_text_postgres_cannot_store_is_rejected_on_write_and_read(self):
+        # jsonb refused these before compression hid them from the database.
+        for bad in ('Austin\ud800', 'Austin\x00'):
+            data = sample(self.now) | {'note': [{'location': bad}]}
+            with self.subTest(bad=ascii(bad)):
+                self.conn.execute.reset_mock()
+                with self.assertRaisesRegex(ValueError, 'text'):
+                    write_results_db('unused', data)
+                self.conn.execute.assert_not_called()
+                packed = base64.b64encode(zlib.compress(json.dumps(data).encode())).decode()
+                with self.assertRaisesRegex(ValueError, 'text'):
+                    self.read({'zlib_b64': packed})
+
+    def test_rejects_bomb_truncation_bad_base64_and_trailing_data(self):
+        packed = zlib.compress(json.dumps(sample(self.now)).encode())
+        invalid = {
+            'too large': base64.b64encode(zlib.compress(b' ' * (MAX_RESULTS_BYTES + 1))).decode(),
+            'truncated': base64.b64encode(packed[:-1]).decode(),
+            'base64': '!!!!',
+            'trailing': base64.b64encode(packed + b'extra').decode(),
+        }
+        for error, payload in invalid.items():
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                self.read({'zlib_b64': payload})
 
 
 class HandoffTests(unittest.TestCase):

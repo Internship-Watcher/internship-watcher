@@ -62,8 +62,12 @@ vanshb03 posts `go.vansh.nyc` links. The pipeline looks up where each one goes, 
 
 - **Limits:** 40 requests per run, half a second apart, within 60 seconds. New jobs go first, then older ones the website still shows.
 - **Failures:** retried after 24 hours. A 429 pauses all lookups for 1 to 24 hours.
-- **Storage:** found links are kept for good in `state_docs` under `vansh_shortlinks`. If an existing short link is ever pointed somewhere else, its entry has to be removed by hand.
+- **Storage:** found links are kept for good, compressed, in `state_docs` under `vansh_shortlinks`. If an existing short link is ever pointed somewhere else, its entry has to be removed by hand.
 - **Unresolved links:** the job keeps its short link, and duplicates are matched by company, title, location and season instead.
+
+### Download limit
+
+Supabase's free plan allows 5 GB of downloads a month, and the pipeline runs about 4,300 times a month. Data sent to the database doesn't count; data read from it does. So a pipeline step must not read a whole table or a large document every run: compare in the database and return only the rows or counts needed.
 
 ## Setup
 
