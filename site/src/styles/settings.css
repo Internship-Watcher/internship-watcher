@@ -52,7 +52,7 @@
 
 .st-save-status {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 15px;
   color: var(--muted);
   min-height: 18px;
   white-space: nowrap;
@@ -243,7 +243,7 @@
   background: var(--tag-bg);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 15px;
   max-width: 100%;
 }
 
@@ -379,7 +379,7 @@
 
 .st-preset-name {
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 16px;
   color: var(--text);
   cursor: pointer;
 }
@@ -394,7 +394,7 @@
 
 .st-count {
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 16px;
   color: var(--muted);
 }
 

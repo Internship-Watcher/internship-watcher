@@ -6,7 +6,7 @@
 .ops-page h3 { font-size: 16px; margin: 0; font-weight: 600; }
 .ops-page p { margin: 5px 0; }
 .ops-page small { color: var(--muted); font-size: 14px; }
-.ops-badge { border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font: 13px var(--font-mono); color: var(--muted); white-space: nowrap; }
+.ops-badge { border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font: 14px var(--font-mono); color: var(--muted); white-space: nowrap; }
 .ops-head, .ops-section-head, .ops-card-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .ops-head { margin-bottom: 28px; }
 .ops-section-head { margin: 32px 0 16px; }
@@ -59,7 +59,7 @@
 .ops-rank li { margin: 18px 0 0; }
 .ops-rank-line { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
 .ops-rank-line span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ops-rank-line span:last-child { font-family: var(--font-mono); font-size: 14px; color: var(--muted); }
+.ops-rank-line span:last-child { font-family: var(--font-mono); font-size: 15px; color: var(--muted); }
 .ops-track { height: 4px; background: var(--raised); border-radius: 3px; margin-top: 9px; overflow: hidden; }
 .ops-track i { display: block; width: var(--width); height: 100%; background: var(--accent); opacity: .75; border-radius: 3px; }
 .ops-empty { color: var(--muted); font-size: 15px; margin: 18px 0 0; }

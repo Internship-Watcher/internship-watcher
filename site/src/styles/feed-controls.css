@@ -13,7 +13,7 @@
   border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
-  font: 13px/1.2 var(--font-mono);
+  font: 14px/1.2 var(--font-mono);
   opacity: 0;
   pointer-events: none;
   transition: opacity .14s ease;

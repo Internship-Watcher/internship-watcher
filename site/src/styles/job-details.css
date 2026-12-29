@@ -60,7 +60,7 @@ html:has(.job-details[open]) { overflow: hidden; scrollbar-gutter: stable; }
 .openings li + li { border-top: 1px solid var(--border); }
 .opening-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .opening-head span { min-width: 0; font-size: 16px; font-weight: 500; }
-.opening-head time { flex: none; font-family: var(--font-mono); font-size: 14px; color: var(--muted); }
+.opening-head time { flex: none; font-family: var(--font-mono); font-size: 15px; color: var(--muted); }
 .openings .opening-more { padding: 0; }
 .opening-more .link-btn { width: 100%; min-height: 44px; font-size: 15.5px; }
 .openings .detail-actions { flex-wrap: wrap; gap: 8px; }

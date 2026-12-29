@@ -2,7 +2,7 @@
 .tr-heading { display: flex; align-items: center; margin: 2px 0 18px; }
 .tr-title-line { display: flex; align-items: baseline; gap: 10px; }
 .tr-title-line h1 { margin: 0; font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -.02em; }
-.tr-row-count { color: var(--muted); font-size: 15px; }
+.tr-row-count { color: var(--muted); font-size: 16px; }
 .tr-toolbar { flex-wrap: wrap; display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
 .tr-filters { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
 .tr-filters .chip { height: 40px; padding: 0 10px; font-size: 15px; }
@@ -23,14 +23,14 @@
 .tr-table th:nth-child(2) { width: 15%; }
 .tr-table th:nth-child(3) { width: 12%; }
 .tr-table th:nth-child(4), .tr-table th:nth-child(5) { width: 12%; }
-.tr-table th:nth-child(6) { width: 8%; }
-.tr-table th:nth-child(7) { width: 12%; }
+.tr-table th:nth-child(6) { width: 9%; }
+.tr-table th:nth-child(7) { width: 11%; }
 .tr-table th:nth-child(8) { width: 8%; }
 .tr-table th:nth-child(9) { width: 9%; }
 .tr-table th .tr-sort { text-align: left; white-space: normal; }
 .tr-table td.tr-applied, .tr-table td.tr-follow { padding-left: 5px; padding-right: 5px; }
 .tr-date-edit { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-width: 0; }
-.tr-date-input.input { width: 100%; height: 40px; padding: 0 6px; border-radius: 6px; font-size: 14px; color: inherit; }
+.tr-date-input.input { width: 100%; height: 40px; padding: 0 6px; border-radius: 6px; font-size: 15px; color: inherit; }
 .tr-date-input.is-empty:not(:focus) { color: var(--muted); opacity: .65; }
 .tr-date-clear.link-btn { font-size: 13px; }
 .tr-date-clear[aria-disabled="true"] { opacity: .45; cursor: default; }
@@ -55,8 +55,8 @@
 .tr-status-interviewing { border-color: var(--border); background: var(--raised); color: var(--text); }
 .tr-status-offer { border-color: var(--ok); color: var(--ok); }
 .tr-status-rejected, .tr-status-withdrawn { border-color: color-mix(in srgb, var(--bad) 60%, transparent); color: var(--bad); opacity: .82; }
-.tr-date { color: var(--muted); font-size: 14px !important; white-space: nowrap; }
-.tr-date time { font-size: 14px; }
+.tr-date { color: var(--muted); font-size: 15px !important; white-space: nowrap; }
+.tr-date time { font-size: 15px; }
 .tr-overdue { color: var(--accent-text) !important; }
 .tr-notes { min-width: 0; }
 .tr-note-wrap { position: relative; }
@@ -65,7 +65,7 @@
 .tr-saved { position: absolute; top: 100%; right: 3px; z-index: 1; color: var(--ok); font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
 .tr-saved.is-visible { opacity: 1; }
 .tr-history { position: relative; display: inline-flex; }
-.tr-history-button { min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-family: var(--font-mono); font-size: 13px; white-space: nowrap; }
+.tr-history-button { min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-family: var(--font-mono); font-size: 14px; white-space: nowrap; }
 .tr-history-button:hover, .tr-history-button[aria-expanded="true"] { color: var(--accent-text); }
 .tr-history-panel { position: absolute; z-index: 20; top: calc(100% + 5px); right: 0; width: 220px; max-height: 240px; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .tr-history-item { display: flex; justify-content: space-between; gap: 12px; padding: 7px 8px; border-bottom: 1px solid var(--border); font-size: 14px; }
@@ -108,11 +108,12 @@
 }
 
 /* Nine columns with two date inputs need a wide screen; below it each row is a card. */
-@media (max-width: 1199px) {
+@media (max-width: 1359px) {
   .tr-table-wrap { border: 0; border-radius: 0; background: transparent; }
-  .tr-table, .tr-table tbody { display: block; width: 100%; }
+  .tr-table { display: block; width: 100%; }
+  .tr-table tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; }
   .tr-table thead { display: none; }
-  .tr-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: "company role" "status status" "applied follow" "activity activity" "notes notes" "history history" "remove remove"; gap: 8px 10px; margin-bottom: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+  .tr-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: "company role" "status status" "applied follow" "activity activity" "notes notes" "history history" "remove remove"; gap: 8px 10px; align-content: start; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
   .tr-table tbody tr:last-child { border-bottom: 1px solid var(--border); }
   .tr-table tbody tr:hover { background: var(--panel); }
   .tr-table td, .tr-table td:first-child { display: flex; align-items: center; min-width: 0; padding: 0; border: 0; font-size: 15px; }
@@ -131,8 +132,8 @@
   .tr-follow { grid-area: follow; }
   .tr-activity { grid-area: activity; }
   .tr-date::before { content: attr(data-label); }
-  .tr-date time { font-size: 14px; }
-  .tr-date-input.input { height: 44px; padding: 0 8px; font-size: 15px; }
+  .tr-date time { font-size: 15px; }
+  .tr-date-input.input { height: 44px; padding: 0 8px; font-size: 16px; }
   .tr-date-clear.link-btn { align-self: flex-end; min-height: 32px; font-size: 14px; }
   .tr-table td.tr-remove-cell { grid-area: remove; justify-content: flex-end; }
   .tr-remove-cell .btn { height: 44px; padding: 0 12px; font-size: 15px; }

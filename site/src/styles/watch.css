@@ -1,5 +1,5 @@
 /* Saved search watch: Latest toggle row, floating new-matches banner, header indicator. */
-.watch-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font-size: 14.5px; }
+.watch-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font-size: 13.5px; }
 .watch-row .chip { height: 32px; }
 .watch-row .link-btn { min-height: 32px; }
 .watch-error { color: var(--bad); }
