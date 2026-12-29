@@ -170,7 +170,8 @@ do not dispatch again or count as confirmation. Each confirmed incident sends an
 initial alert, a reminder after each **hour since successful delivery**, and
 **one Resolved message after two healthy observations at least 10 minutes apart**.
 Unknown observations do not count as recovery. Run-failure recovery requires a
-later success; historical run tombstones remain for 7 days.
+later success; historical run tombstones remain for 7 days. A workflow taken off `TARGETS`,
+or a board missing from health reports for 30 minutes, closes quietly with no all-clear.
 
 Outbox events persist **before** Discord delivery. Missing webhook, HTTP errors
 and timeouts never mark an event sent. Retry occurs on the next distinct cron

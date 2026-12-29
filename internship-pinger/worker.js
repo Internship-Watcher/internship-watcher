@@ -1,4 +1,4 @@
-import { emptyState, reconcile, deliverPending, MINUTE } from "./monitor.js";
+import { emptyState, reconcile, retire, deliverPending, MINUTE } from "./monitor.js";
 import { heartbeat } from "./heartbeat.js";
 import { ALERT_NAMES, JOB_SOURCE_NAMES, discordTime, displayName, formatDuration, githubTrouble,
   quietSourceName, runOutcome } from "./alert-text.js";
@@ -419,6 +419,9 @@ async function checkAll(event, env, state, health) {
     for (const scope of result.checked) checked.add(scope);
     monitorOk &&= result.monitorOk;
   }
+  const scanAt = health?.last_completed_scan * 1000;
+  const listed = healthEnabled && Object.keys(health?.sources ?? {}).length && now - scanAt < 30 * MINUTE && scanAt <= now + 5 * MINUTE;
+  if (targets.length && !invalid.length) retire(state, new Set(targets.map((t) => t.key)), listed ? health.sources : null, now);
   reconcile(state, observations, checked, now);
   return { problems: observations.map((p) => p.message), targets: targets.map((t) => t.label), monitorOk };
 }
