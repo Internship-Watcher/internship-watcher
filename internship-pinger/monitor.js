@@ -79,6 +79,20 @@ export function reconcile(state, observations, checked, now) {
   }
 }
 
+// A removed workflow or board can never be seen recovering, so its open incident would
+// remind forever. Drop it quietly: removal is not recovery. Boards get 30 minutes, in
+// case one report is incomplete. `sources` is null when the report is stale or empty.
+export function retire(state, targetKeys, sources, now) {
+  for (const [key, incident] of Object.entries(state.incidents)) {
+    const target = /^[^/]+\/[^/:]+:[^/]+(?=\/)/.exec(key)?.[0];
+    if (target && !targetKeys.has(target)) { delete state.incidents[key]; continue; }
+    const source = /^(?:quiet-)?source\/(.+)$/s.exec(key)?.[1];
+    if (!source || !sources) continue;
+    if (Object.hasOwn(sources, source)) delete incident.missingSince;
+    else if (now - (incident.missingSince ??= now) >= 30 * MINUTE) delete state.incidents[key];
+  }
+}
+
 function enqueue(incident, key, kind, now) {
   const id = `${key}:${incident.firstSeen}:${++incident.sequence}`;
   const entry = { id, kind, message: incident.message, createdAt: now };

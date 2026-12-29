@@ -1212,3 +1212,40 @@ test("queued reminders are sent oldest first, so none is skipped forever", async
   assert.match(h.messages[0], /board 19 failing/);
   assert.ok(!h.messages.some((m) => /board 0 failing/.test(m)));
 });
+
+test("a removed board or workflow stops alerting without a false all-clear", async () => {
+  const h = dataHarness();
+  const open = (scope, message) => ({ scope, message, firstSeen: BASE - 180 * MIN, confirmed: true, healthySince: null,
+    lastSent: BASE - 50 * MIN, sequence: 1, outbox: [] });
+  const gone = ["source/https://gone.test/jobs", "quiet-source/https://gone.test/jobs", "a/b:source-doctor.yml/workflow-api"];
+  const kept = ["source/https://kept.test/jobs", "data/new-jobs"];
+  h.data.set("state", { lastTick: null, result: null, incidents: Object.fromEntries([...gone, ...kept].map((key) => [key, open("none", key)])) });
+  h.restart();
+  const down = { ok: false, failing_since: (BASE - 9 * HOURS) / 1000 };
+  // An empty or stale report says nothing about which boards are configured.
+  await healthData(h, GOOD_DATA, BASE, {});
+  await h.tick();
+  for (const minutes of [10, 20, 30, 40, 50]) {
+    h.fresh(minutes);
+    await healthData(h, GOOD_DATA, BASE + minutes * MIN, { "https://kept.test/jobs": down });
+    await h.tick(minutes);
+  }
+  const { incidents } = h.data.get("state");
+  for (const key of gone) assert.equal(incidents[key], undefined, key);
+  assert.ok(incidents[kept[0]]);
+  assert.ok(!h.messages.some((m) => m.includes("Resolved") && /gone|source-doctor/.test(m)));
+  assert.ok(h.messages.filter((m) => m.includes("gone.test")).length <= 2, h.messages.join("\n"));
+  assert.ok(!h.messages.some((m) => m.includes("source-doctor")));
+});
+
+test("a board missing from one report keeps its incident", async () => {
+  const h = dataHarness();
+  const key = "source/https://kept.test/jobs";
+  const down = { ok: false, failing_since: (BASE - 9 * HOURS) / 1000 };
+  await healthData(h, GOOD_DATA, BASE, { "https://kept.test/jobs": down }); await h.tick();
+  h.fresh(10); await healthData(h, GOOD_DATA, BASE + 10 * MIN, { "https://kept.test/jobs": down }); await h.tick(10);
+  h.fresh(20); await healthData(h, GOOD_DATA, BASE + 20 * MIN, { board: { ok: true } }); await h.tick(20);
+  h.fresh(30); await healthData(h, GOOD_DATA, BASE + 30 * MIN, { "https://kept.test/jobs": down }); await h.tick(30);
+  assert.equal(h.data.get("state").incidents[key].confirmed, true);
+  assert.equal(h.messages.filter((m) => m.includes("kept.test")).length, 1);
+});
