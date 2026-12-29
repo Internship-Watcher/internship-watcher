@@ -166,9 +166,10 @@ def company_matches(company: str, keywords) -> bool:
 
 
 # "City, ST" with a US state code (no overlap with Canadian provinces), "City, State",
-# or an explicit USA mention. The (?=\W|$) stops ", IN" from matching ", India".
+# an explicit USA mention, or the city names SimplifyJobs shortens to "NYC" and "SF".
+# The (?=\W|$) stops ", IN" from matching ", India".
 _US_HINT = re.compile(
-    r"\b(?:usa|u\.s\.|united states|new mexico)\b|,\s*(?:"
+    r"\b(?:usa|u\.s\.|united states|new mexico|nyc|sf)\b|,\s*(?:"
     r"AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|"
     r"MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|"
     r"WA|WV|WI|WY|DC|"

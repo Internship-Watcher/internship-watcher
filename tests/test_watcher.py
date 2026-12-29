@@ -490,6 +490,12 @@ class LocationTrimTests(unittest.TestCase):
             with self.subTest(location=location):
                 self.assertFalse(watcher.location_excluded(location, self.cfg['exclude_locations']))
 
+    def test_us_city_abbreviations_keep_mixed_locations(self):
+        for location in ('London, UK, NYC', 'Dubai - United Arab Emirates, NYC', 'SF, Munich, Germany',
+                         'London, UK, Remote in India, SF, Jaipur, Rajasthan, India'):
+            with self.subTest(location=location):
+                self.assertFalse(watcher.location_excluded(location, self.cfg['exclude_locations']))
+
     def test_state_name_must_follow_a_comma(self):
         self.assertTrue(watcher.location_excluded('Tijuana, Baja California, Mexico', self.cfg['exclude_locations']))
 
