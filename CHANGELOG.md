@@ -33,7 +33,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - A malformed listing or status is skipped and reported instead of crashing a run or reopening a closed job, and the rest of that list still loads.
 - An incomplete Jobright list is reported as degraded instead of healthy.
 - Closing: a Workday job that returns quickly no longer closes on its old timer, and an older observation can't undo a newer closing. Laptop closings use the scan's time, so a newer scan can always reopen a job.
-- Workday listings that answer with the error code `HTTP_404` now close. One failed search, one overlong title or a slow board no longer costs the laptop's whole result, and a job found removed is checked again first until the pipeline has closed it.
+- Workday listings that answer with the error code `HTTP_404` now close. One failed search, one overlong title or a slow board no longer costs the laptop's whole result, and a job found removed is checked again, using up to half of each run's checks, until the pipeline has closed it.
 - Remote SmartRecruiters jobs keep their country, so `exclude_locations` applies to them.
 - Titles such as "Software Intern Summer 2026" and "2026 Summer Software Intern" are now read the same way.
 - Pay details and short links cover every open job the site shows, not only those first seen in the last 45 days.
