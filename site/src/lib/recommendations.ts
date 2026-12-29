@@ -80,9 +80,10 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
   const savedCategories = savedCategorySet(profile);
 
   const scored: Scored[] = [];
+  const isTracked = (job: Candidate) => profile.tracked.has(job.identity)
+    || job.member_identities.some(identity => profile.tracked.has(identity));
   for (const job of candidates) {
-    if (profile.tracked.has(job.identity) || job.member_identities.some(identity => profile.tracked.has(identity))
-        || profile.dismissed?.has(job.identity)) continue;
+    if (isTracked(job) || profile.dismissed?.has(job.identity)) continue;
     const role = groups?.get(roleId(job));
     if (role && profile.dismissed?.has(role.roleId)) continue;
     const title = job.title ?? "";
@@ -129,6 +130,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
 
   scored.sort((a, b) => b.score - a.score || Number(b.similar) - Number(a.similar) || b.time - a.time || (a.job.id < b.job.id ? -1 : a.job.id > b.job.id ? 1 : 0));
 
+  const fits = new Set(scored.map(({ job }) => job));
   const seen = new Set<string>();
   const picked: PickedRole[] = [];
   for (const { job, role, reasons } of scored) {
@@ -136,7 +138,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
     if (seen.has(key) || seen.has(job.id)) continue;
     seen.add(key);
     seen.add(job.id);
-    picked.push({ job, reasons });
+    picked.push({ job, reasons, openings: role?.openings.filter(opening => fits.has(opening) || isTracked(opening)) });
     if (picked.length === LIMIT) break;
   }
   return picked;

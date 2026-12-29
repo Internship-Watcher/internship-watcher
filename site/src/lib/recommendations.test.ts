@@ -186,3 +186,21 @@ test("For You fills its shortlist with distinct roles and ranks repeats by the o
   const roles = rankRecommendations(candidates, p, now, groups);
   assert.deepEqual(roles.map(({ job }) => job.company), ["Other", "Acme"]);
 });
+
+test("a For You role opens only the openings that fit, plus ones already tracked", () => {
+  const opening = (id: string, first_seen: string, terms: string[]) => candidate({ id, identity: id, first_seen, terms });
+  const candidates = [
+    opening("dismissed", "2026-12-10T00:00:00Z", ["Summer 2027"]),
+    opening("fall", "2026-12-09T00:00:00Z", ["Fall 2027"]),
+    opening("saved", "2026-12-08T00:00:00Z", ["Summer 2027"]),
+    opening("summer", "2026-12-07T00:00:00Z", ["Summer 2027"]),
+  ];
+  const p = profile({
+    preferences: preferences({ roles: ["software"], terms: ["Summer 2027"] }),
+    dismissed: new Set(["dismissed"]), tracked: new Set(["saved"]),
+  });
+  const { jobs } = selectFeed(candidates, DEFAULT_FILTERS, { now, lastVisit: null, topCompanies: [] });
+  const [role] = rankRecommendations(candidates, p, now, new Map(jobs.map(group => [group.roleId, group])));
+  assert.equal(role.job.id, "summer");
+  assert.deepEqual(role.openings?.map(({ id }) => id), ["saved", "summer"]);
+});

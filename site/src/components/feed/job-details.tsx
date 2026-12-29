@@ -69,10 +69,10 @@ type OpeningsProps = Pick<Props, "row" | "now" | "actions" | "openingError" | "i
 };
 
 // Repeats in one place are usually the same posting, so only the newest shows until asked,
-// plus any the reader had already saved or applied to.
+// plus the one this row stands for and any the reader had already saved or applied to.
 function Openings({ row, now, titleId, places, actions, openingError, isTracked }: OpeningsProps) {
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [tracked] = useState(() => new Set(row.openings.filter(isTracked).map(opening => opening.id)));
+  const [kept] = useState(() => new Set([row.id, ...row.openings.filter(isTracked).map(opening => opening.id)]));
 
   // The button goes away, so move focus to the first opening it revealed.
   function expand(button: HTMLButtonElement, location: string) {
@@ -87,7 +87,7 @@ function Openings({ row, now, titleId, places, actions, openingError, isTracked 
     <ul>
       {places.flatMap(({ location, openings }) => {
         const shown = expanded.includes(location) ? openings
-          : openings.filter((opening, index) => index === 0 || tracked.has(opening.id));
+          : openings.filter((opening, index) => index === 0 || kept.has(opening.id));
         const items = shown.map(opening => {
           const link = postingUrl(opening.url);
           const error = openingError(opening);
