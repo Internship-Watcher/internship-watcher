@@ -58,7 +58,8 @@ export function writeTracking(db: SupabaseClient<Database>, userId: string, jobI
   saved: boolean, next: "saved" | "applied" | null, seenUpdatedAt?: string) {
   if (!saved) {
     if (!next) throw new Error("Cannot remove an untracked job");
-    return db.rpc("save_job", { p_job_id: jobId, p_status: next }).select("job_id,updated_at,status").single();
+    return db.rpc("save_job_for_viewer", { p_job_id: jobId, p_status: next, p_viewer_id: userId })
+      .select("job_id,updated_at,status").single();
   }
   const table = db.from("user_jobs");
   if (next) {

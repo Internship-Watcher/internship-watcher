@@ -31,7 +31,7 @@ import requests
 
 from job_utils import (load_json, save_json, canonical_url, job_identity, clean_job,
                        fingerprint, term_matches, preference_matches)
-from job_feeds import board_url, company_board, feed_items
+from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
 from project_config import (DEFAULT_DEDUP_DAYS, DEFAULT_DISCORD_LIMIT, DEFAULT_MAX_DELIVERY_ATTEMPTS,
                             DEFAULT_SITE_EXPORT_DAYS, load_personal_webhooks,
                             notifications_enabled, validate_config)
@@ -206,14 +206,14 @@ def location_excluded(location: str, patterns) -> bool:
 
 # ------------------------------------------------------------- ATS fetchers
 
-def source_items(url, key=None, etag=None, track_etag=False):
+def source_items(url, key=None, etag=None, track_etag=False, *, allow_bad_rows=False):
     previous = dict(SOURCE_HEALTH.get(url, {}))
     data = get(url, etag=etag, track_etag=track_etag) if (etag or track_etag) else get(url)
     if data is NOT_MODIFIED:
         return NOT_MODIFIED
     if data is None:
         return []
-    items = feed_items(data, key)
+    items = feed_items(data, key, allow_bad_rows=allow_bad_rows)
     if items is None:
         SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Unexpected feed schema"}
         return []
@@ -222,46 +222,45 @@ def source_items(url, key=None, etag=None, track_etag=False):
     return items
 
 
+def _fetch_direct_board(ats, board, title_field, location_fields, url_fields):
+    url = board_url(ats, board)
+    items = source_items(url, BOARD_APIS[ats]["key"], allow_bad_rows=True)
+    jobs = []
+    for row in items:
+        try:
+            if not isinstance(row, dict) or not valid_posting_id(row.get("id")):
+                raise ValueError("Invalid board ID")
+            location = row.get(location_fields[0])
+            if len(location_fields) == 2 and location is not None:
+                if not isinstance(location, dict):
+                    raise ValueError("Invalid board location")
+                location = location.get(location_fields[1])
+            links = [board_text(row.get(field)) for field in url_fields]
+            link = next((link for link in links if link), "")
+            if "%00" in link:
+                raise ValueError("Invalid board URL")
+            jobs.append({"id": f"{ats}:{board}:{row['id']}",
+                         "title": board_text(row.get(title_field)),
+                         "location": board_text(location), "url": link})
+        except ValueError:
+            SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "alert_only": True,
+                                  "error": "Malformed board posting"}
+    return jobs
+
+
 def fetch_greenhouse(board: str):
     """Greenhouse public board API."""
-    data = source_items(board_url("greenhouse", board), "jobs")
-    return [
-        {
-            "id": f"greenhouse:{board}:{j['id']}",
-            "title": j.get("title", ""),
-            "location": (j.get("location") or {}).get("name", ""),
-            "url": j.get("absolute_url", ""),
-        }
-        for j in data
-    ]
+    return _fetch_direct_board("greenhouse", board, "title", ("location", "name"), ("absolute_url",))
 
 
 def fetch_lever(org: str):
     """Lever public postings API."""
-    data = source_items(board_url("lever", org))
-    return [
-        {
-            "id": f"lever:{org}:{j.get('id')}",
-            "title": j.get("text", ""),
-            "location": (j.get("categories") or {}).get("location", ""),
-            "url": j.get("hostedUrl", ""),
-        }
-        for j in data
-    ]
+    return _fetch_direct_board("lever", org, "text", ("categories", "location"), ("hostedUrl",))
 
 
 def fetch_ashby(org: str):
     """Ashby public job-board API."""
-    data = source_items(board_url("ashby", org), "jobs")
-    return [
-        {
-            "id": f"ashby:{org}:{j.get('id')}",
-            "title": j.get("title", ""),
-            "location": j.get("location", ""),
-            "url": j.get("jobUrl") or j.get("applyUrl", ""),
-        }
-        for j in data
-    ]
+    return _fetch_direct_board("ashby", org, "title", ("location",), ("jobUrl", "applyUrl"))
 
 
 SMARTRECRUITERS_PAGE_SIZE = 100
@@ -314,10 +313,12 @@ def fetch_smartrecruiters(company_id: str):
                     if not isinstance(place, str) or not place:
                         place = ", ".join(str(location[key]) for key in ("city", "region", "country")
                                           if location.get(key))
+                    if location.get("remote") is True:
+                        place = f"{place}, Remote" if place else "Remote"
                     jobs.setdefault(posting_id, {
                         "id": f"smartrecruiters:{company_id}:{posting_id}",
                         "title": job["name"],
-                        "location": "Remote" if location.get("remote") is True else place,
+                        "location": place,
                         "url": f"{public_url}/{quote(posting_id, safe='')}",
                     })
                 if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
@@ -363,34 +364,49 @@ def workday_posted_date(value, now=None):
 
 
 def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
-                  workday_facets=None, workday_searches=None):
+                  workday_facets=None, workday_searches=None, deadline=float("inf")):
     """Fetch up to max_pages per search and return the union of listings."""
     url = board_url("workday", board)
-    previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items() if k != "truncated"}
-    SOURCE_HEALTH[url] = dict(previous)
+    previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items()
+                if k not in ("truncated", "skipped", "error")}
     jobs = {}
+    success = None
     # Exhausting a configured search cannot establish absence from the default search.
     truncated = bool(workday_facets or workday_searches)
     raw_postings = 0
+    quarantined = set()
     for index, search in enumerate(workday_searches or [{"search_text": "intern"}]):
         if index:
             time.sleep(page_delay)
+        SOURCE_HEALTH[url] = dict(previous)
         result = _fetch_workday_search(board, url, search["search_text"],
-                                       search.get("facets", workday_facets), max_pages, page_delay, previous)
+                                       search.get("facets", workday_facets), max_pages, page_delay,
+                                       previous, deadline, quarantined)
         if result is None:
-            return []
+            failure = SOURCE_HEALTH[url]
+            if failure.get("skipped") or time.monotonic() >= deadline:
+                return []
+            if workday_searches:
+                print(f"  [warn] {url} -> Workday search {index + 1}: {failure['error']}")
+            truncated = True
+            continue
+        success = SOURCE_HEALTH[url]
         found, search_truncated, raw_total = result
         truncated = truncated or search_truncated
         raw_postings += raw_total
         for job in found:
             jobs.setdefault(job["id"], job)
-    if truncated:
+    if success is None:
+        return []
+    SOURCE_HEALTH[url] = {**success, "raw_postings": raw_postings}
+    if truncated or quarantined:
         SOURCE_HEALTH[url]["truncated"] = True
-    SOURCE_HEALTH[url]["raw_postings"] = raw_postings
+    if quarantined:
+        SOURCE_HEALTH[url]["quarantined_ids"] = quarantined
     return list(jobs.values())
 
 
-def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous):
+def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline, quarantined):
     tenant, site, host = board.split("/")
     jobs = []
     paths = set()
@@ -398,6 +414,9 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     raw_postings = 0
     total_grew = False
     for page in range(max_pages):
+        if time.monotonic() >= deadline:
+            SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Workday board deadline exceeded"}
+            return None
         offset = page * WORKDAY_PAGE_SIZE
         data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
                                      "offset": offset, "searchText": search_text}, retries=1)
@@ -420,6 +439,14 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
                  and re.fullmatch(r"/job/[^?#\s]+", j["externalPath"])
                  and isinstance(j.get("locationsText"), str)
                  and (j.get("postedOn") is None or isinstance(j.get("postedOn"), str))]
+        usable = []
+        for j in valid:
+            if any(INVALID_DB_TEXT.search(j.get(field) or "")
+                   for field in ("externalPath", "title", "locationsText", "postedOn")):
+                quarantined.add(f"workday:{board}:{j['externalPath']}")
+            else:
+                usable.append(j)
+        valid = usable
         if valid and all(j["externalPath"] in paths for j in valid):
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Repeated pagination page"}
             return None
@@ -463,16 +490,30 @@ def _filter_digest(cfg, feed="simplify"):
 
 class FeedJobs(list):
     """Filtered jobs and, when complete, IDs present before filtering."""
-    def __init__(self, jobs=(), present_ids=None, inactive_ids=None, title_excluded_ids=None):
+    def __init__(self, jobs=(), present_ids=None, inactive_ids=None, title_excluded_ids=None, *, aged_jobs=()):
         super().__init__(jobs)
         self.present_ids = present_ids
         self.inactive_ids = inactive_ids or set()
         self.title_excluded_ids = title_excluded_ids or set()
+        self.aged_jobs = aged_jobs
 
 
 def title_excluded(title, cfg):
     return any(re.search(pattern, title or "", re.IGNORECASE)
                for pattern in cfg.get("title_exclude", []))
+
+
+def listing_matches(job, cfg):
+    title = job["title"]
+    terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
+    return (not title_excluded(title, cfg)
+            and matches(title, cfg.get("include_keywords", ["intern"]), cfg.get("exclude_keywords", []))
+            and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
+            and term_matches(job, terms, cfg.get("keep_unknown_terms", True)))
+
+
+def board_roles(cfg):
+    return _keyword_regex(tuple(role for channel in cfg.get("alert_channels", []) for role in channel.get("roles", [])))
 
 
 def _excluded_feed_ids(items, source, cfg):
@@ -486,16 +527,56 @@ def _excluded_feed_ids(items, source, cfg):
     return excluded - kept
 
 
+def _valid_feed_status(item):
+    return (isinstance(item, dict) and valid_posting_id(item.get("id"))
+            and type(item.get("active")) is bool
+            and type(item.get("is_visible", True)) is bool)
+
+
 def _feed_status_ids(items, source):
     # Hidden is not inactive. A positive sighting wins if a feed repeats an ID.
     present, inactive = set(), set()
     for item in items:
-        if (not isinstance(item, dict) or type(item.get("id")) not in (str, int)
-                or not str(item["id"]).strip() or type(item.get("active")) is not bool):
+        if not _valid_feed_status(item):
             return None, None  # ambiguous snapshot: do not advance closure timers
         target = present if item["active"] else inactive
         target.add(f"{source}:{item['id']}")
     return present, inactive - present
+
+
+def _feed_status_snapshot(items, source, url):
+    valid = [item for item in items if _valid_json_feed_row(item, source)]
+    if len(valid) != len(items):
+        SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
+                              "alert_only": True, "error": "Malformed feed listing"}
+        return valid, None, None
+    present, inactive = _feed_status_ids(valid, source)
+    return valid, present, inactive
+
+
+def _valid_json_feed_row(item, source):
+    if not _valid_feed_status(item):
+        return False
+    for field in ("company_name", "title", "url"):
+        value = item.get(field, "")
+        if not isinstance(value, str) or INVALID_DB_TEXT.search(value):
+            return False
+    label = item.get("category" if source == "simplify" else "season")
+    if label is not None and (not isinstance(label, str) or INVALID_DB_TEXT.search(label)):
+        return False
+    for field in ("locations", "terms"):
+        values = item.get(field, [])
+        if not isinstance(values, list) or any(not isinstance(value, str) or INVALID_DB_TEXT.search(value)
+                                                for value in values):
+            return False
+    date = item.get("date_posted")
+    if date is not None and (type(date) not in (int, float) or not float("-inf") < date < float("inf")):
+        return False
+    try:
+        urlparse(item.get("url", ""))
+    except ValueError:
+        return False
+    return True
 
 
 def fetch_simplify(cfg):
@@ -507,13 +588,14 @@ def fetch_simplify(cfg):
     cached = (CONDITIONAL_FETCH and record.get("ok") and record.get("etag")
               and record.get("filter_digest") == digest
               and time.time() - record.get("full_fetch", 0) < FULL_FETCH_INTERVAL)
-    data = source_items(url, etag=record["etag"] if cached else None, track_etag=CONDITIONAL_FETCH)
+    data = source_items(url, etag=record["etag"] if cached else None, track_etag=CONDITIONAL_FETCH,
+                        allow_bad_rows=True)
     if "raw_postings" in SOURCE_HEALTH.get(url, {}):
         SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if data is NOT_MODIFIED:
         # No raw snapshot was returned, so this run cannot close feed rows.
         return FeedJobs()
-    present_ids, inactive_ids = _feed_status_ids(data, "simplify")
+    data, present_ids, inactive_ids = _feed_status_snapshot(data, "simplify", url)
     if SOURCE_HEALTH.get(url, {}).get("ok") and SOURCE_HEALTH[url].get("etag"):
         SOURCE_HEALTH[url] = {**SOURCE_HEALTH[url], "filter_digest": digest, "full_fetch": time.time()}
     company_filter = [c.lower() for c in sim.get("company_keywords", [])]
@@ -525,11 +607,9 @@ def fetch_simplify(cfg):
     min_age_days = sim.get("max_age_days", 14)
     cutoff = time.time() - min_age_days * 86400
 
-    out = []
+    out, aged = [], []
     for j in data:
-        if not j.get("active") or not j.get("is_visible", True):
-            continue
-        if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff:
+        if j["active"] is not True or j.get("is_visible", True) is not True:
             continue
         company = j.get("company_name", "")
         category = j.get("category") or ""
@@ -555,8 +635,8 @@ def fetch_simplify(cfg):
         }
         if not by_company:
             job["via_category"] = True  # wanted for its category, not a company you track
-        out.append(job)
-    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, "simplify", cfg))
+        (aged if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff else out).append(job)
+    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, "simplify", cfg), aged_jobs=aged)
 
 
 def vanshb03_terms(season, year):
@@ -572,20 +652,19 @@ def fetch_vanshb03(cfg):
     feed = cfg.get("vanshb03", {})
     cutoff = time.time() - feed.get("max_age_days", 7) * 86400
     year = feed.get("year", 2027)
-    out = []
+    out, aged = [], []
     url = feed.get("url", VANSHB03_URL)
-    items = source_items(url)
+    items = source_items(url, allow_bad_rows=True)
     if "raw_postings" in SOURCE_HEALTH.get(url, {}):
         SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if items is NOT_MODIFIED:
         return FeedJobs()
-    present_ids, inactive_ids = _feed_status_ids(items, "vanshb03")
+    items, present_ids, inactive_ids = _feed_status_snapshot(items, "vanshb03", url)
     for j in items:
-        if not j.get("active") or not j.get("is_visible", True):
+        if j["active"] is not True or j.get("is_visible", True) is not True:
             continue
-        if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff:
-            continue
-        out.append({
+        target = aged if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff else out
+        target.append({
             "id": f"vanshb03:{j.get('id')}",
             "terms": vanshb03_terms(j.get("season"), year),
             "company": j.get("company_name") or "",
@@ -594,7 +673,7 @@ def fetch_vanshb03(cfg):
             "url": j.get("url") or "",
             "date_posted": j.get("date_posted"),
         })
-    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg))
+    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg), aged_jobs=aged)
 
 
 # Each upstream repository currently publishes its 100 most recent listings.
@@ -614,7 +693,7 @@ def fetch_jobright(cfg):
     max_age_days = jr.get("max_age_days", 7)
     now = datetime.now(timezone.utc)
 
-    out = []
+    out, aged = [], []
     present_ids = set()
     excluded_ids, kept_ids = set(), set()
     complete = True
@@ -627,44 +706,52 @@ def fetch_jobright(cfg):
         company = None
         parsed_rows = 0
         repo_ids = set()
+        malformed = False
         for line in text.splitlines():
             m = JOBRIGHT_ROW.match(line)
             if not m:
                 if "jobright.ai/jobs/info/" in line:
-                    complete = False
+                    malformed = True
                 continue
-            present_ids.add(f"jobright:{m['jid']}")
-            (excluded_ids if title_excluded(m["title"], cfg) else kept_ids).add(f"jobright:{m['jid']}")
-            repo_ids.add(m["jid"])
-            parsed_rows += 1
             company = m["company"] or company  # ↳ rows inherit the company
-            if not company:
+            if not company or INVALID_DB_TEXT.search(company):
+                malformed = True
+                continue
+            if any(INVALID_DB_TEXT.search(m[field]) for field in ("title", "location", "url")):
+                malformed = True
                 continue
             # "Jun 09" has no year: assume the most recent past occurrence
             try:
                 posted = datetime.strptime(m["date"] + f" {now.year}", "%b %d %Y").replace(tzinfo=timezone.utc)
+                if posted > now:
+                    posted = posted.replace(year=now.year - 1)
+                link = canonical_url(m["url"])
             except ValueError:
+                malformed = True
                 continue
-            if posted > now:
-                posted = posted.replace(year=now.year - 1)
-            if (now - posted).days > max_age_days:
-                continue
-            out.append(
+            job_id = f"jobright:{m['jid']}"
+            present_ids.add(job_id)
+            (excluded_ids if title_excluded(m["title"], cfg) else kept_ids).add(job_id)
+            repo_ids.add(job_id)
+            parsed_rows += 1
+            target = aged if (now - posted).days > max_age_days else out
+            target.append(
                 {
-                    "id": f"jobright:{m['jid']}",
+                    "id": job_id,
                     "company": company,
                     "title": m["title"],
                     "location": m["location"],
-                    "url": canonical_url(m["url"]),
+                    "url": link,
                     "date_posted": posted.timestamp(),
                 }
             )
-        if len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
+        if malformed or len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
             complete = False
-        if not parsed_rows:
+            error = (f"Incomplete Jobright snapshot ({len(repo_ids)} distinct valid rows)"
+                     if parsed_rows else "No parseable Jobright rows")
             SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
-                                  "error": "No parseable Jobright rows"}
-    return FeedJobs(out, present_ids if complete else None, title_excluded_ids=excluded_ids - kept_ids)
+                                  "alert_only": True, "error": error}
+    return FeedJobs(out, present_ids if complete else None, title_excluded_ids=excluded_ids - kept_ids, aged_jobs=aged)
 
 
 # ------------------------------------------------------------ notifications
@@ -735,7 +822,7 @@ class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
                  feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None,
-                 jobright_checks=None):
+                 jobright_checks=None, *, aged_feed_jobs=()):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
@@ -745,19 +832,18 @@ class DiscoveredJobs(list):
         self.feed_inactive_ids = feed_inactive_ids or {}
         self.feed_title_excluded_ids = feed_title_excluded_ids or {}
         self.jobright_checks = jobright_checks or {}
+        self.aged_feed_jobs = aged_feed_jobs
 
 
 def discover(cfg):
     jobs = []
+    aged = []
     boards = {}
     feeds = set()
     workday_checks = {}
     feed_present_ids = {}
     feed_inactive_ids = {}
     feed_title_excluded_ids = {}
-    include = cfg.get("include_keywords", ["intern"])
-    exclude = cfg.get("exclude_keywords", [])
-
     def company_jobs(c):
         try:
             fetcher = ATS_FETCHERS[c["ats"]]
@@ -840,7 +926,7 @@ def discover(cfg):
     print(f"Checking {len(companies)} company boards...")
     with ThreadPoolExecutor(max_workers=24) as executor:
         other_results = list(executor.map(company_jobs, others))
-    roles = _keyword_regex(tuple(r for ch in cfg.get("alert_channels", []) for r in ch.get("roles", [])))
+    roles = board_roles(cfg)
     for company, found in other_results + [workday_jobs(c) for c in workday]:
         # Non-top boards are broad employers: keep only titles in a configured role.
         wanted = found if company.get("top", True) or roles is None else [
@@ -859,6 +945,7 @@ def discover(cfg):
                 before = dict(SOURCE_HEALTH)
                 found = fetcher(cfg)
                 jobs.extend({**j, "agg": True, "feed": name} for j in found)
+                aged.extend({**j, "agg": True, "feed": name} for j in getattr(found, "aged_jobs", ()))
                 urls = ([cfg.get(name, {}).get("url", SIMPLIFY_URL if name == "simplify" else VANSHB03_URL)]
                         if name != "jobright" else
                         [f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
@@ -874,24 +961,22 @@ def discover(cfg):
                         feed_title_excluded_ids[name] = getattr(found, "title_excluded_ids", set())
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
-    terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
-    filtered = []
-    for job in jobs:
-        try:
-            job = clean_job(job)
-            raw_terms = job.get("terms")
-            if raw_terms is not None and (not isinstance(raw_terms, list) or any(not isinstance(t, str) for t in raw_terms)):
-                continue
-            if (not title_excluded(job["title"], cfg) and matches(job["title"], include, exclude)
-                    and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
-                    and term_matches(job, terms, cfg.get("keep_unknown_terms", True))):
-                filtered.append(job)
-        except (KeyError, TypeError, ValueError, AttributeError):
-            continue  # Retain raw source IDs for closure, but quarantine this listing.
-    return DiscoveredJobs(filtered, boards, feeds, workday_checks, laptop_checked_at,
+    def eligible(listings):
+        for job in listings:
+            try:
+                job = clean_job(job)
+                raw_terms = job.get("terms")
+                if raw_terms is not None and (not isinstance(raw_terms, list) or any(not isinstance(t, str) for t in raw_terms)):
+                    continue
+                if listing_matches(job, cfg):
+                    yield job
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue  # Retain raw source IDs for closure, but quarantine this listing.
+    return DiscoveredJobs(eligible(jobs), boards, feeds, workday_checks, laptop_checked_at,
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
                           feed_title_excluded_ids=feed_title_excluded_ids,
-                          jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None)
+                          jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None,
+                          aged_feed_jobs=list(eligible(aged)))
 
 
 def seed_feed_changes(jobs, seen, ledger, cfg, last_scan, successful_feeds):

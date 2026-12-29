@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { overallStatus, parseStatus, type ComponentState, type StatusSnapshot } from "@/lib/ops";
+import { expireStatus, overallStatus, parseStatus, type ComponentState, type StatusSnapshot } from "@/lib/ops";
 import { StatusRefresh } from "@/components/ops/status-refresh";
 
 export const metadata: Metadata = { title: "System status · INTRN", robots: { index: false, follow: false } };
@@ -17,7 +17,8 @@ async function load(): Promise<StatusSnapshot | null> {
   try {
     const res = await fetch(process.env.STATUS_JSON_URL ?? DEFAULT_URL, { next: { revalidate: 60 }, signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
-    return parseStatus(await res.json());
+    const snapshot = parseStatus(await res.json());
+    return snapshot && expireStatus(snapshot, Date.now());
   } catch { return null; }
 }
 

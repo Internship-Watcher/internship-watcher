@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import verify_boards
+import watcher
 
 
 class BoardVerifierTests(unittest.TestCase):
@@ -47,13 +48,33 @@ class BoardVerifierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.json"
             config.write_text(json.dumps({"companies": companies}))
-            with patch.object(verify_boards, "check", side_effect=lambda c: (*c, 1, None)) as check, \
+            with patch.object(verify_boards, "check", side_effect=lambda c, options: (*c, 1, None)) as check, \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(verify_boards.main(["--config", str(config)]), 0)
                 self.assertEqual(check.call_count, 2)
                 check.reset_mock()
                 self.assertEqual(verify_boards.main(["--config", str(config), "--company", "WAYVE"]), 0)
-                check.assert_called_once_with(("Wayve", "ashby", "wayve"))
+                check.assert_called_once_with(("Wayve", "ashby", "wayve"), companies[0])
+
+    def test_workday_check_reads_every_configured_search_and_fails_if_one_does(self):
+        options = {"workday_searches": [{"search_text": "intern"}, {"search_text": "co-op"}]}
+        company = ("RTX", "workday", "globalhr/REC_RTX_Ext_Gateway/wd5")
+        url = verify_boards.board_url(*company[1:])
+        searched = []
+
+        def fetch(board, *, workday_facets, workday_searches):
+            text = workday_searches[0]["search_text"]
+            searched.append(text)
+            ok = text != broken
+            watcher.SOURCE_HEALTH[url] = {"ok": ok} if ok else {"ok": False, "error": "HTTP 500"}
+            return [{"id": "shared"}, {"id": text}] if ok else []
+
+        with patch.object(watcher, "fetch_workday", side_effect=fetch), patch.dict(watcher.SOURCE_HEALTH):
+            broken = None
+            self.assertEqual(verify_boards.check(company, options)[3:], (3, None))
+            self.assertEqual(searched, ["intern", "co-op"])
+            broken = "co-op"
+            self.assertEqual(verify_boards.check(company, options)[3:], (-1, "HTTP 500"))
 
     def test_candidate_does_not_read_configuration_and_failure_returns_nonzero(self):
         with patch.object(verify_boards, "load_json") as load, \

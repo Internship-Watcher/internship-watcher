@@ -24,6 +24,65 @@ do $$ begin
   assert (select discord_user_id from public.profiles where email = 'b@example.com') is null, 'no discord id for google user';
 end $$;
 
+-- Browser roles get the site's exact table grants. Checking effective privileges
+-- also catches grants inherited through PUBLIC even when RLS hides rows.
+do $$
+declare
+  item record;
+  privilege text;
+begin
+  for item in select * from (values
+    ('profiles', array['SELECT']),
+    ('user_preferences', array['SELECT']),
+    ('user_job_events', array['SELECT']),
+    ('user_jobs', array['SELECT', 'DELETE']),
+    ('user_top_company_overrides', array['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
+    ('user_top_companies', array['SELECT']),
+    ('recommendation_dismissals', array['SELECT', 'INSERT', 'DELETE']),
+    ('notifications', array[]::text[]),
+    ('site_owners', array[]::text[])
+  ) as allowlist(name, allowed)
+  loop
+    foreach privilege in array array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']
+    loop
+      assert has_table_privilege('authenticated', 'public.' || item.name, privilege)
+        = (privilege = any(item.allowed)), format('authenticated %s on %s', privilege, item.name);
+      assert not has_table_privilege('anon', 'public.' || item.name, privilege),
+        format('anon %s on %s', privilege, item.name);
+    end loop;
+    if current_setting('server_version_num')::int >= 170000 then
+      assert not has_table_privilege('authenticated', 'public.' || item.name, 'MAINTAIN');
+      assert not has_table_privilege('anon', 'public.' || item.name, 'MAINTAIN');
+    end if;
+  end loop;
+
+  for item in select * from (values
+    ('profiles', array['display_name', 'notify_dm', 'notify_email']),
+    ('user_preferences', array['roles', 'locations', 'terms', 'exclude_roles', 'categories',
+                               'keep_unknown_terms', 'only_top_companies', 'follow_up_days']),
+    ('user_jobs', array['status', 'notes'])
+  ) as allowlist(name, writable)
+  loop
+    assert array(select column_name::text from information_schema.columns
+      where table_schema = 'public' and table_name = item.name
+        and has_column_privilege('authenticated', 'public.' || item.name, column_name, 'UPDATE')
+      order by column_name) = array(select unnest(item.writable) as name order by name),
+      format('authenticated writable columns on %s', item.name);
+    assert not has_any_column_privilege('anon', 'public.' || item.name, 'UPDATE'),
+      format('anon writable columns on %s', item.name);
+  end loop;
+
+  assert array(select column_name::text from information_schema.columns
+    where table_schema = 'public' and table_name = 'user_jobs'
+      and has_column_privilege('authenticated', 'public.user_jobs', column_name, 'INSERT')
+    order by column_name) = array['job_id', 'status', 'user_id'], 'authenticated insertable columns on user_jobs';
+  assert not (select prosecdef from pg_proc where oid = 'public.save_job(text,text)'::regprocedure),
+    'saves stay subject to row-level security';
+
+  assert not has_sequence_privilege('authenticated', 'public.user_job_events_id_seq', 'USAGE, SELECT, UPDATE');
+  assert not has_sequence_privilege('anon', 'public.user_job_events_id_seq', 'USAGE, SELECT, UPDATE');
+end $$;
+
 -- ---------------------------------------------------------------- act as user A
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
@@ -34,6 +93,7 @@ insert into public.user_top_company_overrides values
   ('00000000-0000-0000-0000-00000000000a', 'Gamma', 'remove'),
   ('00000000-0000-0000-0000-00000000000a', 'Beta', 'add');
 update public.user_preferences set roles = '{ML}' where user_id = '00000000-0000-0000-0000-00000000000a';
+update public.profiles set display_name = 'Updated A' where user_id = auth.uid();
 
 do $$ begin
   assert (select applied_at is not null from public.user_jobs where job_id = 'greenhouse:acme:1'), 'applied_at stamped';
@@ -43,6 +103,8 @@ do $$ begin
   assert (select array_agg(company order by company) from public.user_top_companies) = '{Acme,Beta}',
          'top list = default + add - remove';
   assert (select count(*) from public.profiles) = 1, 'A sees only own profile';
+  assert (select display_name from public.profiles) = 'Updated A', 'A can edit own display name';
+  assert (select roles from public.user_preferences) = array['ML'], 'A can edit own preferences';
   assert (select count(*) from public.jobs) = 2, 'jobs readable';
 end $$;
 
@@ -62,6 +124,11 @@ do $$ begin
   begin
     insert into public.user_jobs (user_id, job_id) values ('00000000-0000-0000-0000-00000000000b', 'lever:beta:2');
     raise exception 'FAIL: wrote a row for another user';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.user_top_company_overrides values
+      ('00000000-0000-0000-0000-00000000000b', 'Beta', 'add');
+    raise exception 'FAIL: wrote an override for another user';
   exception when insufficient_privilege then null; end;
   begin
     update public.profiles set discord_user_id = '999' where user_id = '00000000-0000-0000-0000-00000000000a';
@@ -192,9 +259,17 @@ do $$ begin
   assert (select status from public.user_jobs where job_id = 'greenhouse:acme:1') = 'applied', 'B could not modify A''s row';
 end $$;
 
--- Storage bounds: oversized preferences and too many overrides are rejected.
+-- Feed unsave still deletes the viewer's own untouched saved row.
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+do $$ begin
+  perform public.save_job('lever:beta:2', 'saved');
+  delete from public.user_jobs where user_id = auth.uid() and job_id = 'lever:beta:2'
+    and status = 'saved' and notes is null and applied_at is null and follow_up_on is null;
+  assert found, 'A can unsave an untouched role';
+end $$;
+
+-- Storage bounds: oversized preferences and too many overrides are rejected.
 do $$ begin
   begin
     update public.user_preferences set roles = (select array_agg('role' || g) from generate_series(1, 51) g)

@@ -19,7 +19,9 @@ test("a status found only past the first 100 roles is selected before paging and
   }));
   const requests: URLSearchParams[] = [];
   const db = mockDb(async input => {
-    const params = new URL(String(input)).searchParams;
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/jobs")) return Response.json([]);
+    const params = url.searchParams;
     requests.push(params);
     const matching = records.filter(row => `eq.${row.status}` === params.get("status"));
     const start = Number(params.get("offset"));
@@ -75,16 +77,21 @@ test("identity-wide posting status drives badges, filters, counts and pages", as
     { id: "closed", identity: "gone", closed_at: "2026-12-10", title: "Gone" },
     { id: "open", identity: "open", closed_at: null, title: "Open" },
   ];
+  const seen = { source: "simplify", url: "https://e.org", first_seen: "2026-12-01", last_seen: "2026-12-10" };
   const copies = [
-    { id: "board", identity: "shared", closed_at: null },
-    { id: "other", identity: "gone", closed_at: "2026-12-11" },
+    { ...seen, id: "feed", identity: "shared", closed_at: "2026-12-10" },
+    { ...seen, id: "board", identity: "shared", closed_at: null },
+    { ...seen, id: "closed", identity: "gone", closed_at: "2026-12-10" },
+    { ...seen, id: "other", identity: "gone", closed_at: "2026-12-11" },
+    { ...seen, id: "open", identity: "open", closed_at: null },
   ];
   const db = mockDb(async input => {
     const url = new URL(String(input));
     const params = url.searchParams;
     if (url.pathname.endsWith("/jobs")) {
-      assert.equal(params.get("closed_at"), "is.null");
-      return Response.json(copies.filter(copy => copy.closed_at === null));
+      // Closed copies matter too: a closed board posting closes the role.
+      assert.equal(params.has("closed_at"), false);
+      return Response.json(copies);
     }
     assert.equal(params.has("jobs.closed_at"), false);
     const start = Number(params.get("offset"));
@@ -106,11 +113,48 @@ test("identity-wide posting status drives badges, filters, counts and pages", as
 test("a tracked closed copy is open while another copy with the same identity is open", async () => {
   const db = mockDb(async input => {
     const url = new URL(String(input));
-    if (url.pathname.endsWith('/jobs')) return Response.json([{ identity: 'shared' }]);
+    if (url.pathname.endsWith('/jobs')) return Response.json([{ identity: 'shared', id: 'other', source: 'simplify', url: 'https://e.org', first_seen: '2026-12-01', last_seen: '2026-12-10', closed_at: null }]);
     return Response.json([{ job_id: 'feed', status: 'saved', jobs: { identity: 'shared', company: 'Acme', title: 'Role', url: 'https://e.org', closed_at: '2026-12-10T00:00:00Z' }, applied_at: null, follow_up_on: null, notes: null, updated_at: '2026-12-01T00:00:00Z' }], { headers: { 'Content-Range': '0-0/1' } });
   });
   const result = await trackerPage(db, 'viewer', defaultQuery, 0, 100);
   assert.equal(result.rows[0].postingClosed, false);
+});
+
+test("a closed board copy closes the role even while an aggregate feed still lists it", async () => {
+  const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T00:00:00Z`;
+  const copy = (identity: string, id: string, source: string, lastSeen: number, closed: number | null, firstSeen = 1) =>
+    ({ identity, id, source, url: `https://e.org/${id}`, first_seen: at(firstSeen), last_seen: at(lastSeen),
+      closed_at: closed === null ? null : at(closed) });
+  const copies = [
+    // The board closed its posting; the aggregator still lists it.
+    copy("gone", "simplify:gone", "simplify", 20, null), copy("gone", "greenhouse:acme:gone", "greenhouse", 9, 10),
+    // A moved job: a newer open board copy replaces the closed one, and the feed shows it.
+    copy("moved", "simplify:moved", "simplify", 20, null, 1), copy("moved", "workday:acme:old", "workday", 9, 10),
+    copy("moved", "workday:acme:new", "workday", 20, null, 11),
+    // The tracked copy closed, so link to the copy the feed still shows.
+    copy("copy", "vanshb03:copy", "vanshb03", 9, 10), copy("copy", "simplify:copy", "simplify", 20, null),
+  ];
+  const tracked = ["simplify:gone", "simplify:moved", "vanshb03:copy"].map(id => {
+    const job = copies.find(item => item.id === id)!;
+    return { job_id: id, status: "saved", jobs: { ...job, company: "Acme", title: "Role" },
+      applied_at: null, follow_up_on: null, notes: null, updated_at: at(1) };
+  });
+  const db = mockDb(async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/jobs")) {
+      const openOnly = url.searchParams.get("closed_at") === "is.null";
+      return Response.json(copies.filter(item => !openOnly || item.closed_at === null));
+    }
+    return Response.json(tracked, { headers: { "Content-Range": `0-2/${tracked.length}` } });
+  });
+  const { rows } = await trackerPage(db, "viewer", defaultQuery, 0, 100);
+  assert.deepEqual(rows.map(row => [row.jobId, row.postingClosed, row.url]), [
+    ["simplify:gone", true, "https://e.org/simplify:gone"],
+    ["simplify:moved", false, "https://e.org/workday:acme:new"],
+    ["vanshb03:copy", false, "https://e.org/simplify:copy"],
+  ]);
+  const open = await trackerPage(db, "viewer", { ...defaultQuery, posting: "open" }, 0, 100);
+  assert.deepEqual(open.rows.map(row => row.jobId), ["simplify:moved", "vanshb03:copy"]);
 });
 
 test("posting filters count matches beyond the first tracker batch", async () => {
@@ -149,6 +193,7 @@ test("history for a full page of roles is complete even beyond 500 events", asyn
     if (url.pathname.endsWith("/user_jobs")) {
       return Response.json(records, { headers: { "Content-Range": `0-99/${records.length}` } });
     }
+    if (url.pathname.endsWith("/jobs")) return Response.json([]);
     eventRequests.push(params);
     const wanted = new Set(params.get("job_id")!.slice(4, -1).split(",").map(id => id.replace(/^"|"$/g, "")));
     const tieBreak = params.get("order")?.includes("id.desc");

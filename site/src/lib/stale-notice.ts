@@ -1,4 +1,4 @@
-const STALE_MS = 30 * 60_000;
+export const STALE_MS = 30 * 60_000;
 
 /** Text for a small notice when the feed shown was last refreshed a while ago (e.g. upstream outage). */
 export function staleNotice(updatedAt: number | null, now: number): string | null {

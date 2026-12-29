@@ -1,4 +1,4 @@
-import { emptyState, reconcile, retire, deliverPending, MINUTE } from "./monitor.js";
+import { emptyState, reconcile, retire, deliverPending, MAX_DELIVERIES, MINUTE } from "./monitor.js";
 import { heartbeat } from "./heartbeat.js";
 import { ALERT_NAMES, JOB_SOURCE_NAMES, discordTime, displayName, formatDuration, githubTrouble,
   quietSourceName, runOutcome } from "./alert-text.js";
@@ -23,6 +23,10 @@ const isGhostQueue = (prefix, run) =>
   run.status === "queued" && (run.run_attempt ?? 1) === 1 && GHOST_QUEUES.has(`${prefix}:${run.id}`);
 const HISTORY_MS = 24 * HOUR;
 const MAX_PAGES = 5;
+const REQUEST_LIMIT = 50;
+const NEW_ALERT_SLOTS = 2;
+const COVERAGE_CONFIRM_TICKS = 3;
+const INCOMPLETE_BUDGET = "request limit reached; coverage incomplete";
 const IN_FLIGHT = ["queued", "in_progress", "waiting", "pending", "requested"];
 const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
 // Job-data sanity thresholds (numbers come from the pipeline's health summary).
@@ -90,7 +94,7 @@ function githubHeaders(env) {
 
 async function github(url, headers, options = {}) {
   let response;
-  try { response = await fetch(url, { headers, signal: AbortSignal.timeout(20_000), ...options }); }
+  try { response = await fetch(url, { headers, signal: AbortSignal.timeout(20_000), redirect: "manual", ...options }); }
   catch { throw new Error("GitHub network error or timeout"); }
   if (!response.ok) throw new Error(`GitHub API failed (HTTP ${response.status})`);
   if (options.method === "POST") return null;
@@ -102,90 +106,168 @@ function timestamp(value, now) {
   return Number.isFinite(n) && n <= now + 5 * MINUTE ? n : null;
 }
 
-async function getRuns(base, target, headers, now, filter = {}, paginate = false) {
+async function getRuns(base, target, read, now, filter, paginate, primary) {
   const result = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const query = new URLSearchParams({ branch: target.branch, per_page: paginate ? "100" : "1", ...filter, page: String(page) });
-    const payload = await github(`${base}/runs?${query}`, headers);
+    let payload;
+    try { payload = await read(`${base}/runs?${query}`, primary && page === 1); }
+    catch (e) { return { runs: result, incomplete: e.message, partial: page > 1 || !primary || e.message === INCOMPLETE_BUDGET }; }
     if (!Array.isArray(payload?.workflow_runs) || payload.workflow_runs.some((r) =>
       !r || !Number.isSafeInteger(r.id) || typeof r.status !== "string" ||
       (r.status === "completed" && typeof r.conclusion !== "string"))) {
-      throw new Error("malformed workflow run data");
+      return { runs: result, incomplete: "malformed workflow run data", partial: page > 1 || !primary };
     }
     result.push(...payload.workflow_runs);
-    if (!paginate || payload.workflow_runs.length < 100) return result;
-    // Include all in-flight pages regardless of age. Recent history is bounded;
-    // reporting an incomplete read is preferable to silently dropping failures.
+    if (!paginate || payload.workflow_runs.length < 100) return { runs: result };
+    // Use status filters for older in-flight runs once the recent history ends.
     if (!filter.status && payload.workflow_runs.every((r) => {
       const at = timestamp(r.created_at, now); return at !== null && now - at > HISTORY_MS;
-    })) return result;
+    })) return { runs: result, olderRuns: true };
   }
-  throw new Error("workflow run pagination limit reached; history is incomplete");
+  return { runs: result, incomplete: "workflow run pagination limit reached; history is incomplete", partial: true };
 }
 
-async function checkTarget(target, headers, now, state) {
+function tickBudget(env, targets, state, now) {
+  // The scheduled entry point makes one Durable Object call and up to two heartbeat
+  // requests. Count the stored health read too, and leave room for pending Discord
+  // messages and a few new ones. Delivery can use any slots left after checks.
+  let remaining = REQUEST_LIMIT - 1 - (env.HEALTHCHECK_URL ? 2 : 0);
+  const pending = env.DISCORD_WEBHOOK_URL
+    ? Object.values(state.incidents).reduce((count, incident) => count + incident.outbox.length, 0) : 0;
+  const deliveries = env.DISCORD_WEBHOOK_URL ? Math.min(MAX_DELIVERIES, pending + NEW_ALERT_SLOTS) : 0;
+  const dispatches = new Set(targets.filter((target) => {
+    const last = state.dispatches?.[target.key];
+    const interval = target.workflow === "postings.yml" ? 12 * HOUR : 0;
+    return target.dispatch && (last == null || now - last >= interval);
+  }).map(({ key }) => key));
+  function take(reserved = 0) {
+    if (remaining <= reserved) throw new Error(INCOMPLETE_BUDGET);
+    remaining--;
+  }
+  // Each target has a workflow lookup and first pages for history, success and queue.
+  // Keep those slots available ahead of continuation pages and exact-attempt reads.
+  let primaryReads = targets.reduce((count, target) => count + (target.scheduled ? 5 : 4), 0);
+  const headers = githubHeaders(env);
+  return {
+    get remaining() { return remaining; },
+    health: () => take(deliveries + dispatches.size),
+    read: (url, primary = false) => {
+      if (primary) primaryReads--;
+      take(deliveries + dispatches.size + (primary ? 0 : primaryReads));
+      return github(url, headers);
+    },
+    async dispatch(key, base, branch) {
+      if (!dispatches.delete(key)) return false;
+      take(deliveries);
+      await github(`${base}/dispatches`, { ...headers, "Content-Type": "application/json" }, {
+        method: "POST", body: JSON.stringify({ ref: branch }),
+      });
+      return true;
+    },
+    send: (url, options) => {
+      take();
+      return fetch(url, options);
+    },
+  };
+}
+
+async function checkTarget(target, budget, now, state) {
   const observations = [], checked = new Set();
   let monitorOk = true;
+  let coverageKey;
   const prefix = target.key;
   const add = (kind, reason, scope = `${prefix}/runs`, extra = {}) =>
     observations.push(observation(`${prefix}/${kind}`, scope, target.name, reason, extra));
   const noTime = "GitHub sent no valid time";
+  const completion = (run) => timestamp(run.completed_at, now) ?? timestamp(run.updated_at, now);
   const base = `https://api.github.com/repos/${target.repo}/actions/workflows/${target.workflow}`;
   for (const name of ["workflow-api", "runs-api", "dispatch"]) checked.add(`${prefix}/${name}`);
-  let enabled = false;
-  // Workflow enabled state is independent of both run freshness and dispatch.
   try {
-    const workflow = await github(base, headers);
+    if (await budget.dispatch(prefix, base, target.branch)) {
+      state.dispatches ||= {};
+      state.dispatches[prefix] = now;
+    }
+  } catch (e) { monitorOk = false; add("dispatch", `couldn't start the run (${githubTrouble(e.message)})`, `${prefix}/dispatch`); }
+  let enabled = false;
+  try {
+    const workflow = await budget.read(base, true);
     if (typeof workflow?.state !== "string") throw new Error("unknown workflow state");
     checked.add(`${prefix}/workflow`);
     enabled = workflow.state === "active";
     if (!enabled) add("disabled", `workflow is turned off in GitHub (${workflow.state})`, `${prefix}/workflow`);
   } catch (e) { monitorOk = false; add("workflow-api", `couldn't check the workflow (${githubTrouble(e.message)})`, `${prefix}/workflow-api`); }
-  state.dispatches ||= {};
-  const interval = target.workflow === "postings.yml" ? 12 * HOUR : 0;
-  if (target.dispatch && (state.dispatches[prefix] == null || now - state.dispatches[prefix] >= interval)) {
-    try {
-      await github(`${base}/dispatches`, { ...headers, "Content-Type": "application/json" }, {
-        method: "POST", body: JSON.stringify({ ref: target.branch }),
-      });
-      state.dispatches[prefix] = now;
-    } catch (e) { monitorOk = false; add("dispatch", `couldn't start the run (${githubTrouble(e.message)})`, `${prefix}/dispatch`); }
-  }
+  const healthyDispatch = target.dispatch && enabled && monitorOk;
   try {
-    const groups = await Promise.all([
-      getRuns(base, target, headers, now, {}, true),
-      getRuns(base, target, headers, now, { status: "success" }),
-      ...(target.scheduled ? [getRuns(base, target, headers, now, { event: "schedule" })] : [Promise.resolve([])]),
-      // Recent history (100 newest runs) already holds running and waiting runs; only a
-      // queued run can sit far older than that (e.g. a runner that never picked it up).
-      // One status query per target keeps a tick inside Workers Free's 50 subrequests.
-      getRuns(base, target, headers, now, { status: "queued" }, true),
+    let runError, coverageGap;
+    const readRuns = async (filter, paginate = false, primary = true) => {
+      const group = await getRuns(base, target, budget.read, now, filter, paginate, primary);
+      if (group.incomplete) {
+        const reason = `couldn't read all workflow runs (${githubTrouble(group.incomplete)})`;
+        if (group.partial) coverageGap ??= reason;
+        else runError ??= reason;
+      }
+      return group;
+    };
+    const [history, successes, schedules, queued] = await Promise.all([
+      readRuns({}, true),
+      readRuns({ status: "success" }),
+      target.scheduled ? readRuns({ event: "schedule" }) : { runs: [] },
+      readRuns({ status: "queued" }, true),
     ]);
-    const [recent, successes, schedules, ...inFlight] = groups;
-    const runs = [...new Map([...recent, ...inFlight.flat()].map((r) => [`${r.id}:${r.run_attempt || 1}`, r])).values()];
-    // Recheck outstanding attempts omitted by bounded history. Unknown reads keep the
-    // incident active, and the cap keeps the cron within its request budget.
+    const recent = history.runs;
+    const older = history.olderRuns ? await Promise.all(IN_FLIGHT.slice(1).map((status) =>
+      readRuns({ status }, true, false))) : [];
+    const runs = new Map();
+    for (const run of [...recent, ...queued.runs, ...older.flatMap((group) => group.runs)]) {
+      runs.set(`${run.id}:${run.run_attempt || 1}`, run);
+    }
+    const successfulRuns = [...successes.runs, ...recent.filter((r) => r.status === "completed" && r.conclusion === "success")];
+    const successTimes = successfulRuns.map(completion).filter((at) => at !== null);
+    const successAt = successTimes.length ? Math.max(...successTimes) : null;
+    // For legacy failures with no finish time, the observation itself proves the
+    // attempt had already failed by firstSeen.
+    const laterSuccess = (at) => successAt !== null && at != null && successAt > at;
+    const recoveredAttempts = new Set();
     let rechecks = 0;
     for (const [key, incident] of Object.entries(state.incidents)) {
-      if (!key.startsWith(`${prefix}/stuck/`) || incident.closedAt != null) continue;
-      const match = key.slice(`${prefix}/stuck/`.length).match(/^(\d+):(\d+)$/);
-      if (match && runs.some((r) => String(r.id) === match[1] && String(r.run_attempt || 1) === match[2])) continue;
+      if (incident.closedAt != null) continue;
+      if (!key.startsWith(`${prefix}/`)) continue;
+      const match = /^(stuck|failed)\/(\d+):(\d+)$/.exec(key.slice(prefix.length + 1));
+      if (!match) continue;
+      const [, kind, id, attempt] = match;
+      const runKey = `${id}:${attempt}`;
+      const listed = runs.get(runKey);
+      if (kind === "stuck" && listed) continue;
+      if (kind === "failed" && (!incident.confirmed || incident.attemptRecovered || incident.historicalAt != null ||
+          (listed && completion(listed) !== null) || laterSuccess(incident.firstSeen))) continue;
       try {
-        if (!match || ++rechecks > 10) throw new Error("recheck unavailable");
-        const run = await github(`https://api.github.com/repos/${target.repo}/actions/runs/${match[1]}/attempts/${match[2]}`, headers);
-        if (String(run?.id) !== match[1] || String(run.run_attempt || 1) !== match[2] ||
-            !(IN_FLIGHT.includes(run.status) || (run.status === "completed" && typeof run.conclusion === "string"))) throw new Error("invalid run");
-        runs.push(run);
-      } catch {
-        monitorOk = false;
-        observations.push({ key, scope: `${prefix}/runs`, message: incident.message, name: incident.name,
-          reason: incident.reason, link: incident.link, unknown: true });
+        if (++rechecks > 10) throw new Error("run attempt recheck limit reached; coverage incomplete");
+        const run = await budget.read(`https://api.github.com/repos/${target.repo}/actions/runs/${id}/attempts/${attempt}`);
+        if (String(run?.id) !== id || String(run.run_attempt || 1) !== attempt ||
+            !(IN_FLIGHT.includes(run.status) || (run.status === "completed" && typeof run.conclusion === "string"))) {
+          throw new Error("malformed workflow run data");
+        }
+        runs.set(runKey, run);
+        if (kind === "failed" && run.status === "completed" && ["success", "neutral", "skipped"].includes(run.conclusion)) {
+          recoveredAttempts.add(key);
+        }
+      } catch (e) {
+        coverageGap ??= `couldn't recheck a run attempt (${githubTrouble(e.message)})`;
       }
     }
-    checked.add(`${prefix}/runs`);
-    const successfulRuns = [...successes, ...recent.filter((r) => r.status === "completed" && r.conclusion === "success")];
-    const successTimes = successfulRuns.map((r) => timestamp(r.completed_at || r.updated_at, now)).filter((at) => at !== null);
-    const successAt = successTimes.length ? Math.max(...successTimes) : null;
+    const runsComplete = !runError && !coverageGap;
+    if (runsComplete) checked.add(`${prefix}/runs`);
+    else {
+      const scope = `${prefix}/runs-api`;
+      if (runError) {
+        monitorOk = false;
+        add("runs-api", runError, scope);
+      } else {
+        coverageKey = scope;
+        add("runs-api", coverageGap, scope, { confirmAfterTicks: COVERAGE_CONFIRM_TICKS });
+      }
+    }
     const latest = recent[0];
     const lastRunAt = latest ? timestamp(latest.created_at, now) : null;
     // A normal queue or running interval is not a failure. Preserve the last
@@ -196,11 +278,11 @@ async function checkTarget(target, headers, now, state) {
     // Runs are listed by creation. In one concurrency group a newer run can
     // finish (for example, cancelled while pending) before an older one does,
     // so the last outcome is the run that completed last.
-    const completedAt = (r) => timestamp(r.completed_at || r.updated_at, now) ?? -Infinity;
+    const completedAt = (r) => completion(r) ?? -Infinity;
     const completedRun = recent.filter((r) => r.status === "completed")
       .reduce((last, r) => (!last || completedAt(r) > completedAt(last) ? r : last), undefined);
     let overdue = false, unknownStart = false;
-    for (const run of runs) {
+    for (const run of runs.values()) {
       if (!IN_FLIGHT.includes(run.status) || isGhostQueue(prefix, run)) continue;
       const running = run.status === "in_progress";
       const since = timestamp(running ? run.run_started_at : run.created_at, now);
@@ -217,38 +299,48 @@ async function checkTarget(target, headers, now, state) {
       }
     }
     state.targetStatus ||= {};
-    state.targetStatus[prefix] = { lastRunAt, successAt, pending, overdue, runState: !monitorOk ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
+    state.targetStatus[prefix] = { lastRunAt, successAt, pending, overdue, runState: !monitorOk || !runsComplete ? "unknown" : !enabled ? "outage" : runState, checkedAt: now };
 
+    const freshnessScope = `${prefix}/freshness`;
     if (target.scheduled) {
-      if (!successfulRuns.length) add("freshness", "no successful run found");
-      else if (successAt === null) add("success-timestamp", `can't tell when the last successful run finished (${noTime})`, undefined, { unknown: true });
-      else if (now - successAt >= target.staleMs) add("freshness", `no successful run in ${formatDuration(now - successAt)}`);
-      const scheduleAt = schedules[0] ? timestamp(schedules[0].created_at, now) : null;
+      const fresh = successAt !== null && now - successAt < target.staleMs;
+      // A fresh completion proves freshness even with missing pages. To declare a
+      // workflow stale, require the latest-success lookup or a complete history read.
+      if (fresh) checked.add(freshnessScope);
+      else if (successfulRuns.length && successAt === null) {
+        add("success-timestamp", `can't tell when the last successful run finished (${noTime})`, freshnessScope, { unknown: true });
+      } else if (!successes.incomplete || (!history.incomplete && !history.olderRuns)) {
+        checked.add(freshnessScope);
+        add("freshness", successAt === null ? "no successful run found"
+          : `no successful run in ${formatDuration(now - successAt)}`, freshnessScope);
+      }
+      const scheduleAt = schedules.runs[0] ? timestamp(schedules.runs[0].created_at, now) : null;
       // The native cron is only a fallback for a healthy dispatched workflow.
       // Without dispatch, the native schedule is the primary trigger.
-      const fallback = target.dispatch && enabled && monitorOk && successAt !== null && now - successAt < target.staleMs;
-      if (schedules.length && scheduleAt === null) add("schedule-timestamp", `can't tell when it last ran on schedule (${noTime})`, undefined, { unknown: true });
-      else if (!schedules.length || now - scheduleAt >= target.scheduleMinutes * MINUTE) {
-        const message = !schedules.length ? "hasn't run on schedule (GitHub has none on record)"
+      const fallback = healthyDispatch && fresh;
+      if (schedules.runs.length && scheduleAt === null) add("schedule-timestamp", `can't tell when it last ran on schedule (${noTime})`, undefined, { unknown: true });
+      else if (!schedules.incomplete && (!schedules.runs.length || now - scheduleAt >= target.scheduleMinutes * MINUTE)) {
+        const message = !schedules.runs.length ? "hasn't run on schedule (GitHub has none on record)"
           : `hasn't run on schedule since ${discordTime(scheduleAt)}`;
         if (fallback) console.warn(`[fallback schedule] ${target.label}: ${message}`);
         else add("schedule", message);
       }
-    }
-    for (const run of runs) {
+    } else checked.add(freshnessScope);
+    for (const run of runs.values()) {
       if (isGhostQueue(prefix, run)) continue;
       const id = `${run.id}:${run.run_attempt || 1}`;
       // Construct links rather than echo arbitrary response URLs into Discord.
       const link = `https://github.com/${target.repo}/actions/runs/${run.id}`;
       const created = timestamp(run.created_at, now);
-      const completed = timestamp(run.completed_at || run.updated_at, now);
+      const previousFailure = state.incidents[`${prefix}/failed/${id}`];
+      const completed = completion(run) ?? previousFailure?.historicalAt ?? null;
       if (created === null || (run.status === "completed" && completed === null)) {
         add(`timestamp/${id}`, `can't tell when a run happened (${noTime})`, undefined, { link, unknown: true });
       }
       if (run.status === "completed") {
-        if (FAILED.has(run.conclusion) && (completed === null || now - completed <= HISTORY_MS)) {
+        if (FAILED.has(run.conclusion) && (previousFailure || completed === null || now - completed <= HISTORY_MS)) {
           add(`failed/${id}`, runOutcome(run.conclusion), `${prefix}/runs`, {
-            link, historical: true, historicalAt: completed, resolved: successAt !== null && completed !== null && successAt > completed,
+            link, historical: true, historicalAt: completed, resolved: laterSuccess(completed ?? previousFailure?.firstSeen),
           });
         } else if (!["success", "neutral", "skipped", ...FAILED].includes(run.conclusion)) {
           add(`conclusion/${id}`, runOutcome(run.conclusion), undefined, { link, unknown: true });
@@ -261,20 +353,19 @@ async function checkTarget(target, headers, now, state) {
         else if (now - started >= limit) add(`stuck/${id}`, `run has been ${doing} for ${formatDuration(now - started)}`, undefined, { link });
       } else add(`status/${id}`, "run is in an unrecognised state", undefined, { link, unknown: true });
     }
-    // A run disappearing from recent history is NOT recovery. Keep its incident
-    // until a later successful completion is actually observed. This also keeps
-    // failed delivery pending across the 24-hour initial backfill boundary.
+    // A failure can outlive the initial history window. Use positive recovery
+    // evidence so its pending delivery and reminders survive a partial read.
     for (const [key, incident] of Object.entries(state.incidents)) {
       if (!key.startsWith(`${prefix}/failed/`) || incident.closedAt != null || observations.some((p) => p.key === key)) continue;
       observations.push({ key, scope: `${prefix}/runs`, message: incident.message, historical: true,
         name: incident.name, reason: incident.reason, link: incident.link,
-        historicalAt: incident.historicalAt,
-        resolved: successAt !== null && incident.historicalAt != null && successAt > incident.historicalAt });
+        historicalAt: incident.historicalAt, attemptRecovered: recoveredAttempts.has(key),
+        resolved: incident.attemptRecovered || recoveredAttempts.has(key) || laterSuccess(incident.historicalAt ?? incident.firstSeen) });
     }
   } catch (e) { monitorOk = false; add("runs-api", `couldn't read recent runs (${githubTrouble(e.message)})`, `${prefix}/runs-api`);
     state.targetStatus ||= {}; state.targetStatus[prefix] = { runState: "unknown", checkedAt: now }; }
   if (observations.some((p) => p.unknown)) monitorOk = false;
-  return { observations, checked, monitorOk };
+  return { observations, checked, monitorOk, coverageKey };
 }
 
 function isWorkdayHost(source) {
@@ -402,7 +493,7 @@ function checkData(data, now, observations, checked, state, laptopDown) {
   }
 }
 
-async function checkAll(event, env, state, health) {
+async function checkAll(event, env, state, storage) {
   const now = Number(event.scheduledTime);
   if (!Number.isFinite(now)) throw new Error("Invalid scheduled timestamp");
   const { targets, invalid } = parseTargets(env);
@@ -410,10 +501,24 @@ async function checkAll(event, env, state, health) {
   if (!targets.length) observations.push(observation("config/empty", "config", ALERT_NAMES.config, "no valid targets to monitor"));
   const checked = new Set(["config"]);
   let monitorOk = !observations.length;
-  const results = await Promise.all(targets.map((target) => checkTarget(target, githubHeaders(env), now, state)));
+  const budget = tickBudget(env, targets, state, now);
   const healthEnabled = env.SOURCE_HEALTH_ENABLED === "true" ||
     (env.SOURCE_HEALTH_ENABLED !== "false" && targets.some((t) => t.repo === DEFAULT_REPO && t.workflow === "pipeline.yml"));
-  if (healthEnabled) results.push(checkHealth(health, env, now, state));
+  let health, healthResult;
+  if (healthEnabled) {
+    try { budget.health(); }
+    catch (e) {
+      monitorOk = false;
+      observations.push(observation("health-budget", "health-budget", ALERT_NAMES.sources, e.message, { unknown: true }));
+    }
+    if (!observations.some((p) => p.key === "health-budget")) {
+      checked.add("health-budget");
+      health = await storage.get("health");
+      healthResult = checkHealth(health, env, now, state);
+    }
+  }
+  const results = await Promise.all(targets.map((target) => checkTarget(target, budget, now, state)));
+  if (healthResult) results.push(healthResult);
   for (const result of results) {
     observations.push(...result.observations);
     for (const scope of result.checked) checked.add(scope);
@@ -423,7 +528,12 @@ async function checkAll(event, env, state, health) {
   const listed = healthEnabled && Object.keys(health?.sources ?? {}).length && now - scanAt < 30 * MINUTE && scanAt <= now + 5 * MINUTE;
   if (targets.length && !invalid.length) retire(state, new Set(targets.map((t) => t.key)), listed ? health.sources : null, now);
   reconcile(state, observations, checked, now);
-  return { problems: observations.map((p) => p.message), targets: targets.map((t) => t.label), monitorOk };
+  const coverageGaps = results.flatMap(({ coverageKey }) => coverageKey ? [coverageKey] : []);
+  const coveragePending = monitorOk && coverageGaps.length > 0 &&
+    coverageGaps.every((key) => !state.incidents[key]?.confirmed);
+  return { budget, result: { problems: observations.map((p) => p.message),
+    targets: targets.map((t) => t.label), monitorOk: monitorOk && !coverageGaps.length,
+    ...(coveragePending ? { coveragePending } : {}) } };
 }
 
 function monitor(env) {
@@ -441,7 +551,7 @@ export async function runScheduled(event, env = {}) {
     });
     if (!response.ok) throw new Error(`Incident monitor failed (HTTP ${response.status})`);
     const result = await response.json();
-    const failure = result.monitorOk === false ? "Monitor checks failed"
+    const failure = result.monitorOk === false && !result.coveragePending ? "Monitor checks failed"
       : result.deliveryOk === false ? "Alert delivery failed" : "";
     await heartbeat(env.HEALTHCHECK_URL, failure ? "fail" : "success", failure);
     return result;
@@ -500,12 +610,12 @@ export class IncidentMonitor {
     const event = await request.json();
     const state = await this.storage.get("state") || emptyState();
     if (state.lastTick != null && event.scheduledTime <= state.lastTick) return Response.json(state.result);
-    const result = await checkAll(event, this.env, state, await this.storage.get("health"));
+    const { budget, result } = await checkAll(event, this.env, state, this.storage);
     state.lastTick = event.scheduledTime;
     state.result = { ...result, deliveryOk: false };
     const save = () => this.storage.put("state", state);
     await save(); // Outbox and tick replay protection are durable before any POST.
-    state.result.deliveryOk = await deliverPending(state, this.env, event.scheduledTime, save);
+    state.result.deliveryOk = await deliverPending(state, this.env, event.scheduledTime, save, budget.send, budget.remaining);
     await save();
     return Response.json(state.result);
   }
