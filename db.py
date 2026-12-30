@@ -513,10 +513,12 @@ def read_data_summary(now):
     - open_jobs: visible feed groups last seen within the site's window;
     - newest_first_seen: max(jobs.first_seen), read from jobs_first_seen_idx;
     - postings_snapshot_at: the one posting_snapshot row's generated_ms, in seconds.
-    - open_jobs_by_source: the same visible feed groups, counted by source.
+    - open_jobs_by_source: the same visible feed groups, counted by source;
+    - database_bytes: the size of the whole database.
     Never raises: these checks must not fail a pipeline run.
     """
-    summary: dict[str, Any] = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
+    summary: dict[str, Any] = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None,
+                               "database_bytes": None}
     reads = {
         "open_jobs": ("""select count(*) from public.feed_jobs
                          where last_seen >= %s - make_interval(days => %s)""",
@@ -526,6 +528,7 @@ def read_data_summary(now):
                                  None, lambda v: v / 1000),
         "open_jobs_by_source": (OPEN_JOBS_BY_SOURCE_SQL, (_timestamp(now), SITE_WINDOW_DAYS),
                                 _open_jobs_by_source),
+        "database_bytes": ("select pg_database_size(current_database())", None, int),
     }
     try:
         conn = connect()

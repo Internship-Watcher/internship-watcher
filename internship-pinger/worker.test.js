@@ -1554,3 +1554,51 @@ test("a board missing from one report keeps its incident", async () => {
   assert.equal(h.data.get("state").incidents[key].confirmed, true);
   assert.equal(h.messages.filter((m) => m.includes("kept.test")).length, 1);
 });
+
+const MB = 1024 * 1024;
+test("Job data: the database alert opens at 250 MB, holds near the line and clears below 240 MB", async () => {
+  const h = dataHarness();
+  const at = async (minutes, bytes) => {
+    await healthData(h, { ...GOOD_DATA, database_bytes: bytes }, BASE + minutes * MIN);
+    if (minutes) h.fresh(minutes);
+    return (await h.tick(minutes)).problems;
+  };
+  assert.deepEqual(await at(0, 250 * MB - 1), []);
+  assert.deepEqual(await at(10, 245 * MB), [], "near the line without an open alert stays quiet");
+  assert.deepEqual(await at(20, 250 * MB), ["**Job data**: database is 250 MB of the free 500 MB"]);
+  await at(30, 262 * MB);
+  await at(40, 263 * MB);
+  await at(50, 245 * MB);
+  await at(60, 251 * MB);
+  assert.equal(h.messages.filter((m) => m.startsWith("🔴")).length, 1, "a changing size is one problem");
+  assert.ok(!h.messages.some((m) => m.startsWith("✅")), "245 MB does not clear it");
+  await at(70, 240 * MB - 1);
+  await at(80, 239 * MB);
+  assert.equal(h.messages.filter((m) => m.startsWith("✅") && m.includes("database is")).length, 1);
+  assert.deepEqual(await at(90, 245 * MB), [], "after it clears, 245 MB does not reopen it");
+});
+
+test("Job data: an old pipeline without a database size is quiet, an unreadable one is unknown", async () => {
+  const quietOne = dataHarness();
+  await healthData(quietOne, GOOD_DATA);
+  const result = await quietOne.tick();
+  assert.deepEqual([result.problems, result.monitorOk], [[], true]);
+  for (const bad of [null, "big", -1, 1.5]) {
+    const h = dataHarness();
+    assert.equal((await healthData(h, { ...GOOD_DATA, database_bytes: bad })).status, 204);
+    const unknown = await h.tick();
+    assert.deepEqual(unknown.problems, ["**Job data**: can't check the database size (the pipeline didn't report it)"]);
+    assert.equal(unknown.monitorOk, false);
+  }
+});
+
+test("Job data: a missing or unreadable size never clears an open database alert", async () => {
+  const h = dataHarness();
+  await healthData(h, { ...GOOD_DATA, database_bytes: 260 * MB });
+  await h.tick(); await h.tick(10);
+  for (const [minutes, extra] of [[20, { database_bytes: null }], [30, {}], [40, {}]]) {
+    await healthData(h, { ...GOOD_DATA, ...extra }, BASE + minutes * MIN);
+    h.fresh(minutes); await h.tick(minutes);
+  }
+  assert.ok(!h.messages.some((m) => m.startsWith("✅") && m.includes("database is")));
+});

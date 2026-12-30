@@ -189,7 +189,9 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute("update public.jobs set first_seen = %s where identity = %s",
                          (old, job_identity(self.board_copy)))
         db.refresh_feed_snapshot()
-        self.assertEqual(db.read_data_summary(datetime.now(timezone.utc))["open_jobs"], 2)
+        summary = db.read_data_summary(datetime.now(timezone.utc))
+        self.assertEqual(summary["open_jobs"], 2)
+        self.assertGreater(summary["database_bytes"], 1_000_000)
 
     def test_laptop_live_refresh_keeps_posts_visible_and_jobright_removable(self):
         now = datetime.now(timezone.utc)
