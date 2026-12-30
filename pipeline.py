@@ -5,16 +5,19 @@ import json
 import os
 import sys
 import time
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
 import psycopg
 
+import cleanup
 import db
 import state_db
 import watcher
 import workday_results
+from job_utils import SEASON_STARTS
 from project_config import validate_config
 from publish_shortlinks import VanshShortlinks
 from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
@@ -35,7 +38,12 @@ def monitor_source(record):
     return {key: record[key] for key in fields if key in record}
 
 
-def eligible_live_jobs(conn, ids, cfg):
+def laptop_config_hash(cfg, today: date) -> str:
+    started = [season for season, (month, day) in SEASON_STARTS.items() if (month, day) <= (today.month, today.day)]
+    return hashlib.sha256(json.dumps([cfg, today.year, started], sort_keys=True).encode("ascii")).hexdigest()
+
+
+def eligible_live_jobs(conn, ids, cfg, *, today: date | None = None):
     if not ids:
         return set()
     try:
@@ -50,7 +58,7 @@ def eligible_live_jobs(conn, ids, cfg):
                if c["ats"] == "workday" and c.get("top") is False}
     return {job_id for job_id, title, location, terms in rows
             if (roles is None or job_id.split(":", 2)[1] not in limited or roles.search(title.lower()))
-            and watcher.listing_matches({"title": title, "location": location, "terms": terms}, cfg)}
+            and watcher.listing_matches({"title": title, "location": location, "terms": terms}, cfg, today=today)}
 
 
 def publish_monitor_health(health):
@@ -97,6 +105,7 @@ def publish_monitor_health(health):
 def main():
     cfg = json.loads(CONFIG_PATH.read_text())
     validate_config(cfg)
+    today = datetime.fromtimestamp(time.time(), timezone.utc).date()
 
     previous_health = state_db.load_health()
     previous_sources = previous_health.get("sources", {})
@@ -110,7 +119,7 @@ def main():
     previous_workday_matches = 0
     payload_skipped = False
     if cfg.get("workday_source") == "laptop":
-        config_hash = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode("ascii")).hexdigest()
+        config_hash = laptop_config_hash(cfg, today)
         marker = previous_health.get(state_db.WORKDAY_PROCESSED)
         if (isinstance(marker, dict) and marker.get("config_hash") == config_hash
                 and type(marker.get("matching_jobs")) is int and marker["matching_jobs"] >= 0):
@@ -142,7 +151,7 @@ def main():
                 print(f"Workday marker reset failed: {type(exc).__name__}", file=sys.stderr)
 
     try:
-        all_jobs = watcher.discover(cfg)
+        all_jobs = watcher.discover(cfg, today=today)
     except Exception:
         forget_failed_skip()
         raise
@@ -189,7 +198,7 @@ def main():
                                   or not any(status in ("live", "removed") for status in jobright_checks.values()))
         # Count prior open rows first and commit their closures with the new listings.
         with db.connect() as conn:
-            live_eligible_ids = eligible_live_jobs(conn, jobright_live_ids | workday_live_ids, cfg)
+            live_eligible_ids = eligible_live_jobs(conn, jobright_live_ids | workday_live_ids, cfg, today=today)
             if live_eligible_ids is None:
                 laptop_checks_consumed = False
                 live_eligible_ids = set()
@@ -242,6 +251,8 @@ def main():
         removed = {job_id for job_id, status in workday_checks.items() if status == "removed"}
         if removed:
             db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, workday_checked_at)
+        if os.environ.get("DATABASE_URL"):
+            cleanup.run_daily(datetime.fromtimestamp(now, timezone.utc), delete_jobs=cfg.get("delete_old_jobs", False))
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         sync_failed = True

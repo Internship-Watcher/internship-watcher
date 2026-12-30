@@ -70,7 +70,7 @@ class MonitorHealthTests(unittest.TestCase):
         sources = {"board": {"ok": False, "error": "HTTP 500", "failing_since": 1}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
              patch.object(pipeline, "validate_config"), \
-             patch.object(pipeline.watcher, "discover", side_effect=lambda cfg: pipeline.watcher.SOURCE_HEALTH.update(sources) or []), \
+             patch.object(pipeline.watcher, "discover", side_effect=lambda cfg, *, today: pipeline.watcher.SOURCE_HEALTH.update(sources) or []), \
              patch.dict(pipeline.watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(pipeline.state_db, "load_health", return_value={}), \
              patch.object(pipeline.state_db, "save_health") as save, \

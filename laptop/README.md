@@ -11,7 +11,7 @@ Workday blocks GitHub's servers (HTTP 429), so a Windows laptop at home reads th
 
 A normal run takes about 3 minutes. Windows stops the task after 20.
 
-The laptop compresses each scan before saving it. `workday_results.data` holds one `zlib_b64` field with the zlib-compressed, base64-encoded scan. A scan can be up to 7 MiB before compression and 5 MiB as stored; over that it isn't saved, and Workday stops updating. The pipeline downloads a scan only when it's new, checks size, text, schema and freshness and still reads rows saved uncompressed. Local `--out` files stay plain JSON.
+The laptop compresses each scan before saving it. `workday_results.data` holds one `zlib_b64` field with the zlib-compressed, base64-encoded scan. A scan can be up to 7 MiB before compression and 5 MiB as stored; over that it isn't saved, and Workday stops updating. The pipeline follows the [scan reuse rules](../README.md#how-the-pipeline-works), checks size, text, schema and freshness and still reads rows saved uncompressed. Local `--out` files stay plain JSON.
 
 ### Checking missing jobs
 

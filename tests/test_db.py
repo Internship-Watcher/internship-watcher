@@ -216,7 +216,7 @@ class BoardClosureUnitTests(unittest.TestCase):
         scan = watcher.DiscoveredJobs([], boards)
         companies = [{"ats": "greenhouse", "board": board, "name": board} for board in ("empty", "partial")]
 
-        def discover(cfg):
+        def discover(cfg, *, today):
             for board in ("empty", "partial"):
                 watcher.SOURCE_HEALTH[watcher.board_url("greenhouse", board)] = {"ok": True}
             return scan
@@ -349,7 +349,7 @@ class LaptopBoardClosureTests(unittest.TestCase):
                                        workday_checked_at=None if direct else observed)
         health = {watcher.board_url("workday", self.board): {"ok": True, "truncated": capped}}
 
-        def discover(cfg):
+        def discover(cfg, *, today):
             watcher.SOURCE_HEALTH.update(health)
             return found
 

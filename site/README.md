@@ -177,6 +177,8 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 3. Visit the site, then check that the visit shows on the dashboard. The collector answers 204 even when it saves nothing, so also look for write warnings in the server log.
 4. Check that an account that isn't an owner can't open `/analytics` or `/status`.
 
+The pipeline purges page views older than 13 months in daily batches.
+
 Daily visitors are estimates, not unique people across days. A session ends after 30 minutes without activity, or at midnight UTC. Open jobs are counted without duplicates, while discovery volume counts every source's copy.
 
 ## Company icons
