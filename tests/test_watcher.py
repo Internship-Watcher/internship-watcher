@@ -16,6 +16,12 @@ def job(jid='greenhouse:example:123', **kwargs) -> dict[str, Any]:
 
 
 class UnknownSeasonTests(unittest.TestCase):
+    def test_configured_2028_and_older_seasons(self):
+        config = json.loads(Path("config.json").read_text())
+        for terms in (config["terms"], config["simplify"]["terms"]):
+            self.assertTrue(term_matches({"title": "Software Intern Summer 2028"}, terms))
+            self.assertFalse(term_matches({"title": "Software Intern Summer 2026"}, terms))
+
     def test_year_first_season_is_checked_before_unknown_year_fallback(self):
         wanted = ["Fall 2026", "Summer 2027"]
         for title in ("Software Intern Summer 2026", "2026 Summer Software Intern"):
