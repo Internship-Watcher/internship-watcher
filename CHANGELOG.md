@@ -8,7 +8,9 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, and `20270101000400_posting_signals.sql` in order between pipeline runs, before this release reaches `main`: the new pipeline needs them too. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, and `20270101000500_workday_link_candidates.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+
+After the migration and a successful run of the updated pipeline, enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The switch defaults to off, so the laptop omits `link_checks` until the reader is ready. The old pipeline rejects results that contain the new key.
 
 ### Added
 
@@ -21,6 +23,7 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
 - Added 108 Greenhouse, Lever, and Ashby internship boards. Their listings use the role filter for non-top companies.
 - Discord `#alerts` warns when the database reaches 250 MB, half of what Supabase's free plan allows.
+- The laptop can check up to 10 Workday links from vanshb03 per run. The pipeline holds a listing closed for 14 days after it records a confirmed removal of the same URL, even if the list still marks it active.
 
 ### Changed
 

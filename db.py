@@ -115,6 +115,8 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
           closed_at = null
         where (public.jobs.closed_at is null or public.jobs.closed_at <=
                coalesce(case when excluded.source = 'workday' then %s::timestamptz end, excluded.last_seen))
+          and (excluded.source <> 'vanshb03' or public.jobs.workday_link_removed_at is null
+               or public.jobs.workday_link_removed_at <= excluded.last_seen - interval '14 days')
           and (public.jobs.identity is distinct from excluded.identity
            or public.jobs.company is distinct from excluded.company
            or public.jobs.title is distinct from excluded.title
@@ -345,6 +347,21 @@ def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
         )
 
 
+def _close_confirmed_workday_links(removals, now, conn):
+    """A Workday removal wins over feed sightings until the hold expires."""
+    conn.execute(
+        """update public.jobs as job
+           set closed_at = coalesce(job.closed_at, %(now)s),
+               workday_link_removed_at = %(now)s
+           from jsonb_each_text(%(removals)s) as checked(id, url)
+           where job.source = 'vanshb03' and job.id like 'vanshb03:%%'
+             and job.id = checked.id and job.url = checked.url
+             and (job.workday_link_removed_at is null
+                  or job.workday_link_removed_at <= %(now)s - interval '14 days')""",
+        {"now": now, "removals": Jsonb(removals)},
+    )
+
+
 _CLOSE_FEED_SQL = """
     with settings as (
         select %(source)s::text as source, %(key)s::text as key,
@@ -434,13 +451,16 @@ _KEEP_LIVE_TIMERS_SQL = """
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
                             title_excluded_ids=None, *, jobright_live_ids: Set[str] = frozenset(),
-                            jobright_checked_at=None, conn=None, eligible_ids=None, live_eligible_ids=None):
+                            jobright_checked_at=None, conn=None, eligible_ids=None, live_eligible_ids=None,
+                            workday_link_removals=None):
     """Close removals and confirmed absences. The caller owns a supplied connection."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     checked_at = _timestamp(jobright_checked_at)
     live_stamp = checked_at.timestamp() if checked_at is not None else 0  # only used for live IDs
     if jobright_live_ids and checked_at is not None:
         sources = sources | {"jobright"}
+    if workday_link_removals:
+        sources = sources | {"vanshb03"}
     if not sources:
         return
     now = _timestamp(now)
@@ -450,7 +470,8 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             present = feed_seen_ids.get(source, set())
             inactive = (feed_inactive_ids or {}).get(source, set())
             live = jobright_live_ids if source == "jobright" and checked_at is not None else frozenset()
-            if not present and not inactive and not live:
+            link_removals = workday_link_removals if source == "vanshb03" else None
+            if not (present or inactive or live or link_removals):
                 continue
             # One private checkpoint per feed. Lock it so status changes and the
             # first-missing times commit together, including across runner restarts.
@@ -463,6 +484,8 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             ).fetchone()
             assert row is not None  # inserted just above
             current, = row
+            if link_removals:
+                _close_confirmed_workday_links(link_removals, now, conn)
             if live:
                 refresh = live if live_eligible_ids is None else live & live_eligible_ids
                 _refresh_live_jobs(conn, source, refresh, checked_at)

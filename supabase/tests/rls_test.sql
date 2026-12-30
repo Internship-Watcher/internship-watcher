@@ -227,6 +227,24 @@ from (values ('jobright:bb', interval '3 days'),
              ('jobright:ff', interval '3 days'),
              ('greenhouse:acme:3', interval '4 days')) as fixture(id, missing_for);
 
+insert into public.jobs (id, identity, company, title, url, source, closed_at)
+select id, id, 'Example', 'Intern', url, source, case when id = 'vanshb03:closed' then now() end
+from (values
+  ('vanshb03:open', 'vanshb03', 'https://example.wd5.myworkdayjobs.com/Example/job/US/Intern'),
+  ('vanshb03:closed', 'vanshb03', 'https://example.wd5.myworkdayjobs.com/Example/job/US/Intern'),
+  ('simplify:copy', 'simplify', 'https://example.wd5.myworkdayjobs.com/Example/job/US/Intern'),
+  ('vanshb03:short', 'vanshb03', 'https://go.vansh.nyc/example'),
+  ('vanshb03:spoof', 'vanshb03', 'https://example.wd5.myworkdayjobs.com.evil.test/Example'),
+  ('vanshb03:path', 'vanshb03', 'https://evil.test/example.wd5.myworkdayjobs.com/Example')
+) as fixture(id, source, url);
+
+do $$ begin
+  assert (select 'security_barrier=true' = any(reloptions) from pg_class
+          where oid = 'public.workday_link_candidates'::regclass), 'link candidates use a security barrier';
+  assert not has_table_privilege('service_role', 'public.workday_link_candidates', 'SELECT'),
+    'only the laptop can read link candidates';
+end $$;
+
 set local role workday_laptop;
 do $$ begin
   assert array(select id from public.jobright_check_candidates limit 8) =
@@ -238,6 +256,16 @@ do $$ begin
   assert not has_table_privilege('workday_laptop', 'public.state_docs', 'SELECT'), 'laptop cannot read state';
   assert not has_table_privilege('workday_laptop', 'public.jobright_check_candidates',
                                  'INSERT, UPDATE, DELETE'), 'laptop cannot write candidates';
+  assert array(select id from public.workday_link_candidates order by id) =
+    array['vanshb03:open'], 'only open vanshb03 IDs with a Workday URL';
+  assert (select url from public.workday_link_candidates where id = 'vanshb03:open') =
+    'https://example.wd5.myworkdayjobs.com/Example/job/US/Intern', 'view returns the Workday URL';
+  assert (select array_agg(column_name::text order by ordinal_position) from information_schema.columns
+          where table_schema = 'public' and table_name = 'workday_link_candidates') =
+    array['id', 'url'], 'link candidates expose only ID and URL';
+  assert not has_table_privilege('workday_laptop', 'public.workday_link_candidates',
+                                 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
+    'laptop cannot write link candidates';
 end $$;
 set local role anon;
 do $$ begin
@@ -245,12 +273,20 @@ do $$ begin
     perform id from public.jobright_check_candidates;
     raise exception 'FAIL: anon read Jobright candidates';
   exception when insufficient_privilege then null; end;
+  begin
+    perform id from public.workday_link_candidates;
+    raise exception 'FAIL: anon read Workday link candidates';
+  exception when insufficient_privilege then null; end;
 end $$;
 set local role authenticated;
 do $$ begin
   begin
     perform id from public.jobright_check_candidates;
     raise exception 'FAIL: authenticated user read Jobright candidates';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform id from public.workday_link_candidates;
+    raise exception 'FAIL: authenticated user read Workday link candidates';
   exception when insufficient_privilege then null; end;
 end $$;
 rollback;

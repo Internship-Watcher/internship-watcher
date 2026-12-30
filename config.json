@@ -3748,6 +3748,7 @@
     }
   ],
   "workday_source": "laptop",
+  "workday_link_checks": false,
   "title_exclude": [
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:retail|store|merchandis\\w*|fashion)\\b",
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:sales|account executive|business development)\\b",
