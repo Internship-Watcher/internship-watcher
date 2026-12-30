@@ -27,7 +27,7 @@ class CandidateTests(unittest.TestCase):
             {"id": "smartrecruiters:acme:6"},
             {"id": "simplify:2", "url": "https://job-boards.greenhouse.io/acme/jobs/2"},
         ]
-        with tempfile.TemporaryDirectory(dir=".pane/scratch") as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "new.json"
             with patch.dict(os.environ, {"POSTING_CANDIDATES": str(path)}):
                 stage_candidates(jobs, {job["id"] for job in jobs} - {"ashby:acme:old"})
@@ -39,7 +39,7 @@ class CandidateTests(unittest.TestCase):
                 stage_candidates(jobs, {"greenhouse:acme:1"})
 
     def test_empty_candidates_do_not_create_a_file(self):
-        with tempfile.TemporaryDirectory(dir=".pane/scratch") as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "new.json"
             with patch.dict(os.environ, {"POSTING_CANDIDATES": str(path)}):
                 stage_candidates([{"id": "workday:acme:1"}], {"workday:acme:1"})
@@ -48,7 +48,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_newly_resolved_urls_are_staged_without_old_backfills(self):
         target = "https://jobs.lever.co/acme/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        with tempfile.TemporaryDirectory(dir=".pane/scratch") as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "new.json"
             with patch.dict(os.environ, {"POSTING_CANDIDATES": str(path)}):
                 stage_candidates([{"id": "vanshb03:new", "url": "https://go.vansh.nyc/new"}], {"vanshb03:new"},
@@ -63,7 +63,7 @@ class CandidateTests(unittest.TestCase):
         self.assertIn("could not be staged", output.getvalue())
 
     def test_empty_and_failed_scans_are_nonfatal_and_never_connect(self):
-        with tempfile.TemporaryDirectory(dir=".pane/scratch") as folder:
+        with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "new.json"
             with (patch.dict(os.environ, {"POSTING_CANDIDATES": str(path)}),
                   patch("posting_signals.subprocess.run", side_effect=FileNotFoundError) as node,

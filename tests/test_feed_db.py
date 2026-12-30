@@ -193,6 +193,17 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         self.assertEqual(summary["open_jobs"], 2)
         self.assertGreater(summary["database_bytes"], 1_000_000)
 
+    def test_refresh_reports_feed_changes_that_were_not_recorded(self):
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("""create or replace function public.record_feed_changes() returns void
+                            language plpgsql as $$ begin raise exception 'broken'; end $$""")
+        db.upsert_jobs([{**self.feed_copy, "id": "simplify:new", "url": "https://example.test/new"}], self.board_seen)
+        with self.assertRaisesRegex(RuntimeError, "Feed changes"):
+            db.refresh_feed_snapshot()
+        # The list itself is still refreshed.
+        with psycopg.connect(TEST_URL) as conn:
+            self.assertEqual(conn.execute("select count(*) from public.feed_jobs where id = 'simplify:new'").fetchone(), (1,))
+
     def test_laptop_live_refresh_keeps_posts_visible_and_jobright_removable(self):
         now = datetime.now(timezone.utc)
         old, live_at = now - timedelta(days=46), now - timedelta(days=2)
