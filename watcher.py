@@ -20,7 +20,7 @@ import requests
 
 from job_utils import canonical_url, clean_job, term_matches
 from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
-from workday_results import parse_fetched_at
+from workday_results import UnchangedResults, parse_fetched_at
 
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
@@ -323,7 +323,8 @@ WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
 MAX_RETRY_AFTER = 10  # cap a server-supplied Retry-After on ordinary fetches; keeps a mass 429 inside the 15-minute job timeout (24 threads)
 WORKDAY_MAX_RETRY_AFTER = 6 * 3600  # cap a server-supplied Retry-After
-WORKDAY_RESULTS_LOADER: Callable[[list[str]], dict[str, Any]] | None = None  # callable(boards) -> validated laptop results, set by pipeline.py
+LAPTOP_RESULTS_URL = "workday:laptop-results"
+WORKDAY_RESULTS_LOADER: Callable[[list[str]], dict[str, Any] | UnchangedResults] | None = None
 
 
 def workday_posted_date(value, now=None):
@@ -735,7 +736,7 @@ class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
                  feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None,
-                 jobright_checks=None, *, aged_feed_jobs=()):
+                 jobright_checks=None, *, aged_feed_jobs=(), unchanged_sources=frozenset()):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
@@ -746,6 +747,7 @@ class DiscoveredJobs(list):
         self.feed_title_excluded_ids = feed_title_excluded_ids or {}
         self.jobright_checks = jobright_checks or {}
         self.aged_feed_jobs = aged_feed_jobs
+        self.unchanged_sources = unchanged_sources
 
 
 def discover(cfg):
@@ -780,20 +782,25 @@ def discover(cfg):
     jobright_enabled = cfg.get("jobright", {}).get("enabled", False)
     laptop = None
     laptop_checked_at = None
+    unchanged_sources = frozenset()
     if use_laptop and (workday or jobright_enabled):
-        laptop_health_url = "workday:laptop-results"
         try:
             loaded = loader([company_board(c) for c in workday])
-            laptop_checked_at = parse_fetched_at(loaded["fetched_at"])
-            laptop = loaded
-            SOURCE_HEALTH[laptop_health_url] = {"ok": True, "last_success": time.time()}
+            if isinstance(loaded, UnchangedResults):
+                unchanged_sources = frozenset([LAPTOP_RESULTS_URL, *(
+                    board_url("workday", company_board(c)) for c in workday
+                )])
+            else:
+                laptop_checked_at = parse_fetched_at(loaded["fetched_at"])
+                laptop = loaded
+                SOURCE_HEALTH[LAPTOP_RESULTS_URL] = {"ok": True, "last_success": time.time()}
         except Exception as exc:  # a missing table, stale row or DB error only skips Workday
             print(f"[warn] Laptop Workday results unavailable: {type(exc).__name__}")
-            previous_laptop = SOURCE_HEALTH.get(laptop_health_url, {})
+            previous_laptop = SOURCE_HEALTH.get(LAPTOP_RESULTS_URL, {})
             unavailable_since = (getattr(exc, "unavailable_since", None)
                                  or previous_laptop.get("laptop_unavailable_since")
                                  or time.time())
-            SOURCE_HEALTH[laptop_health_url] = {
+            SOURCE_HEALTH[LAPTOP_RESULTS_URL] = {
                 "ok": False,
                 "skipped": True,
                 "error": "Laptop Workday results unavailable",
@@ -841,7 +848,8 @@ def discover(cfg):
     with ThreadPoolExecutor(max_workers=24) as executor:
         other_results = list(executor.map(company_jobs, others))
     roles = board_roles(cfg)
-    for company, found in other_results + [workday_jobs(c) for c in workday]:
+    workday_results = [] if unchanged_sources else [workday_jobs(c) for c in workday]
+    for company, found in other_results + workday_results:
         # Non-top boards are broad employers: keep only titles in a configured role.
         wanted = found if company.get("top", True) or roles is None else [
             j for j in found if roles.search((j.get("title") or "").lower())]
@@ -890,4 +898,4 @@ def discover(cfg):
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
                           feed_title_excluded_ids=feed_title_excluded_ids,
                           jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None,
-                          aged_feed_jobs=list(eligible(aged)))
+                          aged_feed_jobs=list(eligible(aged)), unchanged_sources=unchanged_sources)

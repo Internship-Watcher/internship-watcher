@@ -11,7 +11,7 @@ Workday blocks GitHub's servers (HTTP 429), so a Windows laptop at home reads th
 
 A normal run takes about 3 minutes. Windows stops the task after 20.
 
-The laptop compresses each scan before saving it, because the pipeline downloads it every run. `workday_results.data` holds one `zlib_b64` field with the zlib-compressed, base64-encoded scan. The pipeline checks size, text, schema and freshness after decoding, and still reads rows saved uncompressed. Local `--out` files stay plain JSON.
+The laptop compresses each scan before saving it. `workday_results.data` holds one `zlib_b64` field with the zlib-compressed, base64-encoded scan. A scan can be up to 7 MiB before compression and 5 MiB as stored; over that it isn't saved, and Workday stops updating. The pipeline downloads a scan only when it's new, checks size, text, schema and freshness and still reads rows saved uncompressed. Local `--out` files stay plain JSON.
 
 ### Checking missing jobs
 
@@ -70,7 +70,7 @@ powershell -ExecutionPolicy Bypass -File laptop\install_task.ps1 -NoPassword
 
 ## Daily use
 
-**Updates:** the laptop updates itself from `main` at the start of each run. If a change alters what the laptop sends, the pipeline must understand it first. Merge just after a laptop run, so the pipeline runs the new code before the laptop next saves, and see the release's rollout note in `CHANGELOG.md`.
+**Updates:** the laptop updates itself from `main` at the start of each run. If a change alters what the laptop sends, the pipeline must understand it first. Merge just after a laptop run, so the pipeline runs the new code before the laptop next saves, and see the release's rollout note in `CHANGELOG.md`. A higher size limit needs nothing extra while scans are still under the old one.
 
 **Gaming:** if VALORANT is running, the script reads one company at a time at idle priority. Otherwise it reads three at a time at below-normal priority. Add other games to `$games` in `run_workday.ps1`.
 

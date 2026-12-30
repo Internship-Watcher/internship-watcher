@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import watcher
 import workday_fetch
+import workday_results
 from job_feeds import board_url
 from source_health import (LAPTOP_RESULTS_ALERT_AFTER, build_health,
                            health_exit_code)
@@ -37,7 +38,7 @@ class ResultsStorageTests(unittest.TestCase):
         self.addCleanup(db_patch.stop)
 
     def read(self, data):
-        self.conn.execute.return_value.fetchone.return_value = (data,)
+        self.conn.execute.return_value.fetchone.return_value = (self.now, data)
         return read_results_db('unused', [BOARD], self.now)
 
     def test_writes_compressed_and_reads_both_formats(self):
@@ -54,7 +55,40 @@ class ResultsStorageTests(unittest.TestCase):
                             (sample(self.now - timedelta(hours=3)), 'Stale results')):
             packed = zlib.compress(json.dumps(data).encode())
             with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                stamp = workday_results.parse_fetched_at(data.get('fetched_at', self.now.isoformat()))
+                self.conn.execute.return_value.fetchone.return_value = (
+                    stamp, {'zlib_b64': base64.b64encode(packed).decode()})
+                read_results_db('unused', [BOARD], self.now)
+
+    def test_rejects_invalid_or_mismatched_row_timestamp(self):
+        data = sample(self.now)
+        for stamp in (datetime.max.replace(tzinfo=timezone.utc), self.now.replace(tzinfo=None),
+                      self.now - timedelta(minutes=1)):
+            self.conn.execute.return_value.fetchone.return_value = (stamp, data)
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, 'timestamp'):
+                read_results_db('unused', [BOARD], self.now)
+
+    def test_workday_snapshot_above_five_mib_round_trips(self):
+        data = sample(self.now)
+        job = data['boards'][BOARD]['jobs'][0]
+        data['boards'][BOARD]['jobs'] = [
+            {**job, 'title': 'Intern ' + 'A' * 480, 'location': 'B' * 480,
+             'url': f"{job['url']}{i}", 'id': f"{job['id']}{i}"}
+            for i in range(5000)
+        ]
+        self.assertGreater(len(json.dumps(data)), 5 * 1024 * 1024)
+        self.conn.execute.return_value.rowcount = 1
+        write_results_db('unused', data)
+        stored = self.conn.execute.call_args.args[1]['data'].obj
+        self.assertLess(len(json.dumps(stored)), 5 * 1024 * 1024)
+        self.assertEqual(self.read(stored), data)
+
+    def test_seven_mib_is_the_bounded_read_limit(self):
+        packed = zlib.compress(b' ' * (7 * 1024 * 1024 + 1))
+        with patch.object(workday_results, 'decompress_json', wraps=workday_results.decompress_json) as decode:
+            with self.assertRaisesRegex(ValueError, 'Decompressed JSON too large'):
                 self.read({'zlib_b64': base64.b64encode(packed).decode()})
+        self.assertEqual(decode.call_args.args[1], 7 * 1024 * 1024)
 
     def test_text_postgres_cannot_store_is_rejected_on_write_and_read(self):
         # jsonb refused these before compression hid them from the database.

@@ -69,6 +69,8 @@ vanshb03 posts `go.vansh.nyc` links. The pipeline looks up where each one goes, 
 
 Supabase's free plan allows 5 GB of downloads a month, and the pipeline runs about 4,300 times a month. Data sent to the database doesn't count; data read from it does. So a pipeline step must not read a whole table or a large document every run: compare in the database and return only the rows or counts needed.
 
+The pipeline checks the laptop scan's timestamp in Supabase. When it matches a fresh scan already processed with the current config, Supabase sends only the timestamp. The pipeline reuses that scan's health observations and waits for new Workday data before updating listings or closure timers.
+
 ## Setup
 
 ```bash
