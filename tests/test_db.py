@@ -1043,13 +1043,98 @@ class JobsDatabaseTests(unittest.TestCase):
         self.assertEqual(names, {"NewCo", "FeedCo"})
 
     def test_shortlink_cache_round_trip_keeps_health_separate(self):
-        cache = {"links": {"1Im": {"url": "https://jobs.example/posting/123"},
+        cache: state_db.ShortlinkState = {"links": {"1Im": {"url": "https://jobs.example/posting/123"},
                            "failed": {"retry_at": 12345}}, "retry_at": 54321}
         self.assertEqual(state_db.load_shortlinks(), {})
         state_db.save_health({"matching_jobs": 12})
         state_db.save_shortlinks(cache)
         self.assertEqual(state_db.load_shortlinks(), cache)
         self.assertEqual(state_db.load_health(), {"matching_jobs": 12})
+
+    def test_shortlink_parts_import_once_and_pick_up_an_old_writer(self):
+        first = {"a": {"url": "https://jobs.example/a"}, "b": {"retry_at": 9}}
+        state_db.save_shortlinks({"links": first, "retry_at": 60})
+        pending = state_db.ShortlinkImport()
+        self.assertEqual(state_db.load_shortlink_parts({"a"}, pending), {"links": {"a": first["a"]}, "retry_at": 60})
+        with patch.object(state_db, "decompress_json", side_effect=AssertionError("legacy read repeated")):
+            self.assertEqual(state_db.load_shortlink_parts({"b", "absent"}, pending),
+                             {"links": {"b": first["b"]}, "retry_at": 60})
+        state_db.save_shortlink_parts({"links": {"c": {"url": "https://jobs.example/c"}}, "retry_at": 120}, pending)
+        with patch.object(state_db, "decompress_json", side_effect=AssertionError("legacy re-imported")):
+            self.assertEqual(state_db.load_shortlink_parts({"b"}, state_db.ShortlinkImport()),
+                             {"links": {"b": first["b"]}, "retry_at": 120})
+        # An old version can read and overwrite the legacy document after the import.
+        self.assertEqual(state_db.load_shortlinks(), {"links": first, "retry_at": 60})
+        state_db.save_shortlinks({"links": {"d": {"url": "https://jobs.example/d"}, "a": {"retry_at": 180}},
+                                  "retry_at": 90})
+        pending = state_db.ShortlinkImport()
+        self.assertEqual(state_db.load_shortlink_parts({"a", "b", "c", "d"}, pending),
+                         {"links": {**first, "c": {"url": "https://jobs.example/c"},
+                                    "d": {"url": "https://jobs.example/d"}}, "retry_at": 120})
+        state_db.save_shortlink_parts({}, pending)
+        self.assertEqual(state_db.load_shortlink_parts({"d"}, state_db.ShortlinkImport()),
+                         {"links": {"d": {"url": "https://jobs.example/d"}}, "retry_at": 120})
+
+    def test_shortlink_parts_restart_an_interrupted_import(self):
+        entry: state_db.ShortlinkEntry = {"url": "https://jobs.example/a"}
+        state_db.save_shortlinks({"links": {"a": entry, "b": {"retry_at": 9}}})
+        state_db.save_shortlink_parts({"links": {"a": entry}}, state_db.ShortlinkImport())
+        pending = state_db.ShortlinkImport()
+        state_db.load_shortlink_parts({"b"}, pending)
+        merge = state_db._merge_shortlink_parts
+
+        def interrupted(conn, values):
+            merge(conn, values)
+            raise RuntimeError("interrupted after copying rows")
+
+        with patch.object(state_db, "_merge_shortlink_parts", side_effect=interrupted):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                state_db.save_shortlink_parts({}, pending)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select key from public.state_parts").fetchall(), [("a",)])
+        pending = state_db.ShortlinkImport()
+        expected = {"links": {"a": entry, "b": {"retry_at": 9}}}
+        self.assertEqual(state_db.load_shortlink_parts({"a", "b"}, pending), expected)
+        state_db.save_shortlink_parts({}, pending)
+        self.assertEqual(state_db.load_shortlink_parts({"a", "b"}, state_db.ShortlinkImport()), expected)
+
+    def test_shortlink_parts_writes_only_changed_keys(self):
+        link: state_db.ShortlinkEntry = {"url": "https://jobs.example/a"}
+        state_db.save_shortlink_parts({"links": {"a": link, "b": {"retry_at": 9}}, "retry_at": 20},
+                                      state_db.ShortlinkImport())
+        with db.connect() as conn:
+            before = dict(conn.execute("select key, xmin::text from public.state_parts"))
+        state_db.save_shortlink_parts({"links": {"a": link, "b": {"retry_at": 10}}, "retry_at": 15},
+                                      state_db.ShortlinkImport())
+        with db.connect() as conn:
+            after = dict(conn.execute("select key, xmin::text from public.state_parts"))
+        self.assertEqual({key for key in before if before[key] != after[key]}, {"b"})
+        self.assertEqual(state_db.load_shortlink_parts({"b"}, state_db.ShortlinkImport()),
+                         {"links": {"b": {"retry_at": 10}}, "retry_at": 20})
+
+    def test_backfill_preserves_tracker_attachment(self):
+        from job_utils import job_identity
+
+        now = datetime.now(timezone.utc)
+        user = "00000000-0000-4000-8000-000000000102"
+        original = self.job(id="vanshb03:dismissed", source="vanshb03", url="https://go.vansh.nyc/dismissed")
+        resolved = {**original, "url": "https://jobs.example/posting/dismissed"}
+        db.upsert_jobs([original], now)
+        with db.connect() as conn:
+            conn.execute("insert into auth.users (id) values (%s)", (user,))
+            conn.execute("insert into public.user_jobs (user_id, job_id, notes) values (%s, %s, 'Keep')",
+                         (user, original["id"]))
+        try:
+            urls = {original["id"]: original["url"]}
+            self.assertEqual(db.update_resolved_job_urls([resolved], urls), 1)
+            self.assertEqual(db.update_resolved_job_urls([resolved], urls), 0)
+            with db.connect() as conn:
+                self.assertEqual(conn.execute("""select j.identity, t.notes from public.user_jobs t
+                                                 join public.jobs j on j.id = t.job_id where t.user_id = %s""",
+                                              (user,)).fetchall(), [(job_identity(resolved), "Keep")])
+        finally:
+            with db.connect() as conn:
+                conn.execute("delete from auth.users where id = %s", (user,))
 
     def test_backfill_updates_identity_without_reopening_or_redating_jobs(self):
         now = datetime.now(timezone.utc)

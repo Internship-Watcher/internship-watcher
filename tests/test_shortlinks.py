@@ -32,7 +32,7 @@ class ActiveJobWindowTests(unittest.TestCase):
 
 class ShortlinkStorageTests(unittest.TestCase):
     def test_writes_compressed_and_reads_both_formats(self):
-        cache = {'links': {str(i): {'url': TARGET} for i in range(100)}, 'retry_at': 0}
+        cache: state_db.ShortlinkState = {'links': {str(i): {'url': TARGET} for i in range(100)}, 'retry_at': 0}
         connection = Mock()
         connection.__enter__ = Mock(return_value=connection)
         connection.__exit__ = Mock(return_value=False)
@@ -59,34 +59,36 @@ class ShortlinkPipelineTests(unittest.TestCase):
         health.start()
         self.addCleanup(health.stop)
 
-    def test_pipeline_resolves_shortlink_before_upsert_without_changing_feed_id(self):
+    def test_pipeline_resolves_shortlink_after_upsert_without_changing_feed_id(self):
         job = {'id': 'vanshb03:f5243bbd-b00b-42b4-8959-b3e5d483e38a',
                'company': 'NVIDIA', 'title': 'Developer Technology Intern, AI',
                'location': 'Santa Clara, CA', 'terms': ['Summer 2027'], 'url': SHORT}
         jobs = watcher.DiscoveredJobs([job], {})
         response = Mock(status_code=302, headers={'Location': TARGET})
         # No database or network I/O: exercise the actual scheduled entrypoint.
-        connection = Mock()
-        connection.__enter__ = Mock(return_value=connection)
-        connection.__exit__ = Mock(return_value=False)
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
         connection.execute.return_value.fetchone.return_value = None
         with patch.object(pipeline.state_db, '_connect', return_value=connection), \
              patch.object(pipeline.watcher, 'discover', return_value=jobs), \
              patch.object(pipeline.db, 'load_unresolved_vansh_jobs', return_value=[]), \
-             patch.object(pipeline.db, 'update_resolved_job_urls'), \
+             patch.object(pipeline.db, 'update_resolved_job_urls', return_value=1) as backfill, \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
              patch.object(pipeline.db, 'connect'), \
              patch.object(pipeline.db, 'refresh_feed_snapshot'), \
              patch.object(pipeline.db, 'close_missing_feed_jobs'), \
              patch.object(pipeline.db, 'close_missing_jobs'), \
-             patch.object(pipeline.db, 'upsert_jobs', return_value=set()) as upsert, \
+             patch.object(pipeline.db, 'upsert_jobs', return_value={job['id']}) as upsert, \
              patch('requests.head', return_value=response), \
              patch('net_safety.is_public_url', return_value=True):
             pipeline.main()
         saved = upsert.call_args.args[0][0]
         self.assertEqual(saved['id'], job['id'])
-        self.assertEqual(job_identity(saved), job_identity({'url': TARGET}))
-        self.assertEqual(saved['url'], TARGET)
+        self.assertEqual(saved['url'], SHORT)
+        updated = backfill.call_args.args[0][0]
+        self.assertEqual(updated['id'], job['id'])
+        self.assertEqual(job_identity(updated), job_identity({'url': TARGET}))
+        self.assertEqual(updated['url'], TARGET)
 
     def test_pipeline_reuses_persisted_cache_and_backfills_without_reopening(self):
         import copy
@@ -99,8 +101,8 @@ class ShortlinkPipelineTests(unittest.TestCase):
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
              patch.object(pipeline.state_db, 'save_health'), \
-             patch.object(pipeline.state_db, 'load_shortlinks', return_value=copy.deepcopy(persisted)), \
-             patch.object(pipeline.state_db, 'save_shortlinks') as save, \
+             patch.object(pipeline.state_db, 'load_shortlink_parts', return_value=copy.deepcopy(persisted)), \
+             patch.object(pipeline.state_db, 'save_shortlink_parts') as save, \
              patch.object(pipeline.db, 'load_unresolved_vansh_jobs', return_value=[old]), \
              patch.object(pipeline.db, 'update_resolved_job_urls') as backfill, \
              patch.object(pipeline.db, 'sync_default_top_companies'), \
@@ -120,23 +122,35 @@ class ShortlinkPipelineTests(unittest.TestCase):
         backfill.assert_called_once_with([{'id': 'vanshb03:old', 'url': TARGET}], {'vanshb03:old': SHORT})
         self.assertEqual(close.call_args.args[0], {'vanshb03': {'vanshb03:current'}})
 
-    def test_cache_write_failure_stops_job_writes(self):
+    def test_cache_write_failure_keeps_job_writes_and_skips_backfill(self):
         import json
         cfg = {'companies': [], 'simplify': {'enabled': False}, 'vanshb03': {'enabled': True}}
         job = {'id': 'vanshb03:current', 'url': SHORT}
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
              patch.object(pipeline.state_db, 'load_health', return_value={}), \
-             patch.object(pipeline.state_db, 'load_shortlinks', return_value={}), \
-             patch.object(pipeline.state_db, 'save_shortlinks', side_effect=RuntimeError('cache unavailable')), \
+             patch.object(pipeline.state_db, 'load_shortlink_parts', return_value={}), \
+             patch.object(pipeline.state_db, 'save_shortlink_parts', side_effect=RuntimeError('cache unavailable')), \
              patch.object(pipeline.db, 'load_unresolved_vansh_jobs', return_value=[]), \
              patch.object(pipeline.db, 'update_resolved_job_urls') as backfill, \
-             patch.object(pipeline.db, 'upsert_jobs') as upsert, \
+             patch.object(pipeline.db, 'upsert_jobs', return_value={job['id']}) as upsert, \
+             patch.object(pipeline.db, 'sync_default_top_companies'), \
+             patch.object(pipeline.db, 'connect'), \
+             patch.object(pipeline.db, 'close_missing_feed_jobs'), \
+             patch.object(pipeline.db, 'close_missing_jobs'), \
+             patch.object(pipeline.db, 'refresh_feed_snapshot') as refresh, \
+             patch.object(pipeline.state_db, 'save_health') as health, \
+             patch.object(pipeline, 'publish_monitor_health') as handoff, \
              patch('requests.head', return_value=Mock(status_code=302, headers={'Location': TARGET})), \
              patch('net_safety.is_public_url', return_value=True), \
              patch.object(watcher, 'discover', return_value=[job]):
             self.assertEqual(pipeline.main(), 1)
         backfill.assert_not_called()
-        upsert.assert_not_called()
+        upsert.assert_called_once()
+        self.assertEqual(upsert.call_args.args[0], [job])
+        self.assertEqual(job['url'], SHORT)
+        refresh.assert_called_once_with()
+        health.assert_called_once()
+        handoff.assert_called_once()
 
 
 class ShortlinkResolverTests(unittest.TestCase):
@@ -283,6 +297,14 @@ class ShortlinkResolverTests(unittest.TestCase):
             self.resolve([self.job()])
         self.head.assert_not_called()
         self.assertNotIn('1Im', self.cache['links'])
+
+    def test_request_cap_and_pacing(self):
+        jobs = [self.job(str(i)) for i in range(41)]
+        with patch('shortlinks.time.monotonic', return_value=0):
+            self.resolve(jobs)
+        self.assertEqual(self.head.call_count, 40)
+        self.assertEqual([call.args for call in self.sleep.call_args_list], [(0.5,)] * 39)
+        self.assertEqual(jobs[-1]['url'], 'https://go.vansh.nyc/40')
 
     def test_rate_limit_pauses_all_requests_across_runs_but_not_cached_hits(self):
         self.head.return_value = self.response(429, **{'retry-after': '7200'})

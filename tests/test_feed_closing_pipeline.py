@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, Mock, patch
 import psycopg
 
 import pipeline
+import shortlinks
 import watcher
 import db
 import workday_results
@@ -550,8 +551,8 @@ class FeedSnapshotTests(unittest.TestCase):
                  patch.object(watcher.requests, "get", return_value=MagicMock(
                      status_code=200, headers={}, json=lambda: [row])), \
                  patch.object(db, "load_unresolved_vansh_jobs", return_value=[]), \
-                 patch.object(pipeline.state_db, "load_shortlinks", return_value={}), \
-                 patch.object(pipeline.shortlinks, "resolve_jobs"), \
+                 patch.object(pipeline.state_db, "load_shortlink_parts", return_value={}), \
+                 patch.object(shortlinks, "resolve_jobs"), \
                  patch.object(db, "update_resolved_job_urls"):
                 watcher.discover.side_effect = discover
                 calls.feed.side_effect = close
@@ -681,8 +682,9 @@ class FeedSnapshotTests(unittest.TestCase):
 
     def test_failed_read_before_first_write_skips_refresh(self):
         with self.pipeline_calls({"companies": [], "vanshb03": {"enabled": True}}) as calls, \
-             patch.object(pipeline.state_db, "load_shortlinks", side_effect=RuntimeError("read failed")), \
+             patch.object(pipeline.state_db, "load_shortlink_parts", side_effect=RuntimeError("read failed")), \
              redirect_stderr(StringIO()) as stderr:
+            watcher.discover.return_value.append({"id": "vanshb03:new", "url": "https://go.vansh.nyc/new"})
             self.assertEqual(pipeline.main(), 1)
             calls.refresh.assert_not_called()
             self.assertIn("read failed", stderr.getvalue())

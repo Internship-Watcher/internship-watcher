@@ -39,6 +39,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 
 ### Fixed
 
+- New jobs and closings reach the public feed before uncached short-link lookups begin. If that pass fails, the published feed and health reporting remain available.
 - Company suggestions in Settings cover every company with an open role. They came from 1,000 jobs at most.
 - The feed's Location filter and the locations in Settings treat a state's name and abbreviation alike, so "Texas" and "TX" find the same roles. "CA" also finds Canada, but no longer Chicago.
 - `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.

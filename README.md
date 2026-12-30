@@ -27,9 +27,9 @@ The Discord bot lives in a separate repository, [`avyukthNarra/internship-watche
 Each run:
 
 1. Loads `config.json` and calls `watcher.discover()` to read and filter the company boards and lists.
-2. Turns `go.vansh.nyc` short links into the real posting links.
-3. Saves the jobs, keeping the time each one was first seen, and closes the ones that are gone.
-4. Saves a source-health summary and sends it to the alert Worker.
+2. Applies any stored short-link targets, saves new jobs and closings, and refreshes the public feed. Jobs keep the time each one was first seen.
+3. Resolves remaining short links, saves the results, and refreshes the public feed again if any job URL changed.
+4. Reads the final job counts, saves a source-health summary, and sends it to the alert Worker.
 
 | File | Job |
 | --- | --- |
@@ -37,7 +37,7 @@ Each run:
 | `watcher.py` | Reads boards and lists, and applies the filters |
 | `job_feeds.py` | Board addresses and response checks |
 | `job_utils.py` | Job identity, field cleaning and season matching |
-| `shortlinks.py`, `net_safety.py` | Short links, and the check that a link points to a public address |
+| `publish_shortlinks.py`, `shortlinks.py`, `net_safety.py` | Cached URL updates, bounded short-link lookups, and public-address checks |
 | `db.py`, `state_db.py` | Jobs, closings and saved state in Supabase |
 | `source_health.py` | Source health and the run's exit status |
 | `project_config.py` | Checks `config.json` |
@@ -60,9 +60,9 @@ A failed or incomplete read never closes jobs. That includes a SimplifyJobs or v
 
 vanshb03 posts `go.vansh.nyc` links. The pipeline looks up where each one goes, so the same job from two sources becomes one row. It never opens the employer's page itself.
 
-- **Limits:** 40 requests per run, half a second apart, within 60 seconds. New jobs go first, then older ones the website still shows.
-- **Failures:** retried after 24 hours. A 429 pauses all lookups for 1 to 24 hours.
-- **Storage:** found links are kept for good, compressed, in `state_docs` under `vansh_shortlinks`. If an existing short link is ever pointed somewhere else, its entry has to be removed by hand.
+- **Limits:** 40 requests per run, at least half a second apart, with new requests starting within 60 seconds. New jobs go first, then older unresolved listings in the site's 45-day window.
+- **Retries:** a failed redirect is retried after 24 hours. A 429 pauses all lookups for 1 to 24 hours.
+- **Storage:** each lookup is stored separately in private `state_parts` under `vansh_shortlinks_by_key`. A run reads only the keys it needs and the shared pause. The pipeline imports the legacy `state_docs` cache on first use and picks up any subsequent writes from an older pipeline. To pick up a changed redirect, clear its cached entry and any legacy copy.
 - **Unresolved links:** the job keeps its short link, and duplicates are matched by company, title, location and season instead.
 
 ### Download limit
@@ -162,4 +162,4 @@ gitleaks git --redact --no-banner --verbose .
 
 - **A board returns 404:** its name probably changed. Check the new one with `verify_boards.py` before editing `config.json`.
 - **No new Workday jobs:** see [`laptop/README.md`](laptop/README.md#troubleshooting).
-- **A run failed:** a run fails on a database error, when it can't send its health summary, or when more than five sources (or at least 10% of them) have been down for 5 hours. The alert Worker reports single sources.
+- **A run failed:** a run fails on a database error, when it can't send its health summary, or when more than five sources (or at least 10% of them) have been down for 5 hours. The alert Worker reports single sources. Errors during the short-link pass leave the jobs, closings and first feed refresh published and still let the pipeline send health.
