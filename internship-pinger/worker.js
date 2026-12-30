@@ -31,6 +31,10 @@ const IN_FLIGHT = ["queued", "in_progress", "waiting", "pending", "requested"];
 const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
 // Job-data sanity thresholds (numbers come from the pipeline's health summary).
 const DATA_LIMITS = Object.freeze({
+  // Half of the free plan's 500 MB. An open alert closes only below the lower size,
+  // so a database sitting near the line doesn't open and close it repeatedly.
+  databaseOpenBytes: 250 * 1024 * 1024,
+  databaseCloseBytes: 240 * 1024 * 1024,
   // Alert when open jobs fall below this share of the day's highest count. Seasonal
   // decline is gradual and never halves in a day; a broken closure sweep or upsert does.
   openJobsDropFraction: 0.5,
@@ -495,6 +499,18 @@ function checkData(data, now, observations, checked, state, laptopDown) {
   checked.add("data");
   const count = (v) => Number.isSafeInteger(v) && v >= 0 ? v : null;
   const n = (v) => v.toLocaleString("en-US");
+  const size = count(data.database_bytes);
+  // Pipelines from before this number don't send it: leave the scope unchecked, without an alert.
+  if (size === null) {
+    if (Object.hasOwn(data, "database_bytes")) {
+      add("database-size-unknown", `can't check the database size ${missing}`, "data/database-size", { unknown: true });
+    }
+  } else {
+    checked.add("data/database-size");
+    const incident = state.incidents["data/database-size"];
+    const threshold = incident && incident.closedAt == null ? DATA_LIMITS.databaseCloseBytes : DATA_LIMITS.databaseOpenBytes;
+    if (size >= threshold) add("database-size", `database is ${Math.round(size / (1024 * 1024))} MB of the free 500 MB`, "data/database-size");
+  }
   const open = count(data.open_jobs), max = count(data.open_jobs_24h_max);
   if (open === null) add("open-jobs-unknown", `can't check open jobs ${missing}`, "data/open-jobs", { unknown: true });
   else {

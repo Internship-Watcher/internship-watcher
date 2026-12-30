@@ -4,6 +4,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
+from typing import LiteralString
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -21,7 +22,7 @@ class FeedChangesTests(unittest.TestCase):
         self.clean()
         self.now = datetime.now(timezone.utc) - timedelta(hours=2)
 
-    def execute(self, sql: str, params: tuple[object, ...] = ()):
+    def execute(self, sql: LiteralString, params: tuple[object, ...] = ()):
         return self.conn.execute(sql, params)
 
     def clean(self) -> None:
@@ -131,7 +132,7 @@ class FeedChangesTests(unittest.TestCase):
                 row = next(row for row in result["jobs"] if row["id"] == JOB)
                 self.assertEqual(set(row), {
                     "id", "identity", "company", "title", "location", "url", "source", "terms",
-                    "category", "first_seen", "last_seen", "member_identities",
+                    "category", "first_seen", "last_seen", "member_identities", "member_role_labels",
                 })
                 for sql in ("select * from public.feed_change_rows", "select * from public.feed_change_state",
                             "select public.refresh_feed_snapshot()", "select public.record_feed_changes()"):

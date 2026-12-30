@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Fetch matching internships and synchronize them to Supabase."""
-import copy
 import hashlib
 import json
 import os
@@ -14,10 +13,10 @@ import psycopg
 
 import db
 import state_db
-import shortlinks
 import watcher
 import workday_results
 from project_config import validate_config
+from publish_shortlinks import VanshShortlinks
 from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
                            open_jobs_history, source_job_counts)
 
@@ -25,7 +24,8 @@ from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
 CONFIG_PATH = Path(__file__).with_name("config.json")
 # Job-data numbers the alert Worker checks; None means unknown (failed read).
 SOURCE_DATA_FIELDS = ("open_jobs_by_source", "open_jobs_by_source_24h_max")
-DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at", *SOURCE_DATA_FIELDS)
+DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at", "database_bytes",
+               *SOURCE_DATA_FIELDS)
 
 
 def monitor_source(record):
@@ -157,6 +157,7 @@ def main():
 
     write_attempted = False
     sync_failed = False
+    vansh = VanshShortlinks() if cfg.get("vanshb03", {}).get("enabled", False) else None
     try:
         aged = getattr(all_jobs, "aged_feed_jobs", ())
         if aged:
@@ -167,20 +168,8 @@ def main():
                 print(f"Known listing lookup failed: {type(exc).__name__}", file=sys.stderr)
                 known_ids = set()
             all_jobs.extend(job for job in aged if job["id"] in known_ids)
-        if cfg.get("vanshb03", {}).get("enabled", False):
-            cache = state_db.load_shortlinks()
-            previous_cache = copy.deepcopy(cache)
-            stored_jobs = db.load_unresolved_vansh_jobs(now)
-            original_urls = {job["id"]: job["url"] for job in stored_jobs}
-            # Current discoveries first; backfill older visible rows with the
-            # remaining request budget. Do not upsert/reopen historical rows.
-            shortlinks.resolve_jobs([*all_jobs, *stored_jobs], cache)
-            if cache != previous_cache:
-                # Save before job writes: retries reuse successful resolutions.
-                write_attempted = True
-                state_db.save_shortlinks(cache)
-            write_attempted = True
-            db.update_resolved_job_urls(stored_jobs, original_urls)
+        if vansh is not None:
+            vansh.apply_cached(all_jobs)
         write_attempted = True
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
@@ -267,6 +256,13 @@ def main():
     if sync_failed:
         forget_failed_skip()
         return 1
+    if vansh is not None:
+        try:
+            vansh.resolve_after_publish(all_jobs, new_ids, now)
+        except Exception as exc:
+            print(f"Shortlink sync failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            sync_failed = True
+            forget_failed_skip()
 
     # Cheap reads after this run's writes; a failure is reported as unknown, never fatal.
     data = db.read_data_summary(now)
@@ -315,7 +311,7 @@ def main():
         "open_jobs_hourly": open_jobs_hourly,
         "open_jobs_by_source_hourly": group_history,
     }
-    exit_code = health_exit_code(health)
+    exit_code = int(sync_failed) or health_exit_code(health)
     completed_stamp = processed_at if unchanged_sources else workday_checked_at
     try:
         if (not exit_code and config_hash is not None and completed_stamp is not None
@@ -335,9 +331,10 @@ def main():
         return 1
 
     print(f"Found {matching_jobs} matching postings, {len(new_ids)} new.")
+    sync_status = "shortlink sync failed" if sync_failed else "database sync OK"
     print(
         f"Sources: {health['successful_sources']} OK, {health['failed_sources']} failed "
-        f"({health['stale_failed_sources']} stale); database sync OK."
+        f"({health['stale_failed_sources']} stale); {sync_status}."
     )
     for url, record in sorted(source_records.items()):
         if record.get("skipped"):

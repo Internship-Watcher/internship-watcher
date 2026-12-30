@@ -71,7 +71,7 @@ begin
   ), live as materialized (
     select f.id, f.last_seen, o.observed_ms,
            decode(md5(row(f.identity, f.company, f.title, f.location, f.url, f.source,
-                          f.terms, f.category, f.first_seen, f.member_identities)::text), 'hex') as fingerprint
+                          f.terms, f.category, f.first_seen, f.member_identities, f.member_role_labels)::text), 'hex') as fingerprint
       from public.feed_jobs f left join observations o on o.id = f.id
      where f.last_seen >= cutoff
   ), upserts as (
@@ -165,7 +165,7 @@ language sql stable security definer set search_path = '' set timezone = 'UTC' a
         'id', f.id, 'identity', f.identity, 'company', f.company, 'title', f.title,
         'location', f.location, 'url', f.url, 'source', f.source, 'terms', f.terms,
         'category', f.category, 'first_seen', f.first_seen, 'last_seen', r.last_seen,
-        'member_identities', f.member_identities))
+        'member_identities', f.member_identities, 'member_role_labels', f.member_role_labels))
         from changes r join public.feed_jobs f on f.id = r.id where r.removed_at is null
     ), '[]'::jsonb),
     'removed', coalesce((select jsonb_agg(r.id) from changes r

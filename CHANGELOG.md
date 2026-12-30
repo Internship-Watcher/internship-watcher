@@ -8,18 +8,19 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Then apply `20261231000100_user_data_controls.sql`, also before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, and `20270101000300_feed_changes.sql` in order between pipeline runs, before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 ### Added
 
+- Site: a Privacy page, a placeholder Terms page, a footer with them and a Report a problem link, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
+- Discord `#alerts` warns when the database reaches 250 MB, half of what Supabase's free plan allows.
 
 ### Changed
 
-- The website shares compressed public feed and posting data across servers, reloads changed jobs by version, and checks watched searches about every five minutes. Apply `20270101000300_feed_changes.sql` between pipeline runs before deploying the site.
-
+- The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
 - The pipeline downloads the laptop's Workday scan only when it is new or the config changed, instead of on every run. Which jobs open and close is unchanged. A scan can now be up to 7 MiB before compression, up from 5.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
@@ -39,6 +40,8 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 
 ### Fixed
 
+- New jobs and closings reach the public feed before uncached short-link lookups begin. If that pass fails, the published feed and health reporting remain available.
+- A job listed by both Jobright and another source shows once when the match is certain (about 340 fewer duplicates on December 30). Saving or hiding either copy still counts. If the company already closed the job, Jobright's copy is hidden too.
 - Company suggestions in Settings cover every company with an open role. They came from 1,000 jobs at most.
 - The feed's Location filter and the locations in Settings treat a state's name and abbreviation alike, so "Texas" and "TX" find the same roles. "CA" also finds Canada, but no longer Chicago.
 - `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.

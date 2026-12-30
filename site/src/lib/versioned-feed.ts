@@ -33,6 +33,8 @@ function validJob(job: Candidate) {
     [job.identity, job.title, job.company, job.source, job.location, job.url].every(value => typeof value === "string") &&
     (job.category === null || typeof job.category === "string") &&
     strings(job.terms) && strings(job.member_identities) &&
+    (job.member_role_labels == null || (Array.isArray(job.member_role_labels) &&
+      job.member_role_labels.every(label => typeof label?.company === "string" && typeof label.title === "string"))) &&
     Number.isFinite(Date.parse(job.first_seen)) && Number.isFinite(Date.parse(job.last_seen));
 }
 
