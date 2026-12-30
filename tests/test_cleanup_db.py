@@ -103,6 +103,10 @@ class CleanupDatabaseTests(unittest.TestCase):
         self.job("vanshb03:beta", company="Beta", title="DataScience Intern")
         self.job("greenhouse:delta:closed", company="Delta", title="Cplusplus Intern", closed=OLD)
         self.job("jobright:delta", company="Delta Inc.", title="C++ Internship")
+        # Two closed copies of one job: only the first title matches the open one, but both dates count.
+        self.job("workday:eps:first", "eps", company="Eps", closed=OLD - timedelta(days=39))
+        self.job("workday:eps:second", "eps", company="Eps", title="SWE Intern", closed=OLD)
+        self.job("jobright:eps", company="Eps")
         self.job("simplify:gone", company="Gamma", closed=OLD)
         self.assertEqual(cleanup.preview(NOW), 1)
         self.assertEqual(self.delete_batch(NOW), 1)
