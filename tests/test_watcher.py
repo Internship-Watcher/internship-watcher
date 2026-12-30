@@ -1,7 +1,6 @@
 import json
 import tempfile
 import unittest
-from datetime import date
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -19,22 +18,19 @@ def job(jid='greenhouse:example:123', **kwargs) -> dict[str, Any]:
 class UnknownSeasonTests(unittest.TestCase):
     def test_year_first_season_is_checked_before_unknown_year_fallback(self):
         wanted = ["Fall 2026", "Summer 2027"]
-        today = date(2026, 8, 31)
         for title in ("Software Intern Summer 2026", "2026 Summer Software Intern"):
             with self.subTest(title=title):
-                self.assertFalse(term_matches({"title": title}, wanted, today=today))
-        self.assertTrue(term_matches({"title": "2026/Autumn Software Intern"}, wanted,
-                                     keep_unknown=False, today=today))
+                self.assertFalse(term_matches({"title": title}, wanted))
+        self.assertTrue(term_matches({"title": "2026/Autumn Software Intern"}, wanted, keep_unknown=False))
 
     def test_na_is_an_unknown_season_not_a_mismatch(self):
         j = {'title': 'Firmware Intern', 'terms': ['N/A']}
-        today = date(2026, 12, 30)
         self.assertEqual(job_terms(j), [])
-        self.assertTrue(term_matches(j, ['Summer 2027'], today=today))
-        self.assertFalse(term_matches(j, ['Summer 2027'], keep_unknown=False, today=today))
-        self.assertFalse(term_matches({**j, 'terms': ['Summer 2026']}, ['Summer 2027'], today=today))
-        self.assertFalse(term_matches({**j, 'title': 'Firmware Intern 2026'}, ['Summer 2027'], today=today))
-        self.assertTrue(term_matches({**j, 'terms': ['N/A', 'Summer 2027']}, ['Summer 2027'], today=today))
+        self.assertTrue(term_matches(j, ['Summer 2027']))
+        self.assertFalse(term_matches(j, ['Summer 2027'], keep_unknown=False))
+        self.assertFalse(term_matches({**j, 'terms': ['Summer 2026']}, ['Summer 2027']))
+        self.assertFalse(term_matches({**j, 'title': 'Firmware Intern 2026'}, ['Summer 2027']))
+        self.assertTrue(term_matches({**j, 'terms': ['N/A', 'Summer 2027']}, ['Summer 2027']))
 
 
 class CleanJobTests(unittest.TestCase):

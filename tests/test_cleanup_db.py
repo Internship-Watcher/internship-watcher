@@ -9,9 +9,6 @@ import psycopg
 
 import cleanup
 import db
-import watcher
-from job_utils import term_matches
-from test_seasons import SEASON_CASES
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,41 +51,19 @@ class CleanupDatabaseTests(unittest.TestCase):
         with db.connect() as conn:
             return {row[0] for row in conn.execute("select id from public.jobs")}
 
-    def test_sql_and_discovery_agree_on_past_seasons(self):
-        for i, (title, terms, _) in enumerate(SEASON_CASES):
-            self.job(f"ashby:{i}", title=title, terms=terms)
-        eligible = {f"ashby:{i}" for i, (title, terms, _) in enumerate(SEASON_CASES)
-                    if term_matches({"title": title, "terms": terms}, [], today=NOW.date())}
-        count = len(SEASON_CASES) - len(eligible)
-        self.assertEqual(cleanup.preview(NOW), (count, 0))
-        self.assertEqual(self.delete_batch(NOW), count)
-        self.assertEqual(self.remaining(), eligible)
-
-    def test_past_open_job_cannot_return_through_discovery_and_upsert(self):
-        cfg = {"companies": [{"ats": "ashby", "board": "acme", "name": "Acme"}],
-               "simplify": {"enabled": False}, "terms": ["Winter 2027", "Spring 2027"]}
-        listings = [
-            {"id": f"ashby:acme:{season.lower()}", "company": "Acme", "title": f"{season} 2027 Intern",
-             "url": f"https://jobs.ashbyhq.com/acme/{season.lower()}"}
-            for season in ("Winter", "Spring")
-        ]
-        with patch.dict(watcher.ATS_FETCHERS, {"ashby": lambda board: listings}):
-            before = datetime(2026, 12, 31, tzinfo=timezone.utc)
-            self.assertEqual(db.upsert_jobs(watcher.discover(cfg, today=before.date()), before),
-                             {"ashby:acme:winter", "ashby:acme:spring"})
-            rollover = datetime(2027, 1, 1, tzinfo=timezone.utc)
-            self.assertEqual(self.delete_batch(rollover), 1)
-            self.assertEqual(db.upsert_jobs(watcher.discover(cfg, today=rollover.date()), rollover), set())
-        self.assertEqual(self.remaining(), {"ashby:acme:spring"})
-
     def test_closed_cutoff_and_reopen_after_preview(self):
         self.job("ashby:reopens", closed=OLD)
         self.job("ashby:cutoff", closed=NOW - timedelta(days=14))
         self.job("ashby:recent", closed=NOW - timedelta(days=13))
-        self.assertEqual(cleanup.preview(NOW), (0, 2))
+        self.assertEqual(cleanup.preview(NOW), 2)
         db.upsert_jobs([{"id": "ashby:reopens", "url": "https://example.test/reopened"}], NOW)
         self.assertEqual(self.delete_batch(NOW), 1)
         self.assertEqual(self.remaining(), {"ashby:reopens", "ashby:recent"})
+
+    def test_open_jobs_are_never_deleted_whatever_their_season(self):
+        self.job("ashby:open", title="Winter 2020 Intern", terms=["Winter 2020"], seen=NOW - timedelta(days=400))
+        self.assertEqual(cleanup.preview(NOW), 0)
+        self.assertEqual(self.delete_batch(NOW), 0)
 
     def test_job_references_and_saved_copies(self):
         for label in ("saved", "event", "notice", "old-hidden"):
@@ -101,7 +76,7 @@ class CleanupDatabaseTests(unittest.TestCase):
             conn.execute("insert into public.user_job_events (user_id,job_id,status) values (%s,'ashby:event','saved')", (USER,))
             conn.execute("insert into public.notifications (user_id,job_id,channel) values (%s,'ashby:notice','email')", (USER,))
             conn.execute("insert into public.recommendation_dismissals values (%s,'old-hidden')", (USER,))
-        self.assertEqual(cleanup.preview(NOW), (0, 1))
+        self.assertEqual(cleanup.preview(NOW), 1)
         self.assertEqual(self.delete_batch(NOW), 1)
         self.assertEqual(len(self.remaining()), 8)
 
@@ -114,7 +89,7 @@ class CleanupDatabaseTests(unittest.TestCase):
         self.job("ashby:closed-feed-copy", company="Other", title="Data Intern", closed=OLD)
         self.job("jobright:closed", company="Other Group", title="Internship Data", closed=OLD)
         self.job("simplify:fuzzy-other-company", company="Another Other", title="Data Intern")
-        self.assertEqual(cleanup.preview(NOW), (0, 2))
+        self.assertEqual(cleanup.preview(NOW), 2)
         self.assertEqual(self.delete_batch(NOW), 2)
         self.assertEqual(self.remaining(),
                          {"greenhouse:exact", "simplify:exact", "smartrecruiters:fuzzy",
@@ -133,7 +108,7 @@ class CleanupDatabaseTests(unittest.TestCase):
             ).fetchone())
             conn.execute("update public.jobs set closed_at = %s where id = 'vanshb03:fuzzy'", (now - timedelta(days=15),))
             conn.execute("insert into public.user_jobs (user_id, job_id) values (%s,'ashby:fuzzy')", (USER,))
-        self.assertEqual(cleanup.preview(now), (0, 0))
+        self.assertEqual(cleanup.preview(now), 0)
         self.assertEqual(self.delete_batch(now), 0)
 
     def test_daily_off_batches_page_view_cutoff_and_lock(self):
@@ -157,7 +132,7 @@ class CleanupDatabaseTests(unittest.TestCase):
     def test_save_after_count_and_foreign_key_conflict(self):
         self.job("ashby:save-later", closed=OLD)
         self.job("ashby:blocked", closed=OLD)
-        self.assertEqual(cleanup.preview(NOW), (0, 2))
+        self.assertEqual(cleanup.preview(NOW), 2)
         with db.connect() as conn:
             conn.execute("insert into public.user_jobs (user_id, job_id) values (%s,'ashby:save-later')", (USER,))
             conn.execute("create table public.extra_reference (job_id text references public.jobs(id))")
@@ -172,8 +147,8 @@ class CleanupDatabaseTests(unittest.TestCase):
         job_id = "jobright:abc"
         board_id = "workday:acme:123"
         old = now - timedelta(days=15)
-        self.job(job_id, title="Winter 2000 Intern", seen=old)
-        self.job(board_id, title="Winter 2000 Intern", seen=old)
+        self.job(job_id, seen=old)
+        self.job(board_id, title="Data Intern", seen=old)
         with db.connect() as conn:
             conn.execute("""insert into public.state_docs (name,kind,value)
                             values ('missing-feed:jobright','value',
@@ -184,6 +159,7 @@ class CleanupDatabaseTests(unittest.TestCase):
                                     jsonb_build_object('missing', jsonb_build_object(
                                         %s::text, 123, 'workday:acme:keep', 456)))""", (board_id,))
             self.assertEqual(conn.execute("select id from public.jobright_check_candidates").fetchall(), [(job_id,)])
+            conn.execute("update public.jobs set closed_at = %s", (old,))
         self.assertEqual(self.delete_batch(now), 2)
         with db.connect() as conn:
             self.assertEqual(conn.execute("select id from public.jobright_check_candidates").fetchall(), [])

@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
@@ -481,13 +481,13 @@ def title_excluded(title, cfg):
                for pattern in cfg.get("title_exclude", []))
 
 
-def listing_matches(job, cfg, *, today: date | None = None):
+def listing_matches(job, cfg):
     title = job["title"]
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
     return (not title_excluded(title, cfg)
             and matches(title, cfg.get("include_keywords", ["intern"]), cfg.get("exclude_keywords", []))
             and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
-            and term_matches(job, terms, cfg.get("keep_unknown_terms", True), today=today))
+            and term_matches(job, terms, cfg.get("keep_unknown_terms", True)))
 
 
 def board_roles(cfg):
@@ -750,8 +750,7 @@ class DiscoveredJobs(list):
         self.unchanged_sources = unchanged_sources
 
 
-def discover(cfg, *, today: date | None = None):
-    today = today or datetime.now(timezone.utc).date()
+def discover(cfg):
     jobs = []
     aged = []
     boards = {}
@@ -891,7 +890,7 @@ def discover(cfg, *, today: date | None = None):
                 raw_terms = job.get("terms")
                 if raw_terms is not None and (not isinstance(raw_terms, list) or any(not isinstance(t, str) for t in raw_terms)):
                     continue
-                if listing_matches(job, cfg, today=today):
+                if listing_matches(job, cfg):
                     yield job
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue  # Retain raw source IDs for closure, but quarantine this listing.

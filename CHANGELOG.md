@@ -23,8 +23,8 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 ### Changed
 
 - The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
-- The pipeline reuses the laptop's Workday scan until a new scan arrives, the config changes, or a season starts. A scan can now be up to 7 MiB before compression, up from 5.
-- Started seasons stop matching new scans. The pipeline logs daily job cleanup counts, with deletion off by default, and purges page views older than 13 months.
+- The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
+- Jobs that have been closed for 14 days are deleted, up to 1,000 a day, unless someone saved, tracked or hid them. Page views are deleted after 13 months.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
