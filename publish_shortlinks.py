@@ -46,7 +46,7 @@ class VanshShortlinks:
             if target:
                 job["url"] = target
 
-    def resolve_after_publish(self, jobs: Iterable[dict[str, Any]], new_ids: Set[str], now: float) -> None:
+    def resolve_after_publish(self, jobs: Iterable[dict[str, Any]], new_ids: Set[str], now: float) -> dict[str, str]:
         # Copies keep job counts and discovery metadata independent of URL patches.
         pending = {job["id"]: {"id": job["id"], "url": job["url"]}
                    for job in jobs if job["id"] in new_ids and _job_key(job) is not None}
@@ -57,7 +57,7 @@ class VanshShortlinks:
         if not candidates:
             if self.legacy.version is not None:
                 state_db.save_shortlink_parts({}, self.legacy)
-            return
+            return {}
 
         self._load({key for job in candidates if (key := _job_key(job)) is not None})
         originals = {job["id"]: job["url"] for job in candidates}
@@ -72,5 +72,11 @@ class VanshShortlinks:
             state_db.save_shortlink_parts(delta, self.legacy)
 
         changed = [job for job in candidates if job["url"] != originals[job["id"]]]
-        if changed and db.update_resolved_job_urls(changed, {job["id"]: originals[job["id"]] for job in changed}):
+        if not changed:
+            return {}
+        written = db.update_resolved_job_urls(changed, {job["id"]: originals[job["id"]] for job in changed})
+        if written:
             db.refresh_feed_snapshot()
+        if written == len(changed):
+            return {job["id"]: job["url"] for job in changed if job["id"] in new_ids}
+        return {}

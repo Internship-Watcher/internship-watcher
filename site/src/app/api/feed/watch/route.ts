@@ -117,7 +117,7 @@ export async function GET(request: NextRequest) {
     const updated = signals ? feedIndex?.index?.updated ?? null : null;
     // A rebuilt index can add matches behind the continuation, so start that recheck over.
     const after = lateFirstSeen && lateId && Number(lateIndex) === updated ? { firstSeen: lateFirstSeen, id: lateId } : null;
-    const { late, lateMore } = updated === null ? { late: [], lateMore: false } : lateWatchHits(all, since, cursor, indexAt, updated, after);
+    const { late, lateMore } = updated === null ? { late: [], lateMore: false } : lateWatchHits(all, since, cursor, indexAt, updated, after, feedIndex?.index?.fullUpdated);
     return Response.json({ now, since, hits, more, tip, late, lateMore, indexAt: updated }, { headers });
   } catch {
     return new Response(null, { status: 503, headers });

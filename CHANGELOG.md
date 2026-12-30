@@ -8,10 +8,11 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, and `20270101000300_feed_changes.sql` in order between pipeline runs, before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, and `20270101000400_posting_signals.sql` in order between pipeline runs, before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 ### Added
 
+- New Greenhouse, Lever, and Ashby listings can show pay and sponsorship after the pipeline saves them. The twice-daily full scan covers deferred jobs.
 - Site: a Privacy page, a placeholder Terms page, a footer with them and a Report a problem link, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.

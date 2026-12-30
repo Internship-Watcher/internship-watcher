@@ -139,13 +139,15 @@ It reads the ID and link of every job seen in the last 45 days, reads each linke
 - Both are text matches and miss some jobs, so check the original posting.
 - The status files hide a role only when its list marks that exact ID inactive, and an active copy wins. They change what the site shows, never the database or anyone's tracker.
 
-**When it gets old:** data expires after **48 hours**. The filters then disappear, and links that use them offer to remove them. The rest of the feed keeps working. A failed scan keeps the previous files.
+**When it gets old:** each scan expires after **48 hours**. When no fresh posting data remains, the filters disappear and links that use them offer to remove them. A failed local scan keeps the previous files.
 
 ### On a hosted site
 
-On Vercel the site checks the public `posting_snapshot.generated_ms` every five minutes and shares the compressed payload by generation. A failed read retries after 30 seconds and keeps the last usable data. Only the workflow can write to the table.
+On Vercel the site checks one public version marker every five minutes. Servers share the compressed full snapshot and new-job signals, each cached by its own version. A failed read retries after 30 seconds and keeps the last usable data.
 
-- `.github/workflows/postings.yml` collects and publishes the data twice a day (03:23 and 15:23 UTC, best effort). The alert Worker also starts it every 12 hours. Only the publish step has the database secret. Never put that secret in the site's settings.
+After saving new jobs, `pipeline.yml` checks up to 300 linked Greenhouse, Lever, and Ashby listings with up to four requests at a time and a 30-second scan budget. It groups jobs that share a board, and early results appear in filters and watched searches after the site's next cache check. The coverage note shows the counts from the last full scan. The incremental table holds up to 1,000 recent results. The run log shows how many jobs were left over. The full scan picks those up and removes older incremental results for the jobs it checked.
+
+- `.github/workflows/postings.yml` collects and publishes the full scan twice a day (03:23 and 15:23 UTC, best effort). The alert Worker also starts it every 12 hours. Keep the database secret in the workflows.
 - Set `POSTING_INDEX_SOURCE=supabase` on the host and redeploy once. Then open `/?pay=1` and check that results and the coverage note appear.
 - To refresh by hand, run **Actions → Refresh website postings → Run workflow** on `main`.
 

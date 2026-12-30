@@ -46,7 +46,7 @@ A run can succeed and still leave the data wrong, so each report also has a `dat
 | `open_jobs` | Open jobs the site shows (last 45 days) | It is 0, or below half of its 24-hour high |
 | `open_jobs_24h_max` | That 24-hour high, kept in `health.json` | – |
 | `newest_first_seen` | When the newest job was found | Nothing new in 24 hours |
-| `postings_snapshot_at` | Age of the website's pay and sponsorship data | Over 36 hours. The site turns those filters off at 48 |
+| `postings_snapshot_at` | Age of the website's full posting scan | Over 36 hours. Full-scan coverage expires at 48 |
 | `database_bytes` | Size of the Supabase database (500 MB is free) | It reaches 250 MB. Clears below 240 MB |
 | `open_jobs_by_source`, `open_jobs_by_source_24h_max` | The same counts for each source type | A type is below half its high, if that high is at least 50 |
 

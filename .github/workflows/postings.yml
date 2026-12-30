@@ -27,7 +27,7 @@ jobs:
         working-directory: site
       - name: Read public listings and refresh all three files
         working-directory: site
-        run: node --env-file=.env.example scripts/index-postings.mjs
+        run: node --env-file=.env.example scripts/index-postings.mjs --publish-coverage
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'

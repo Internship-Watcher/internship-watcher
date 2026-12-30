@@ -133,3 +133,10 @@ test("watch polling and network failures use five-minute intervals", async () =>
   assert.equal(watchRetryAt(new RateLimitedError(2000), 1000), 301_000);
   assert.equal(watchRetryAt(new RateLimitedError(400_000), 1000), 400_000);
 });
+
+test("a full scan can alert on a job deferred by an earlier incremental scan", () => {
+  const old = { ...hits[0], firstSeen: new Date(t0 + 60_000).toISOString() };
+  const newer = t0 + 12 * 3600_000;
+  const cursor = { id: "last", firstSeen: new Date(newer).toISOString() };
+  assert.deepEqual(lateWatchHits([old], t0, cursor, newer - 600_000, newer, null, newer).late, [old]);
+});

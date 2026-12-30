@@ -32,4 +32,43 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PIPELINE_HEALTH_URL: ${{ vars.PIPELINE_HEALTH_URL }}
           PIPELINE_HEALTH_TOKEN: ${{ secrets.PIPELINE_HEALTH_TOKEN }}
+          POSTING_CANDIDATES: ${{ runner.temp }}/posting-candidates.json
         run: python pipeline.py
+
+      - name: Check posting scan runtime
+        id: posting-runtime
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          POSTING_CANDIDATES: ${{ runner.temp }}/posting-candidates.json
+        run: |
+          if [[ -s "$POSTING_CANDIDATES" ]] && ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 18) ? 0 : 1)'; then
+            echo "setup=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() && steps.posting-runtime.outputs.setup == 'true' }}
+        continue-on-error: true
+        with:
+          node-version: '22.x'
+
+      - name: Scan new postings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          POSTING_CANDIDATES: ${{ runner.temp }}/posting-candidates.json
+        run: |
+          if [[ ! -s "$POSTING_CANDIDATES" ]]; then
+            echo 'Posting signals: 0 eligible, 0 attempted, 0 checked, 0 stored, 0 failed requests.'
+            exit 0
+          fi
+          if [[ ! -d site/node_modules/entities ]]; then
+            if ! timeout --kill-after=1s 8s env -u DATABASE_URL npm install --prefix "$RUNNER_TEMP/posting-scan" --no-package-lock --ignore-scripts --no-audit --no-fund --fetch-retries=0 --fetch-timeout=5000 entities@6.0.1 >/dev/null 2>&1 ||
+               ! mkdir -p site/node_modules ||
+               ! ln -s "$RUNNER_TEMP/posting-scan/node_modules/entities" site/node_modules/entities; then
+              echo 'Posting signals: 0 attempted, 0 checked, 0 stored, error=dependency setup.'
+              exit 0
+            fi
+          fi
+          python posting_signals.py
