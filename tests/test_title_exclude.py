@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pipeline
 import watcher
+from jobright_fixture import jobright_readme, jobright_rows
 from project_config import validate_config
 
 
@@ -50,10 +51,8 @@ class TitleExcludeTests(unittest.TestCase):
         self.assertEqual(found.title_excluded_ids, {'simplify:x', 'simplify:y'})
 
     def test_jobright_completeness_uses_all_rows_before_exclusion(self):
-        rows = "\n".join(
-            f"| **[Acme](https://acme.test)** | **[Retail Intern](https://jobright.ai/jobs/info/{i:024x})** | Remote | x | Dec 01 |"
-            for i in range(100))
-        with patch.object(watcher, 'get_text', return_value=rows):
+        readme = jobright_readme(jobright_rows(100, title="Retail Intern", date="Dec 01"))
+        with patch.object(watcher, 'get_text', return_value=readme):
             found = watcher.fetch_jobright({'title_exclude': ['retail'], 'jobright': {'repos': ['test']}})
         self.assertEqual(len(found.present_ids or ()), 100)
         self.assertEqual(found.title_excluded_ids, found.present_ids)

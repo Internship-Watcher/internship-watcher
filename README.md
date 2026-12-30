@@ -56,7 +56,7 @@ Each run:
 | SimplifyJobs, vanshb03 | The list marks it inactive, or it is missing for 24 hours |
 | Jobright | Missing for 30 days (`jobright.missing_grace_days`), or for 24 hours if the laptop confirms the page was taken down |
 
-A failed or incomplete read never closes jobs. That includes a SimplifyJobs or vanshb03 list that suddenly loses more than half of its open jobs, and a Jobright repository with fewer than 100 readable rows. A Jobright job the laptop finds still live stays open.
+A failed or incomplete read never closes jobs. That includes a SimplifyJobs or vanshb03 list that suddenly loses more than half of its open jobs. Every Jobright list needs a table header, at least 20 valid rows with no duplicates, and a `TABLE_END` comment after the last row. A Jobright job the laptop finds still live stays open.
 
 ### Short links
 
