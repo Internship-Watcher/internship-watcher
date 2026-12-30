@@ -18,11 +18,12 @@ export function pageWatchHits(hits: WatchHit[], since: number, cursor: WatchCurs
   return { hits: sorted.slice(0, LIMIT), more: sorted.length > LIMIT, tip };
 }
 
-// The posting index that pay and sponsorship filters read is rebuilt only a few times a day, so a new job
+// Pay and sponsorship evidence may arrive after the job itself, so a new job
 // can match only after the cursor has passed it. When the index is newer than the one the watch last saw,
 // recheck matches at or before the cursor that the older index could have missed. The hour of slack covers
 // jobs added while that index was being built; seen ids keep earlier alerts from repeating.
 const INDEX_SLACK_MS = 3600_000;
+const FULL_SCAN_LOOKBACK_MS = 48 * 3600_000;
 
 function before(hit: WatchHit, cursor: WatchCursor) {
   const time = Date.parse(hit.firstSeen), at = Date.parse(cursor.firstSeen);
@@ -31,9 +32,12 @@ function before(hit: WatchHit, cursor: WatchCursor) {
 
 /** One page of late matches, resuming after `after`. */
 export function lateWatchHits(hits: WatchHit[], since: number, cursor: WatchCursor | null, indexAt: number | null, indexUpdated: number,
-  after: WatchCursor | null = null) {
+  after: WatchCursor | null = null, fullUpdated: number | null = null) {
   if (!cursor || indexAt === null || !(indexUpdated > indexAt)) return { late: [], lateMore: false };
-  const from = Math.max(since, indexAt - INDEX_SLACK_MS);
+  // Incremental scans can advance indexAt while an older job waits for the
+  // backup scan. Let a new full scan revisit those jobs within its validity window.
+  const lookback = fullUpdated !== null && fullUpdated > indexAt ? FULL_SCAN_LOOKBACK_MS : INDEX_SLACK_MS;
+  const from = Math.max(since, indexAt - lookback);
   const late = hits.filter(hit => Date.parse(hit.firstSeen) > from && before(hit, cursor) && !(after && before(hit, after)))
     .sort((a, b) => Date.parse(a.firstSeen) - Date.parse(b.firstSeen) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { late: late.slice(0, LIMIT), lateMore: late.length > LIMIT };

@@ -30,6 +30,7 @@ Each run:
 2. Applies any stored short-link targets, saves new jobs and closings, and refreshes the public feed. Jobs keep the time each one was first seen.
 3. Resolves remaining short links, saves the results, and refreshes the public feed again if any job URL changed.
 4. Reads the final job counts, saves a source-health summary, and sends it to the alert Worker.
+5. The workflow checks eligible new jobs for [pay and sponsorship](site/README.md#pay-and-sponsorship-filters).
 
 | File | Job |
 | --- | --- |
@@ -43,7 +44,7 @@ Each run:
 | `source_health.py` | Source health and the run's exit status |
 | `project_config.py` | Checks `config.json` |
 | `workday_fetch.py`, `workday_results.py` | The laptop's Workday scan, and the checks on its results |
-| `publish_postings.py` | Publishes the website's pay and sponsorship data (`postings.yml`, twice a day) |
+| `posting_signals.py`, `publish_postings.py` | Publish incremental posting signals and the twice-daily full scan |
 | `verify_boards.py`, `discover_boards.py` | Check boards, and find new ones |
 
 ### When a job closes

@@ -118,23 +118,24 @@ test("posting payload is shared by generated_ms and a missing publication retain
   const requests: number[] = [];
   const server = () => createPostingLoader({
     shared: cache.shared, now: () => time,
-    generation: async () => generation,
-    read: async version => { requests.push(version); return { version }; },
+    head: async () => generation === null ? null : { snapshot: generation, signals: 0, published: 0, fullPublished: 0 },
+    readSnapshot: async version => { requests.push(version); return { version }; },
+    readSignals: async () => assert.fail("unexpected signal payload"),
   });
   const firstServer = server();
   const secondServer = server();
-  assert.deepEqual(await Promise.all([firstServer(), secondServer()]), [{ version: now }, { version: now }]);
+  assert.deepEqual(await Promise.all([firstServer(), secondServer()]), [{ snapshot: { version: now }, signals: [], publication: { published: 0, fullPublished: 0 } }, { snapshot: { version: now }, signals: [], publication: { published: 0, fullPublished: 0 } }]);
   time += 300_000;
-  assert.deepEqual(await firstServer(), { version: now });
+  assert.deepEqual(await firstServer(), { snapshot: { version: now }, signals: [], publication: { published: 0, fullPublished: 0 } });
   assert.deepEqual(requests, [now]);
   time += 300_000;
   generation = time;
-  assert.deepEqual(await secondServer(), { version: time });
-  assert.deepEqual(await firstServer(), { version: time });
+  assert.deepEqual(await secondServer(), { snapshot: { version: time }, signals: [], publication: { published: 0, fullPublished: 0 } });
+  assert.deepEqual(await firstServer(), { snapshot: { version: time }, signals: [], publication: { published: 0, fullPublished: 0 } });
   const good = time;
   time += 300_000;
   generation = null;
-  assert.deepEqual(await firstServer(), { version: good });
+  assert.deepEqual(await firstServer(), { snapshot: { version: good }, signals: [], publication: { published: 0, fullPublished: 0 } });
   assert.deepEqual(requests, [now, good]);
 });
 
@@ -162,4 +163,30 @@ test("a cold server can serve the last shared checkpoint during an outage", asyn
   unavailable = true;
   assert.deepEqual(await server()(), good);
   assert.equal(fullReads, 1);
+});
+
+test("posting head shares independent payloads and only reloads the part that changed", async () => {
+  const cache = sharedCache();
+  let time = now;
+  let head = { snapshot: now, signals: 0, published: 0, fullPublished: 0 };
+  const heads: number[] = [], snapshots: number[] = [], signals: number[] = [];
+  const server = () => createPostingLoader({
+    shared: cache.shared, now: () => time,
+    head: async () => { heads.push(time); return head; },
+    readSnapshot: async version => { snapshots.push(version); return version; },
+    readSignals: async version => { signals.push(version); return [version]; },
+  });
+  const a = server(), b = server();
+  assert.deepEqual(await a(), { snapshot: now, signals: [], publication: { published: 0, fullPublished: 0 } });
+  time += 300_000;
+  assert.deepEqual(await b(), { snapshot: now, signals: [], publication: { published: 0, fullPublished: 0 } });
+  head = { ...head, signals: 1, published: time };
+  time += 300_000;
+  assert.deepEqual(await Promise.all([a(), b()]), Array(2).fill({ snapshot: now, signals: [1],
+    publication: { published: now + 300_000, fullPublished: 0 } }));
+  time += 300_000;
+  assert.deepEqual(await a(), { snapshot: now, signals: [1], publication: { published: now + 300_000, fullPublished: 0 } });
+  assert.deepEqual(heads, [now, now + 300_000, now + 600_000, now + 900_000]);
+  assert.deepEqual(snapshots, [now]);
+  assert.deepEqual(signals, [1]);
 });

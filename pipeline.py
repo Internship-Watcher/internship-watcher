@@ -18,6 +18,7 @@ import state_db
 import watcher
 import workday_results
 from job_utils import SEASON_STARTS
+from posting_signals import stage_candidates
 from project_config import validate_config
 from publish_shortlinks import VanshShortlinks
 from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
@@ -267,13 +268,16 @@ def main():
     if sync_failed:
         forget_failed_skip()
         return 1
+    resolved_urls: dict[str, str] = {}
     if vansh is not None:
         try:
-            vansh.resolve_after_publish(all_jobs, new_ids, now)
+            resolved_urls = vansh.resolve_after_publish(all_jobs, new_ids, now)
         except Exception as exc:
             print(f"Shortlink sync failed: {type(exc).__name__}: {exc}", file=sys.stderr)
             sync_failed = True
             forget_failed_skip()
+
+    stage_candidates(all_jobs, new_ids, resolved_urls)
 
     # Cheap reads after this run's writes; a failure is reported as unknown, never fatal.
     data = db.read_data_summary(now)

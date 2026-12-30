@@ -6,6 +6,7 @@ from pathlib import Path
 from psycopg.types.json import Jsonb
 
 import db
+from posting_signals import clean_signals, lock_signals
 
 
 def read_snapshot(folder, now_ms):
@@ -20,7 +21,7 @@ def read_snapshot(folder, now_ms):
         return data
 
     posting = read('posting-index')
-    if (set(posting) != {'updated', 'jobs', 'checked', 'total', 'failed'}
+    if (set(posting) - {'started'} != {'updated', 'jobs', 'checked', 'total', 'failed'}
             or not isinstance(posting['jobs'], dict)
             or not 0 < posting['checked'] <= posting['total']):
         raise ValueError('Incomplete posting index')
@@ -42,18 +43,39 @@ def read_snapshot(folder, now_ms):
     return payload
 
 
-def publish(conn, payload):
-    result = conn.execute('''
-        insert into public.posting_snapshot (id, generated_ms, payload) values (true, %s, %s)
-        on conflict (id) do update set generated_ms = excluded.generated_ms, payload = excluded.payload
-        where public.posting_snapshot.generated_ms < excluded.generated_ms
-    ''', (payload['posting']['updated'], Jsonb(payload)))
-    if result.rowcount != 1:
-        raise ValueError('Existing snapshot is newer or identical')
+def read_coverage(folder: Path, posting: dict) -> tuple[int, list[str]]:
+    path = folder / '.posting-index.json.coverage'
+    if path.stat().st_size > 5_000_000:
+        raise ValueError('Oversize posting coverage')
+    data = json.loads(path.read_text(encoding='utf-8'))
+    started, ids = data['started'], data['checked']
+    if (data['updated'] != posting['updated'] or type(started) is not int
+            or not 0 < started <= posting['updated'] or started != posting.get('started', started)
+            or not isinstance(ids, list) or not all(isinstance(job, str) for job in ids)
+            or len(set(ids)) != len(ids) or len(ids) != posting['checked']):
+        raise ValueError('Coverage must match the posting scan')
+    return started, ids
+
+
+def publish(conn, payload, *, started: int | None = None, checked_ids: list[str] | None = None):
+    with conn.transaction():
+        if started is not None:
+            lock_signals(conn)
+        result = conn.execute('''
+            insert into public.posting_snapshot (id, generated_ms, payload) values (true, %s, %s)
+            on conflict (id) do update set generated_ms = excluded.generated_ms, payload = excluded.payload
+            where public.posting_snapshot.generated_ms < excluded.generated_ms
+        ''', (payload['posting']['updated'], Jsonb(payload)))
+        if result.rowcount != 1:
+            raise ValueError('Existing snapshot is newer or identical')
+        if started is not None:
+            clean_signals(conn, started, checked_ids or [])
 
 
 if __name__ == '__main__':
-    snapshot = read_snapshot(Path(__file__).parent / 'site', time.time_ns() // 1_000_000)
+    folder = Path(__file__).parent / 'site'
+    snapshot = read_snapshot(folder, time.time_ns() // 1_000_000)
+    started, checked_ids = read_coverage(folder, snapshot['posting'])
     with db.connect() as connection:
-        publish(connection, snapshot)
+        publish(connection, snapshot, started=started, checked_ids=checked_ids)
     print('Published public posting snapshot:', snapshot['posting']['checked'], 'roles checked')

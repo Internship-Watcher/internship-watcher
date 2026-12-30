@@ -42,7 +42,7 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
 }
 
 function coverage(index: { checked: number; total: number } | null) {
-  return index && { checked: index.checked, total: index.total };
+  return index?.total ? { checked: index.checked, total: index.total } : null;
 }
 
 export async function feedPage(db: DB, filters: FeedFilters, userId: string | null, lastVisit: number | null) {
