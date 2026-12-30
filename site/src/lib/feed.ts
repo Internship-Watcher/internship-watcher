@@ -12,7 +12,7 @@ export const POSTED = { "1h": 3_600_000, "24h": 86_400_000, "3d": 3 * 86_400_000
 export type Posted = keyof typeof POSTED;
 export const POSTED_OPTIONS = Object.keys(POSTED) as Posted[];
 export const POSTED_LABEL: Record<Posted, string> = { "1h": "last hour", "24h": "last 24 hours", "3d": "last 3 days", "7d": "last 7 days", "45d": "last 45 days" };
-export const TERM_OPTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027"];
+export const TERM_OPTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027", "Summer 2028", "Spring 2028", "Winter 2028"];
 
 
 export type FeedFilters = SignalFilters & { forYou: boolean; q: string; level: Level; cats: Category[]; posted: Posted; term: string; listedTerm: boolean; loc: string; remote: boolean; top: boolean; company: string };

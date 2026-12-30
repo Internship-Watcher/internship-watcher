@@ -12,6 +12,7 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 
 ### Added
 
+- Internships for Winter, Spring and Summer 2028 are now included, and the season filter lists them.
 - Limits are sized for August to October volume, about twice winter's, and tested at three times today's jobs. The site's shared copy of the list is stored about a third smaller at that size.
 - New Greenhouse, Lever, and Ashby listings can show pay and sponsorship after the pipeline saves them. The twice-daily full scan covers deferred jobs.
 - Site: a Privacy page, a placeholder Terms page, a footer with them and a Report a problem link, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
