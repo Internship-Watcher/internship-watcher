@@ -668,6 +668,77 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         self.assertEqual(sorted(r[0] for r in rows),
                          ["greenhouse:acme:123", "vanshb03:other", "vanshb03:short"])
 
+    def test_jobright_matches_only_when_each_side_has_a_single_candidate(self):
+        board = {**self.board_copy, "location": "Seattle, WA"}
+        jobright = {**board, "id": "jobright:acme-1", "source": "jobright",
+                    "url": "https://jobright.ai/jobs/info/acme-1", "title": "Internship SWE"}
+        second_board = {**board, "id": "greenhouse:acme:124",
+                        "url": "https://boards.greenhouse.io/acme/jobs/124"}
+        second_jobright = {**jobright, "id": "jobright:acme-2",
+                           "url": "https://jobright.ai/jobs/info/acme-2"}
+        db.upsert_jobs([board, jobright, second_board], self.board_seen)
+        query = "select id from public.feed_jobs where location = 'Seattle, WA' order by id"
+        self.assertEqual(self.anon_rows(query),
+                         [(board["id"],), (second_board["id"],), (jobright["id"],)])
+        with db.connect() as conn:
+            conn.execute("delete from public.jobs where id = %s", (second_board["id"],))
+        self.assertEqual(self.anon_rows(query), [(board["id"],)])
+        db.upsert_jobs([second_jobright], self.board_seen)
+        self.assertEqual(self.anon_rows(query),
+                         [(board["id"],), (jobright["id"],), (second_jobright["id"],)])
+
+    def test_jobright_lifecycle_preserves_vansh_members_and_board_closure(self):
+        board = {**self.board_copy, "location": "Seattle, WA"}
+        # Update both exact copies to keep the fixture independent of which one is open.
+        feed = {**self.feed_copy, "location": board["location"]}
+        vansh = {**feed, "id": "vanshb03:jr-fixture", "source": "vanshb03",
+                 "url": "https://go.vansh.nyc/jr-fixture"}
+        jobright = {**feed, "id": "jobright:acme", "source": "jobright",
+                    "url": "https://jobright.ai/jobs/info/acme", "title": "Internship SWE"}
+        db.upsert_jobs([jobright], self.feed_seen - timedelta(days=1))
+        db.upsert_jobs([vansh], self.feed_seen)
+        db.upsert_jobs([board, feed], self.board_seen)
+        query = """select id, first_seen, member_identities from public.feed_jobs
+                    where location = 'Seattle, WA'"""
+        expected = [(board["id"], self.feed_seen - timedelta(days=1),
+                     sorted(job_identity(copy) for copy in (jobright, board, vansh)))]
+        self.assertEqual(self.anon_rows(query), expected)
+
+        for viewer, first, second in (
+            ("00000000-0000-0000-0000-000000000311", jobright, board),
+            ("00000000-0000-0000-0000-000000000312", board, jobright),
+        ):
+            with db.connect() as conn:
+                conn.execute("insert into auth.users (id) values (%s)", (viewer,))
+                conn.execute("set local role authenticated")
+                conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (viewer,))
+                for copy in (first, second):
+                    self.assertEqual(conn.execute("select job_id from public.save_job(%s, 'saved')",
+                                                  (copy["id"],)).fetchone(), (first["id"],))
+
+        for copy, closed_rows in ((jobright, expected), (board, [])):
+            with db.connect() as conn:
+                conn.execute("update public.jobs set closed_at = now() where id = %s", (copy["id"],))
+            self.assertEqual(self.anon_rows(query), closed_rows)
+            db.upsert_jobs([copy], datetime.now(timezone.utc) + timedelta(seconds=1))
+            self.assertEqual(self.anon_rows(query), expected)
+
+    def test_jobright_takes_over_when_the_only_other_feed_closes(self):
+        feed = {**self.feed_copy, "id": "simplify:jr-fixture", "location": "Seattle, WA",
+                "url": "https://example.test/jr-fixture"}
+        jobright = {**feed, "id": "jobright:jr-fixture", "source": "jobright",
+                    "url": "https://jobright.ai/jobs/info/jr-fixture"}
+        db.upsert_jobs([feed], self.feed_seen)
+        db.upsert_jobs([jobright], self.board_seen)
+        query = "select id, first_seen, member_identities from public.feed_jobs where location = 'Seattle, WA'"
+        members = sorted([job_identity(feed), job_identity(jobright)])
+        self.assertEqual(self.anon_rows(query), [(feed["id"], self.feed_seen, members)])
+        with db.connect() as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (feed["id"],))
+        self.assertEqual(self.anon_rows(query), [(jobright["id"], self.feed_seen, members)])
+        db.upsert_jobs([feed], datetime.now(timezone.utc) + timedelta(seconds=1))
+        self.assertEqual(self.anon_rows(query), [(feed["id"], self.feed_seen, members)])
+
     def test_job_closed_on_its_board_is_hidden_even_if_a_feed_still_lists_it(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("update public.jobs set closed_at = now() where id = %s", (self.board_copy["id"],))

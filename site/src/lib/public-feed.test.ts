@@ -111,7 +111,7 @@ test("publicFeed resumes after the timestamp and ID when a refresh shifts the pa
     const jobRequests = requests.filter(({ url }) => url.pathname.endsWith("/feed_jobs"));
     assert.equal(jobRequests.length, 2);
     assert.deepEqual(jobRequests.map(({ url }) => url.searchParams.get("offset") ?? "0"), ["0", "0"]);
-    assert.ok(jobRequests.every(({ url }) => url.searchParams.get("select") === "id,identity,company,title,location,url,source,terms,category,first_seen,last_seen,member_identities"));
+    assert.ok(jobRequests.every(({ url }) => url.searchParams.get("select") === "id,identity,company,title,location,url,source,terms,category,first_seen,last_seen,member_identities,member_role_labels"));
     assert.ok(jobRequests.every(({ url }) => url.searchParams.has("last_seen")));
     assert.ok(jobRequests.every(({ url }) => url.searchParams.get("order") === "first_seen.desc,id.asc"));
     assert.ok(requests.every(({ url }) => !url.pathname.includes("user_jobs") && !url.pathname.includes("user_preferences")));

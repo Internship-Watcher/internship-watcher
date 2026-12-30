@@ -32,8 +32,12 @@ export function titleSeasons(title: string) {
   return [...new Set(found)];
 }
 
+export function cleanListingTitle(title: string) {
+  return title.replace(/\s+Job Details \/ .*$/i, "");
+}
+
 export function cleanListing<T extends { title: string; terms: string[] | null }>(job: T): T {
-  const title = job.title.replace(/\s+Job Details \/ .*$/i, "");
+  const title = cleanListingTitle(job.title);
   const seasons = titleSeasons(title);
   return { ...job, title, terms: seasons.length ? [...new Set([...(job.terms ?? []), ...seasons])] : job.terms };
 }

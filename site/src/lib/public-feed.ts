@@ -10,7 +10,7 @@ const FRESH_MS = 60_000;
 const MAX_STALE_MS = 5 * 60_000;
 const RETRY_COOLDOWN_MS = 10_000;
 const PAGE_SIZE = 1000;
-const JOB_COLUMNS = "id,identity,company,title,location,url,source,terms,category,first_seen,last_seen,member_identities";
+const JOB_COLUMNS = "id,identity,company,title,location,url,source,terms,category,first_seen,last_seen,member_identities,member_role_labels";
 
 type Loader = () => Promise<PublicFeedSnapshot>;
 

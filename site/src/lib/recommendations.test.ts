@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Candidate, Profile, Preferences } from "./recommendation-types.ts";
 import { DEFAULT_FILTERS } from "./feed.ts";
+import { roleId } from "./feed-groups.ts";
 import { selectFeed } from "./feed-selection.ts";
 import { hasPreferences, rankRecommendations } from "./recommendations.ts";
 
@@ -173,6 +174,22 @@ test("dismissal hides all copies for one viewer and refills the shortlist until 
   dismissed.clear();
   assert.equal(rankRecommendations([jobs[0]], viewer, now).length, 1);
   assert.equal(viewer.tracked.size, 0);
+});
+
+test("a merged Jobright opening respects a hide made through either copy", () => {
+  const jobright = candidate({ identity: "jobright-copy", company: "Woven", title: "Internship Software" });
+  const board = candidate({
+    identity: "board-copy", company: "Woven by Toyota", title: "Software Intern",
+    member_identities: ["board-copy", "jobright-copy"],
+    member_role_labels: [{ company: jobright.company, title: jobright.title }],
+  });
+  const { jobs } = selectFeed([board], DEFAULT_FILTERS, { now, lastVisit: null, topCompanies: [] });
+  const groups = new Map(jobs.map(group => [group.roleId, group]));
+  const prefs = preferences({ roles: ["software"] });
+  assert.equal(rankRecommendations([board], profile({ preferences: prefs }), now, groups).length, 1);
+  for (const id of [jobright.identity, board.identity, roleId(jobright), roleId(board)]) {
+    assert.deepEqual(rankRecommendations([board], profile({ preferences: prefs, dismissed: new Set([id]) }), now, groups), [], id);
+  }
 });
 
 test("For You fills its shortlist with distinct roles and ranks repeats by the oldest opening", () => {
