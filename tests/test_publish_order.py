@@ -2,8 +2,9 @@
 import copy
 import hashlib
 import json
+import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import requests
@@ -128,6 +129,18 @@ class PublishOrderTests(unittest.TestCase):
         self.assertEqual(self.snapshot["vanshb03:new"]["url"], TARGET + "new")
         self.assertEqual(self.snapshot["vanshb03:old"]["url"], TARGET + "old")
         self.assertEqual(self.health["new_jobs"], 1)
+
+    def test_cleanup_uses_the_time_after_the_sync(self):
+        cleanup_start = datetime(2027, 1, 15, 9, tzinfo=timezone.utc)
+        scan_time = (cleanup_start - timedelta(minutes=1)).timestamp()
+        self.mock(pipeline.time, "time", return_value=scan_time)
+        self.mock(pipeline, "datetime").now.return_value = cleanup_start
+        run_daily = self.mock(pipeline.cleanup, "run_daily")
+
+        with patch.dict(os.environ, {"DATABASE_URL": "unused"}):
+            self.assertEqual(pipeline.main(), 0)
+
+        run_daily.assert_called_once_with(cleanup_start, delete_jobs=False)
 
     def test_disabling_either_switch_ignores_published_workday_link_removals(self):
         self.scan.link_checks = {"vanshb03:old": {

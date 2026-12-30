@@ -30,7 +30,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
 - The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
 - The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
-- The pipeline counts jobs that have been closed for 30 days each day and can delete them (`delete_old_jobs`, off by default). Page views are deleted after 13 months.
+- The pipeline runs [retention](README.md#job-retention) at most once per day, between 09:00 and 12:00 UTC. It counts jobs that have been closed for 30 days and can delete them (`delete_old_jobs`, off by default). Page views are deleted after 13 months.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
@@ -53,7 +53,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 - The posting scan skips invalid results individually, timestamps board replies, and reports all unchecked jobs for the full scan.
 - Pay filters ignore application fees, and sponsorship refusals for interns or this role override general welcomes.
 - A server with a cached feed version can recover from yesterday's checkpoint during an outage.
-- Recently closed copies can protect older listings from cleanup when deleting them would bring back a duplicate.
+- Job retention rolls back any batch that changes the freshly rebuilt public feed. It retries smaller batches and logs rollbacks and save-lock durations. `delete_old_jobs` stays off by default.
 - The laptop pauses Jobright detail checks when Jobright redirects to its security challenge.
 - New jobs and closings reach the public feed before uncached short-link lookups begin. If that pass fails, the published feed and health reporting remain available.
 - A job listed by both Jobright and another source shows once when the match is certain (about 340 fewer duplicates on December 30). Saving or hiding either copy still counts. If the company already closed the job, Jobright's copy is hidden too.
