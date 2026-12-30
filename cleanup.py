@@ -1,23 +1,18 @@
 """Daily retention checks and bounded deletions."""
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 import os
 import sys
 import time
 
 import psycopg
 
-from job_utils import SEASON_STARTS, SEASON_TERM_PATTERN, TITLE_SEASON_PATTERN
-
 TIME_BUDGET = 4.0
 JOB_BATCH = 250
 PAGE_BATCH = 5_000
 MAX_BATCHES = 4
 
-# PostgreSQL uses \y for the title pattern's word boundary.
 _CANDIDATES = r"""
-with calendar as (
-    select * from unnest(%(seasons)s::text[], %(starts)s::date[]) as c(season, start_on)
-), referenced as (
+with referenced as (
     select j.identity from public.jobs j join (
         select job_id from public.user_jobs union select job_id from public.user_job_events
         union select job_id from public.notifications
@@ -31,40 +26,29 @@ with calendar as (
 ), dated as materialized (
     select j.id, j.identity, j.company, j.title, j.closed_at, j.last_seen,
            j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters') as board,
-           j.closed_at <= %(now)s - interval '14 days' as old_closed,
-           season.past as past_season
+           j.closed_at <= %(now)s - interval '14 days' as old_closed
     from public.jobs j
-    cross join lateral (
-        select bool_and(y < %(year)s or (y = %(year)s and c.start_on <= %(day)s)) as past
-        from (
-            select lower(coalesce(m[1], m[4])) as name, coalesce(m[2], m[3])::int as y
-            from regexp_matches(j.title, %(title_pattern)s, 'gi') m
-            union all
-            select lower(m[1]), m[2]::int
-            from unnest(j.terms) t cross join lateral regexp_matches(t, %(term_pattern)s, 'i') m
-        ) named join calendar c on c.season = replace(named.name, 'autumn', 'fall')
-    ) season
 ), words as materialized (
     select id, identity, closed_at, substring(lower(company) from '[[:alnum:]]+') as company_word,
            array(select distinct word from regexp_split_to_table(lower(title), '[^[:alnum:]]+') word
                  where word not in ('', 'intern', 'internship', 'internships') order by word) as title_words
     from dated
-    where (not board and closed_at is null) or (board and closed_at is not null and (past_season or old_closed))
+    where (not board and closed_at is null) or (board and old_closed)
 ), open_copies as (
     select id from words where closed_at is not null and (
         identity in (select identity from words where closed_at is null)
         or (company_word, title_words) in (select company_word, title_words from words where closed_at is null)
     )
 ), eligible as (
-    select d.id, d.past_season, d.old_closed
+    select d.id
     from dated d
-    where (d.past_season or d.old_closed) and d.last_seen <= %(now)s
+    where d.old_closed and d.last_seen <= %(now)s
       and not exists (select from protected p where p.identity = d.identity)
       and not exists (select from open_copies c where c.id = d.id)
 )
 """
 _COUNT = _CANDIDATES + """
-select count(*) filter (where past_season), count(*) filter (where old_closed) from eligible
+select count(*) from eligible
 """
 _DELETE_JOBS = _CANDIDATES + """
 , batch as (
@@ -97,29 +81,22 @@ def _connect() -> psycopg.Connection:
     return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=2, prepare_threshold=None)
 
 
-def _params(now: datetime) -> dict[str, date | datetime | int | str | list[str] | list[date]]:
-    day = now.astimezone(timezone.utc).date()
-    return {"now": now, "day": day, "year": day.year, "seasons": list(SEASON_STARTS),
-            "starts": [day.replace(month=month, day=start) for month, start in SEASON_STARTS.values()],
-            "title_pattern": TITLE_SEASON_PATTERN.replace(r"\b", r"\y"), "term_pattern": SEASON_TERM_PATTERN}
-
-
 def _limits(conn: psycopg.Connection, ms: int) -> None:
     conn.execute("select set_config('statement_timeout', %s, true), "
                  "set_config('lock_timeout', '100ms', true), set_config('TimeZone', 'UTC', true)", (f"{ms}ms",))
 
 
-def _counts(conn: psycopg.Connection, now: datetime, ms: int) -> tuple[int, int]:
+def _count(conn: psycopg.Connection, now: datetime, ms: int) -> int:
     with conn.transaction():
         _limits(conn, ms)
-        row = conn.execute(_COUNT, _params(now)).fetchone()
+        row = conn.execute(_COUNT, {"now": now}).fetchone()
         assert row is not None
-        return row[0], row[1]
+        return row[0]
 
 
-def preview(now: datetime) -> tuple[int, int]:
+def preview(now: datetime) -> int:
     with _connect() as conn:
-        return _counts(conn, now, 1_200)
+        return _count(conn, now, 1_200)
 
 
 def _delete(conn: psycopg.Connection, now: datetime, limit: int, ms: int, *,
@@ -133,7 +110,7 @@ def _delete(conn: psycopg.Connection, now: datetime, limit: int, ms: int, *,
             conn.execute("lock table public.jobs in share row exclusive mode nowait")
             conn.execute("""lock table public.user_jobs, public.user_job_events,
                             public.notifications, public.recommendation_dismissals in share mode nowait""")
-            row = conn.execute(_DELETE_JOBS, {**_params(now), "limit": limit, "offset": offset}).fetchone()
+            row = conn.execute(_DELETE_JOBS, {"now": now, "limit": limit, "offset": offset}).fetchone()
             assert row is not None
             return row[0]
     except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected,
@@ -142,8 +119,8 @@ def _delete(conn: psycopg.Connection, now: datetime, limit: int, ms: int, *,
         return None
 
 
-def _print_counts(counts: tuple[int, int]) -> None:
-    print(f"Job retention candidates: {counts[0]} past-season, {counts[1]} closed for at least 14 days.")
+def _print_count(count: int) -> None:
+    print(f"Job retention candidates: {count} closed for at least 14 days.")
 
 
 def run_daily(now: datetime, *, delete_jobs: bool = False, batch_size: int | None = None) -> bool:
@@ -168,16 +145,16 @@ def run_daily(now: datetime, *, delete_jobs: bool = False, batch_size: int | Non
                 """, (day, day)).fetchone() is not None
             if not claimed:
                 return False
-            counts = (0, 0)
+            candidates = 0
             if ms := remaining_ms():
                 try:
-                    counts = _counts(conn, now, min(1_200, ms))
-                    _print_counts(counts)
+                    candidates = _count(conn, now, min(1_200, ms))
+                    _print_count(candidates)
                 except psycopg.Error as exc:
                     print(f"Job retention count unavailable ({type(exc).__name__}).", file=sys.stderr)
             totals = {False: 0, True: 0}
             for jobs, cap in ((False, PAGE_BATCH), (True, JOB_BATCH)):
-                if jobs and not (delete_jobs and any(counts)):
+                if jobs and not (delete_jobs and candidates):
                     break
                 limit = min(batch_size or cap, cap)
                 offset = 0
@@ -199,6 +176,6 @@ def run_daily(now: datetime, *, delete_jobs: bool = False, batch_size: int | Non
 
 if __name__ == "__main__":
     try:
-        _print_counts(preview(datetime.now(timezone.utc)))
+        _print_count(preview(datetime.now(timezone.utc)))
     except (psycopg.Error, OSError, KeyError) as exc:
         sys.exit(f"Job retention count unavailable ({type(exc).__name__}).")

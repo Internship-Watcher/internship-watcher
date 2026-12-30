@@ -1,5 +1,6 @@
 """Check publication boundaries and failure handling without database or HTTP I/O."""
 import copy
+import hashlib
 import json
 import unittest
 from datetime import datetime, timezone
@@ -30,7 +31,7 @@ class PublishOrderTests(unittest.TestCase):
         self.snapshot = {}
         self.health = {}
 
-        def discovery(cfg, *, today):
+        def discovery(cfg):
             return copy.deepcopy(self.scan)
 
         def upsert(jobs, *args, **kwargs):
@@ -247,7 +248,7 @@ class PublishOrderTests(unittest.TestCase):
     def test_late_failure_forgets_skipped_workday_marker_and_does_not_advance_it(self):
         self.cfg["workday_source"] = "laptop"
         stamp = datetime.fromtimestamp(NOW - 60, timezone.utc)
-        marker = {"config_hash": pipeline.laptop_config_hash(self.cfg, stamp.date()),
+        marker = {"config_hash": hashlib.sha256(json.dumps(self.cfg, sort_keys=True).encode("ascii")).hexdigest(),
                   "fetched_at": stamp.isoformat(), "matching_jobs": 6}
         source = watcher.LAPTOP_RESULTS_URL
         self.previous_health = {"sources": {source: {"ok": True}}, "workday_processed": marker}
@@ -258,7 +259,7 @@ class PublishOrderTests(unittest.TestCase):
         forget = self.mock(pipeline.state_db, "forget_workday_processed",
                            side_effect=lambda _marker: self.log.append("forget"))
 
-        def discover(cfg, *, today):
+        def discover(cfg):
             loader = watcher.WORKDAY_RESULTS_LOADER
             assert loader is not None
             loader([])
