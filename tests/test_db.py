@@ -458,7 +458,9 @@ class JobsDatabaseTests(unittest.TestCase):
             conn.execute("drop role if exists authenticated")
             conn.execute("drop role if exists service_role")
             conn.execute((root / "supabase/tests/local_auth_stub.sql").read_bytes())
-            conn.execute((root / "supabase/migrations/20261126000000_init.sql").read_bytes())
+            for name in ("20261126000000_init.sql", "20261129000000_workday_results.sql",
+                         "20270101000500_workday_link_candidates.sql"):
+                conn.execute((root / "supabase/migrations" / name).read_bytes())
 
     @staticmethod
     def job(**changes):
@@ -1325,6 +1327,7 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
                 ("workday_results", "UPDATE", True),
                 ("workday_check_candidates", "SELECT", True),
                 ("jobright_check_candidates", "SELECT", True),
+                ("workday_link_candidates", "SELECT", True),
             })
 
             conn.execute("insert into public.workday_results (id, fetched_at, data) values (1, now(), '{}')")

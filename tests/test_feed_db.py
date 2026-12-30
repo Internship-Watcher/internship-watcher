@@ -6,6 +6,7 @@ as the anon role. The website filters the public snapshot in memory.
 """
 from contextlib import redirect_stderr
 from io import StringIO
+import json
 import os
 import re
 import unittest
@@ -292,6 +293,82 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                          (now, [jobs[name]["id"] for name in ("recent_closed", "old_closed")]))
         self.assertEqual({job["id"] for job in db.load_unresolved_vansh_jobs(now)},
                          {"vanshb03:relisted", "vanshb03:recent_closed"})
+
+    def test_workday_link_removal_holds_the_matching_row_from_application_time(self):
+        checked_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+        applied = observed = checked_at + timedelta(minutes=5)
+        feed_closed_at = checked_at + timedelta(minutes=2)
+        url = 'https://acme.wd12.myworkdayjobs.com/Acme/job/New-York/Intern_R123'
+        corrected_url = url + '_New'
+        dead, live, unknown, copy = 'vanshb03:dead', 'vanshb03:live', 'vanshb03:unknown', 'simplify:copy'
+        already_closed, corrected = 'vanshb03:closed-by-feed', 'vanshb03:corrected'
+        ids = [dead, live, unknown, copy, already_closed, corrected]
+        jobs = [{**self.feed_copy, 'id': job_id, 'source': job_id.split(':')[0], 'url': url}
+                for job_id in ids]
+        db.upsert_jobs(jobs, checked_at - timedelta(days=1))
+        # The feed updates a URL and closes another row after the laptop reads its candidates.
+        jobs[-1]['url'] = corrected_url
+        db.upsert_jobs(jobs, observed - timedelta(minutes=1))
+        with db.connect() as conn:
+            conn.execute('update public.jobs set closed_at = %s where id = %s', (feed_closed_at, already_closed))
+        config = {'companies': [], 'workday_source': 'laptop', 'workday_link_checks': True,
+                  'vanshb03': {'enabled': True}, 'simplify': {'enabled': False}, 'jobright': {'enabled': False}}
+        data = {'schema': 1, 'fetched_at': checked_at.isoformat(), 'boards': {},
+                'link_checks': {job_id: {'url': url, 'status': status} for job_id, status in
+                                ((dead, 'removed'), (live, 'live'), (unknown, 'unknown'),
+                                 (already_closed, 'removed'), (corrected, 'removed'))}}
+
+        def feed(cfg):
+            watcher.SOURCE_HEALTH[watcher.VANSHB03_URL] = {'ok': True}
+            # Keep the externally corrected URL out of this run's upserts, so
+            # the stale removal has to be rejected by the stored-URL comparison.
+            return watcher.FeedJobs((job for job in jobs if job['id'] not in (copy, corrected)),
+                                    present_ids=set(ids) - {copy})
+
+        def saved():
+            with db.connect() as conn:
+                return {job_id: (closed_at, removed_at) for job_id, closed_at, removed_at in conn.execute(
+                    'select id, closed_at, workday_link_removed_at from public.jobs where id = any(%s)', (ids,))}
+
+        opened = dict.fromkeys(ids, (None, None))
+        held = {**opened, dead: (applied, applied), already_closed: (feed_closed_at, applied)}
+
+        with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', side_effect=lambda: json.dumps(config)), \
+             patch.object(pipeline.time, 'time', side_effect=lambda: observed.timestamp()), \
+             patch.object(watcher, 'fetch_vanshb03', side_effect=feed), \
+             patch.object(workday_results, 'read_results_db',
+                          side_effect=lambda url, boards, **kw: workday_results.check_fresh(
+                              data, boards, now=observed)) as read:
+            self.assertEqual(pipeline.main(), 0)
+            read.assert_called_once()
+            self.assertEqual(saved(), held)
+            with db.connect() as conn:
+                self.assertEqual(conn.execute('select url from public.jobs where id = %s', (corrected,)).fetchone(),
+                                 (corrected_url,))
+
+            observed += timedelta(minutes=1)
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(saved(), held)
+
+            config['workday_link_checks'] = False
+            observed = applied + timedelta(days=14, minutes=-1)
+            data['fetched_at'] = observed.isoformat()
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(saved(), held)
+
+            observed = applied + timedelta(days=14)
+            data.pop('link_checks')
+            data['fetched_at'] = observed.isoformat()
+            self.assertEqual(pipeline.main(), 0)
+            reopened = {**opened, dead: (None, applied), already_closed: (None, applied)}
+            self.assertEqual(saved(), reopened)
+
+            config['workday_link_checks'] = True
+            observed += timedelta(minutes=1)
+            data['fetched_at'] = observed.isoformat()
+            data['link_checks'] = {dead: {'url': url, 'status': 'removed'}}
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(saved(), {**reopened, dead: (observed, observed)})
 
     def test_malformed_board_row_does_not_sweep_open_jobs_or_block_good_upserts(self):
         now = datetime.now(timezone.utc) + timedelta(hours=2)

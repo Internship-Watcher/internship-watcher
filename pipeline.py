@@ -6,6 +6,7 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
+from itertools import chain
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,7 +19,7 @@ import state_db
 import watcher
 import workday_results
 from posting_signals import stage_candidates
-from project_config import validate_config
+from project_config import validate_config, workday_link_checks_enabled
 from publish_shortlinks import VanshShortlinks
 from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
                            open_jobs_history, source_job_counts)
@@ -189,6 +190,17 @@ def main():
         workday_checked_at = getattr(all_jobs, "workday_checked_at", None)
         jobright_live_ids = {job_id for job_id, status in jobright_checks.items() if status == "live"}
         workday_live_ids = {job_id for job_id, status in workday_checks.items() if status == "live"}
+        link_removals = {}
+        if workday_link_checks_enabled(cfg):
+            link_removals = {job_id: check["url"] for job_id, check in getattr(all_jobs, "link_checks", {}).items()
+                             if check["status"] == "removed"}
+        if link_removals and vansh is not None:
+            feed_links = getattr(all_jobs, "workday_link_feed_jobs", ())
+            vansh.apply_cached(feed_links)
+            for job in chain(all_jobs, feed_links):
+                job_id = job["id"]
+                if job_id in link_removals and job.get("url") != link_removals[job_id]:
+                    del link_removals[job_id]
         laptop_checks_consumed = ("jobright" in feed_seen_ids
                                   or not any(status in ("live", "removed") for status in jobright_checks.values()))
         # Count prior open rows first and commit their closures with the new listings.
@@ -204,7 +216,8 @@ def main():
                                        eligible_ids=eligible_ids,
                                        jobright_live_ids=jobright_live_ids,
                                        live_eligible_ids=live_eligible_ids,
-                                       jobright_checked_at=workday_checked_at, conn=conn)
+                                       jobright_checked_at=workday_checked_at, conn=conn,
+                                       workday_link_removals=link_removals)
             if jobright_checks and "jobright" in feed_seen_ids:
                 try:
                     with conn.transaction():

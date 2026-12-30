@@ -129,6 +129,30 @@ class PublishOrderTests(unittest.TestCase):
         self.assertEqual(self.snapshot["vanshb03:old"]["url"], TARGET + "old")
         self.assertEqual(self.health["new_jobs"], 1)
 
+    def test_disabling_either_switch_ignores_published_workday_link_removals(self):
+        self.scan.link_checks = {"vanshb03:old": {
+            "url": "https://acme.wd5.myworkdayjobs.com/Acme/job/US/Intern", "status": "removed"}}
+        for enabled, vansh_enabled in ((False, True), (True, False)):
+            with self.subTest(enabled=enabled, vansh_enabled=vansh_enabled):
+                self.cfg["workday_link_checks"] = enabled
+                self.cfg["vanshb03"]["enabled"] = vansh_enabled
+                self.assertEqual(pipeline.main(), 0)
+                self.assertEqual(pipeline.db.close_missing_feed_jobs.call_args.kwargs["workday_link_removals"], {})
+
+    def test_workday_link_removal_yields_to_a_corrected_feed_url(self):
+        self.cfg["workday_link_checks"] = True
+        url = "https://acme.wd5.myworkdayjobs.com/Acme/job/US/Intern"
+        checked, corrected, inactive = "vanshb03:checked", "vanshb03:corrected", "vanshb03:inactive"
+        corrected_url = url + "_New"
+        self.scan.link_checks = dict.fromkeys((checked, corrected, inactive), {"url": url, "status": "removed"})
+        self.cache["links"]["checked"] = {"url": url}
+        self.scan.extend([self.job("checked"), {"id": corrected, "url": corrected_url}])
+        self.scan.workday_link_feed_jobs = [self.job("checked"), {"id": inactive, "url": corrected_url}]
+        self.assertEqual(pipeline.main(), 0)
+        self.assertEqual(pipeline.db.close_missing_feed_jobs.call_args.kwargs["workday_link_removals"],
+                         {checked: url})
+        self.assertEqual(self.snapshot[corrected]["url"], corrected_url)
+
     def test_change_log_failure_stages_committed_listings_and_returns_an_error(self):
         job = {"id": "greenhouse:acme:1", "url": "https://job-boards.greenhouse.io/acme/jobs/1"}
         self.scan.append(job)
