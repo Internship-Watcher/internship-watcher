@@ -1,6 +1,7 @@
 """Shared job identity, cleaning, and season matching."""
 import json
 import re
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -86,9 +87,19 @@ def job_identity(job):
 
 UNKNOWN_TERMS = {'', 'n/a', 'na', 'none', 'unknown', 'tbd'}
 _SEASON = r'(Fall|Winter|Spring|Summer|Autumn)'
-_YEAR = r'(20\d{2})'
-_SEASON_WITH_YEAR = re.compile(
-    rf'\b{_SEASON}\s*[-/]?\s*{_YEAR}\b|\b{_YEAR}\s*[-/]?\s*{_SEASON}\b', re.I)
+_YEAR = r'(20[0-9]{2})'
+TITLE_SEASON_PATTERN = rf'\b{_SEASON}\s*[-/]?\s*{_YEAR}\b|\b{_YEAR}\s*[-/]?\s*{_SEASON}\b'
+SEASON_TERM_PATTERN = rf'^{_SEASON} {_YEAR}$'
+_SEASON_WITH_YEAR = re.compile(TITLE_SEASON_PATTERN, re.I)
+_SEASON_TERM = re.compile(SEASON_TERM_PATTERN, re.I)
+SEASON_STARTS = {"winter": (1, 1), "spring": (1, 15), "summer": (6, 1), "fall": (9, 1)}
+
+
+def season_start(term: str) -> date | None:
+    if match := _SEASON_TERM.fullmatch(term):
+        season, year = match.groups()
+        return date(int(year), *SEASON_STARTS[season.lower().replace("autumn", "fall")])
+    return None
 
 
 def job_terms(job):
@@ -99,14 +110,21 @@ def job_terms(job):
                      for season, year, reverse_year, reverse_season in inferred})
 
 
-def term_matches(job, terms, keep_unknown=True):
+def term_matches(job, terms, keep_unknown=True, *, today: date | None = None) -> bool:
+    today = today or datetime.now(timezone.utc).date()
     actual = job_terms(job)
+    starts = [start for term in actual if (start := season_start(term)) is not None]
+    if starts and max(starts) <= today:
+        return False
     if not terms:
         return True
+    wanted = {term.lower().replace("autumn", "fall") for term in terms
+              if (season_start(term) or date.max) > today}
     if actual:
-        return bool(set(actual) & {t.lower() for t in terms})
+        return bool(set(actual) & wanted)
     years = set(re.findall(r"\b20\d{2}\b", job.get("title", "")))
-    wanted_years = {year for term in terms for year in re.findall(r"\b20\d{2}\b", term)}
-    if years and wanted_years and not years & wanted_years:
+    configured_years = {year for term in terms for year in re.findall(r"\b20\d{2}\b", term)}
+    if years and configured_years and not any(year in years for term in wanted
+                                               for year in re.findall(r"\b20\d{2}\b", term)):
         return False
     return keep_unknown

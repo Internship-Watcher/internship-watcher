@@ -37,6 +37,7 @@ Each run:
 | `watcher.py` | Reads boards and lists, and applies the filters |
 | `job_feeds.py` | Board addresses and response checks |
 | `job_utils.py` | Job identity, field cleaning and season matching |
+| `cleanup.py` | Daily job and page-view retention |
 | `publish_shortlinks.py`, `shortlinks.py`, `net_safety.py` | Cached URL updates, bounded short-link lookups, and public-address checks |
 | `db.py`, `state_db.py` | Jobs, closings and saved state in Supabase |
 | `source_health.py` | Source health and the run's exit status |
@@ -69,7 +70,7 @@ vanshb03 posts `go.vansh.nyc` links. The pipeline looks up where each one goes, 
 
 Supabase's free plan allows 5 GB of downloads a month, and the pipeline runs about 4,300 times a month. Data sent to the database doesn't count; data read from it does. So a pipeline step must not read a whole table or a large document every run: compare in the database and return only the rows or counts needed.
 
-The pipeline checks the laptop scan's timestamp in Supabase. When it matches a fresh scan already processed with the current config, Supabase sends only the timestamp. The pipeline reuses that scan's health observations and waits for new Workday data before updating listings or closure timers.
+The pipeline checks the laptop scan's timestamp in Supabase. When it matches a fresh scan already processed with the current config and season calendar, Supabase sends only the timestamp. The pipeline reuses that scan's health observations and waits for new Workday data before updating listings or closure timers.
 
 ## Setup
 
@@ -96,10 +97,14 @@ Filters apply to every source.
 - **`include_keywords`, `exclude_keywords`:** whole words in the title.
 - **`title_exclude`:** case-insensitive regular expressions. The current patterns spare titles with a technical word, but an unclear title can still be missed. Test a change before merging it.
 - **`exclude_locations`:** whole words. A location that names a US state or the USA is kept, and so is an empty one.
-- **`terms`:** seasons to keep. `keep_unknown_terms` decides what happens to jobs without a season, including SimplifyJobs' `N/A`.
+- **`terms`:** seasons to keep until they start, in UTC: Winter January 1, Spring January 15, Summer June 1 and Fall September 1. `keep_unknown_terms` decides what happens to jobs without a season, including SimplifyJobs' `N/A`.
 - **`dedup_days`:** must stay at 30, to match the database's feed view.
 
-A job that a filter starts to exclude is treated as missing and closes under the rules above.
+Existing listings can close under the rules above when a filter excludes them.
+
+### Job retention
+
+Once a day the pipeline logs how many jobs qualify for cleanup. `python cleanup.py` prints the same counts on demand. Set `delete_old_jobs` to `true` to delete up to 1,000 qualifying jobs a day. A job qualifies when it has been closed for at least 14 days or all of its known seasons have started. Cleanup keeps jobs referenced by saved roles, tracker events, notifications or posting-identity hides, including their published copies. It also keeps closed company-board listings with a matching open feed copy.
 
 ### Company boards
 

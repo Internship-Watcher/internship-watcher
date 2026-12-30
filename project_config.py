@@ -82,7 +82,7 @@ def validate_config(cfg):
             re.compile(pattern, re.IGNORECASE)
         except re.error as exc:
             raise ValueError("Invalid title_exclude regex: " + str(exc)) from exc
-    _booleans(cfg, ("keep_unknown_terms",))
+    _booleans(cfg, ("keep_unknown_terms", "delete_old_jobs"))
 
     for name, list_keys in (("simplify", ("terms", "company_keywords", "include_categories")),
                             ("vanshb03", ()),
