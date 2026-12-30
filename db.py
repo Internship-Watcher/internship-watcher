@@ -563,14 +563,16 @@ def load_unresolved_vansh_jobs(now):
     return [{'id': job_id, 'url': url} for job_id, url in rows]
 
 
-def update_resolved_job_urls(jobs, original_urls):
-    """Backfill identity/URL only; retain IDs, saved history, dates and closure."""
+def update_resolved_job_urls(jobs, original_urls) -> int:
+    """Backfill identity/URL only and return the number of guarded updates."""
     rows = [(job['url'], job_identity(job), job['id'], original_urls[job['id']])
             for job in jobs if job['url'] != original_urls[job['id']]]
     if not rows:
-        return
+        return 0
     with connect() as conn:
-        conn.cursor().executemany(
-            """update public.jobs set url = %s, identity = %s
-               where id = %s and url = %s and source = 'vanshb03'""", rows,
-        )
+        with conn.cursor() as cur:
+            cur.executemany(
+                """update public.jobs set url = %s, identity = %s
+                   where id = %s and url = %s and source = 'vanshb03'""", rows,
+            )
+            return cur.rowcount
