@@ -269,6 +269,10 @@ select * from (values
       'Spring 2026 Fall 2027 Software Intern', 'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
     ('different-title', 'Title Fixture', 'Title Fixture', 'Platform Intern', 'Privacy Intern',
       'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('cpp-csharp', 'Language Fixture', 'Language Fixture', 'C++ Developer Intern', 'C# Developer Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('cpp-same', 'Same Language Fixture', 'Same Language Fixture', 'C++ Developer Intern', 'Developer Internship, C++',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', true),
     ('empty-title-key', 'No Title Fixture', 'No Title Fixture', 'Internship', 'Intern',
       'Seattle, WA', 'Seattle, WA', '{}', '{}', false)
 ) as cases (name, board_company, jr_company, board_title, jr_title, board_location, jr_location, board_terms, jr_terms, merges);
@@ -284,6 +288,8 @@ select source || ':jr-' || name, source || ':jr-' || name, company, title, locat
        'https://' || source || '.example/jr-' || name, terms, source,
        case when source = 'jobright' then now() - interval '2 days' else now() - interval '1 day' end, now()
   from copies;
+-- The board copy was last seen an hour before its Jobright copy.
+update public.jobs set last_seen = now() - interval '1 hour' where id = 'greenhouse:jr-normalized';
 
 select public.refresh_feed_snapshot();
 
@@ -295,9 +301,10 @@ do $$ declare failures text; begin
   assert (select id = 'greenhouse:jr-normalized'
                  and member_identities @> array['greenhouse:jr-normalized', 'jobright:jr-normalized']
                  and first_seen = now() - interval '2 days'
+                 and last_seen = now() - interval '1 hour'
                  and member_role_labels @> '[{"company":"Woven, Inc.","title":"Software (RESEARCH) internships!"}]'
             from public.feed_jobs where identity = 'greenhouse:jr-normalized'),
-    'the board keeps its card and inherits the earlier Jobright sighting and member identity';
+    'the board keeps its card and inherits the earlier Jobright date and identity, but not a later Jobright sighting';
 end $$;
 
 rollback;

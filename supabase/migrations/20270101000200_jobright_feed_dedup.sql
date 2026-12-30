@@ -112,7 +112,9 @@ jobright_text as materialized (
            trim(regexp_replace(lower(j.company), '[^[:alnum:]&]+', ' ', 'g')),
            '( (inc|incorporated|corp|corporation|llc|l l c|ltd|limited|co|company|llp|l l p|plc|gmbh|ag|p l c))+$', '')) as company_key,
          array(select word
-                 from regexp_split_to_table(lower(j.title), '[^[:alnum:]]+') as words(word)
+                 -- Punctuation is the only difference between C, C++ and C#.
+                 from regexp_split_to_table(replace(replace(lower(j.title), 'c++', 'cplusplus'), 'c#', 'csharp'),
+                                            '[^[:alnum:]]+') as words(word)
                 where word not in ('', 'intern', 'internship', 'internships')
                 order by word) as title_key,
          array(select distinct replace(coalesce(m[1], m[4], m[5]), 'autumn', 'fall') || ' ' || coalesce(m[2], m[3], '')
@@ -236,7 +238,10 @@ jobright_groups as materialized (
   select j.group_identity as jobright_identity, o.group_identity as other_identity,
          case when o.has_open then o.group_identity else j.group_identity end as visible_identity,
          o.has_closed_board or j.has_closed_board as has_closed_board,
-         least(j.first_seen, o.first_seen) as first_seen, greatest(j.last_seen, o.last_seen) as last_seen,
+         least(j.first_seen, o.first_seen) as first_seen, 
+         -- The shown copy keeps its own sighting: a later one on Jobright must not
+         -- reopen a link that its own feed reports as closed.
+         case when o.has_open then o.last_seen else j.last_seen end as last_seen,
          array(select distinct identity
                  from unnest(j.member_identities || o.member_identities) as members(identity)
                 order by identity) as member_identities,

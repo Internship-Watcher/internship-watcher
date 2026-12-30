@@ -163,6 +163,9 @@ test("a cold server can serve the last shared checkpoint during an outage", asyn
   unavailable = true;
   assert.deepEqual(await server()(), good);
   assert.equal(fullReads, 1);
+  // The day's checkpoint key changes at midnight UTC.
+  time = Date.parse("2026-12-31T00:05:00Z");
+  assert.deepEqual(await server()(), good);
 });
 
 test("posting head shares independent payloads and only reloads the part that changed", async () => {

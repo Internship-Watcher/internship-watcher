@@ -31,6 +31,11 @@ def _timestamp(value) -> Any:
 def refresh_feed_snapshot():
     with connect() as conn:
         conn.execute("select public.refresh_feed_snapshot()")
+        # The database keeps the refreshed list when only the change log fails, and
+        # clears this time. Report it after the commit, so the list stays published.
+        recorded = conn.execute("select refreshed_at is not null from public.feed_change_state where id").fetchone()
+    if not recorded or not recorded[0]:
+        raise RuntimeError("Feed changes were not recorded")
 
 
 def sync_default_top_companies(cfg):

@@ -87,7 +87,8 @@ export function createFeedLoader({ now = Date.now, shared, head, read, fallback 
 
   return async (): Promise<PublicFeedSnapshot> => {
     const at = now();
-    const checkpoint = () => full(`feed-checkpoint:${cacheSlot(at, CHECKPOINT_MS)}`).then(value => merge(value));
+    const day = cacheSlot(at, CHECKPOINT_MS);
+    const checkpoint = () => full(`feed-checkpoint:${day}`).then(value => merge(value));
     let tip: Head | null;
     try {
       tip = await shared(`feed-head:${cacheSlot(at, PUBLIC_CHECK_MS)}`, async () => {
@@ -96,7 +97,9 @@ export function createFeedLoader({ now = Date.now, shared, head, read, fallback 
       });
     } catch (error) {
       if (current || legacy) throw error;
-      return checkpoint().catch(() => { throw error; });
+      // Just after midnight UTC, only yesterday's checkpoint may be cached.
+      return checkpoint().catch(() => full(`feed-checkpoint:${day - 1}`).then(value => merge(value)))
+        .catch(() => { throw error; });
     }
     if (!tip) {
       const slot = cacheSlot(at, LEGACY_MS);
