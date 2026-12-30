@@ -101,6 +101,8 @@ class CleanupDatabaseTests(unittest.TestCase):
         self.job("greenhouse:acme:open", "shared", seen=OLD - timedelta(days=5))
         self.job("greenhouse:beta:closed", company="Beta", title="Data Science Intern", closed=OLD)
         self.job("vanshb03:beta", company="Beta", title="DataScience Intern")
+        self.job("greenhouse:delta:closed", company="Delta", title="Cplusplus Intern", closed=OLD)
+        self.job("jobright:delta", company="Delta Inc.", title="C++ Internship")
         self.job("simplify:gone", company="Gamma", closed=OLD)
         self.assertEqual(cleanup.preview(NOW), 1)
         self.assertEqual(self.delete_batch(NOW), 1)
