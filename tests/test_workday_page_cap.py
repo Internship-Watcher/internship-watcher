@@ -239,16 +239,19 @@ class WorkdayPageCapTests(unittest.TestCase):
                     items = postings[offset:offset + 20] if run[0] == 0 else postings[:1]
                     return Mock(status_code=200, headers={}, json=lambda: {
                         'total': 41 if run[0] == 0 else 1, 'jobPostings': items})
-                def load_results(url, boards):
+                def load_results(url, boards, *, processed_at=None):
                     job = {'id': f'workday:{BOARD}:/job/A/0', 'title': 'Intern', 'location': 'USA',
                            'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/0',
                            'posted_date': None}
                     return {'fetched_at': datetime.now(timezone.utc).isoformat(),
                             'boards': {BOARD: {'ok': True, 'error': None, 'jobs': [job],
                                                 'truncated': run[0] == 0}}}
-                def save_health(value):
+                def save_health(value, *, confirm=None):
+                    if confirm is not None:
+                        self.assertTrue(confirm())
                     state.clear()
                     state.update(value)
+                    return True
                 with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value=json.dumps(cfg)), \
                      patch.object(pipeline.state_db, 'load_health', side_effect=lambda: dict(state)), \
                      patch.object(pipeline.state_db, 'save_health', side_effect=save_health), \

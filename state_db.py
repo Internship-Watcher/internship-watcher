@@ -1,6 +1,7 @@
 """Read and write private pipeline value documents in the existing state store."""
 import json
 import os
+from collections.abc import Callable
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -8,6 +9,7 @@ from psycopg.types.json import Jsonb
 from compressed_json import compress_json, decompress_json
 
 MAX_SHORTLINK_BYTES = 16 * 1024 * 1024
+WORKDAY_PROCESSED = "workday_processed"
 
 
 def _connect():
@@ -26,15 +28,33 @@ def load_health():
     return row[0] if row else {}
 
 
-def save_health(value):
+def save_health(value, *, confirm: Callable[[], bool] | None = None) -> bool:
     """Replace the single health value document in one transaction."""
     with _connect() as conn:
+        def store(document):
+            conn.execute(
+                """insert into public.state_docs (name, kind, value)
+                   values ('health.json', 'value', %s)
+                   on conflict (name) do update set kind = 'value', value = excluded.value,
+                       updated_at = now()""",
+                (Jsonb(document),),
+            )
+
+        store(value)
+        if confirm is not None and not confirm():
+            # Keep health for alerts, but commit the marker only after delivery succeeds.
+            store({key: item for key, item in value.items() if key != WORKDAY_PROCESSED})
+            return False
+    return True
+
+
+def forget_workday_processed(marker):
+    """Clear the marker used by a failed run without replacing other health fields."""
+    with _connect() as conn:
         conn.execute(
-            """insert into public.state_docs (name, kind, value)
-               values ('health.json', 'value', %s)
-               on conflict (name) do update set kind = 'value', value = excluded.value,
-                   updated_at = now()""",
-            (Jsonb(value),),
+            """update public.state_docs set value = value - 'workday_processed', updated_at = now()
+               where name = 'health.json' and kind = 'value' and value->'workday_processed' = %s""",
+            (Jsonb(marker),),
         )
 
 
