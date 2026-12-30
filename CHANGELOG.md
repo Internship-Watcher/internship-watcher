@@ -12,6 +12,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 
 ### Added
 
+- Site: a Privacy page, a placeholder Terms page, a footer with them and a Report a problem link, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.

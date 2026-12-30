@@ -1,4 +1,5 @@
 import { getProviders } from "@/lib/supabase/providers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { OAuthButtons } from "@/components/oauth-buttons";
@@ -42,6 +43,9 @@ export default async function Login({
           )}
 
           <OAuthButtons next={next} providers={await getProviders()} />
+          <p className="legal-note">
+            What we store and how to delete it: <Link prefetch={false} href="/privacy">Privacy Policy</Link>.
+          </p>
         </section>
       </div>
     </div>
