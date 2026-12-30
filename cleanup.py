@@ -31,7 +31,8 @@ with referenced as (
     -- A closed copy can be what hides or merges an open one, so keep it while any open row
     -- could be the same job. These keys are looser than the feed view's own matching.
     select id, identity, closed_at, substring(lower(company) from '[[:alnum:]]+') as company_word,
-           array(select distinct word from regexp_split_to_table(lower(title), '[^[:alnum:]]+') word
+           array(select distinct word from regexp_split_to_table(
+                     replace(replace(lower(title), 'c++', 'cplusplus'), 'c#', 'csharp'), '[^[:alnum:]]+') word
                  where word not in ('', 'intern', 'internship', 'internships') order by word) as title_words,
            regexp_replace(lower(company), '[^a-z0-9]+', '', 'g') as company_key,
            regexp_replace(lower(title), '[^a-z0-9]+', '', 'g') as title_key
