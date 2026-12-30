@@ -39,7 +39,7 @@ with referenced as (
     from dated
     where closed_at is null or old_closed
 ), open_copies as (
-    select id from words where closed_at is not null and (
+    select identity from words where closed_at is not null and (
         identity in (select identity from words where closed_at is null)
         or (company_word, title_words) in (select company_word, title_words from words where closed_at is null)
         or (company_key, title_key) in (select company_key, title_key from words where closed_at is null)
@@ -49,7 +49,7 @@ with referenced as (
     from dated d
     where d.old_closed and d.last_seen <= %(now)s
       and not exists (select from protected p where p.identity = d.identity)
-      and not exists (select from open_copies c where c.id = d.id)
+      and not exists (select from open_copies c where c.identity = d.identity)
 )
 """
 _COUNT = _CANDIDATES + """
