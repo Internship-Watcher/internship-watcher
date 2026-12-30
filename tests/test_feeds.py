@@ -234,6 +234,37 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual({j["id"] for j in found},
                          {"greenhouse:b:1", "greenhouse:s:1", "greenhouse:s:2"})
 
+    def test_shipped_non_top_board_roles_keep_specific_technical_titles(self):
+        cfg = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
+        cfg["companies"] = [{"name": "Broad Co", "ats": "greenhouse", "board": "b", "top": False}]
+        for feed in ("simplify", "vanshb03", "jobright"):
+            cfg[feed]["enabled"] = False
+        wanted = [
+            "Engineering Intern, SRE",
+            "iOS Engineer Intern",
+            "Radar Digital Signal Processing (DSP) Intern/Co-Op",
+            "DSP Intern",
+            "Android Intern",
+            "Developer Intern",
+            "Forward Deployed Engineer Intern",
+            "Forward-Deployed Engineer Intern",
+            "Gameplay Intern",
+            "Displays Intern",
+            "Simulation Intern",
+            "Solutions Architect Intern",
+        ]
+        excluded = [
+            "Manufacturing Engineering Intern",
+            "Social Studio Co-op",
+            "Technology Sales Intern",
+            "Product Intern",
+        ]
+        jobs = [{"id": f"greenhouse:b:{i}", "title": title, "location": "Austin, TX",
+                 "url": f"https://e.test/jobs/{i}"} for i, title in enumerate(wanted + excluded)]
+        with patch.object(watcher, "ATS_FETCHERS", {"greenhouse": Mock(return_value=jobs)}):
+            found = watcher.discover(cfg)
+        self.assertEqual({job["title"] for job in found}, set(wanted))
+
     def test_company_top_flag_is_validated(self):
         from project_config import validate_config
         with self.assertRaises(ValueError):

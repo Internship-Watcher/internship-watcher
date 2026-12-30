@@ -21,11 +21,13 @@ After the migration and a successful run of the updated pipeline, enable the van
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
+- Added 108 Greenhouse, Lever, and Ashby internship boards. Their listings use the role filter for non-top companies.
 - Discord `#alerts` warns when the database reaches 250 MB, half of what Supabase's free plan allows.
 - The laptop can check up to 10 Workday links from vanshb03 per run. The pipeline holds a listing closed for 14 days after it records a confirmed removal of the same URL, even if the list still marks it active.
 
 ### Changed
 
+- The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
 - The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
 - The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
 - The pipeline counts jobs that have been closed for 30 days each day and can delete them (`delete_old_jobs`, off by default). Page views are deleted after 13 months.
