@@ -18,6 +18,8 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 
 ### Changed
 
+- The website shares compressed public feed and posting data across servers, reloads changed jobs by version, and checks watched searches about every five minutes. Apply `20270101000300_feed_changes.sql` between pipeline runs before deploying the site.
+
 - The pipeline downloads the laptop's Workday scan only when it is new or the config changed, instead of on every run. Which jobs open and close is unchanged. A scan can now be up to 7 MiB before compression, up from 5.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.

@@ -56,7 +56,7 @@ export function subscribeWatch(callback: () => void) {
   };
 }
 
-/** Shared across tabs so several open feed tabs poll about once a minute in total. */
+/** Shared across tabs so several open feed tabs poll about every five minutes in total. */
 export function lastPolled(account: string | null) {
   try { return Number(localStorage.getItem(watchKey(account) + ":polled")) || 0; } catch { return 0; }
 }

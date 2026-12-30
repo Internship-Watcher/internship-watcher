@@ -3,8 +3,8 @@ import type { Database } from "./database.types";
 import { prepareFeed } from "./feed-selection.ts";
 import { cleanListing } from "./listing-text.ts";
 import type { Candidate } from "./recommendation-types";
-
-export type PublicFeedSnapshot = { jobs: Candidate[]; companies: string[] };
+import { PUBLIC_CHECK_MS, readSharedPublic } from "./shared-public-cache.ts";
+import { createFeedLoader, normalizeFeedCompanies, type FeedUpdate, type PublicFeedSnapshot } from "./versioned-feed.ts";
 
 const FRESH_MS = 60_000;
 const MAX_STALE_MS = 5 * 60_000;
@@ -15,7 +15,7 @@ const JOB_COLUMNS = "id,identity,company,title,location,url,source,terms,categor
 type Loader = () => Promise<PublicFeedSnapshot>;
 
 /** A small process-local cache, separated from loading to make expiry behavior testable. */
-export function createPublicFeedCache(load: Loader, now: () => number = Date.now) {
+export function createPublicFeedCache(load: Loader, now: () => number = Date.now, freshMs = FRESH_MS) {
   let snapshot: PublicFeedSnapshot | undefined;
   let loadedAt = 0;
   let inFlight: Promise<PublicFeedSnapshot> | undefined;
@@ -46,7 +46,7 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
 
   async function publicFeed(): Promise<PublicFeedSnapshot> {
     const age = snapshot ? now() - loadedAt : Infinity;
-    if (snapshot && age < FRESH_MS) return snapshot;
+    if (snapshot && age < freshMs) return snapshot;
     if (snapshot && age <= MAX_STALE_MS) {
       if (!inFlight && now() >= retryAt) void refresh().catch(() => {});
       return snapshot;
@@ -57,8 +57,7 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
     if (now() < retryAt) throw lastError ?? new Error("Public feed refresh is cooling down");
     return refresh();
   }
-  /** When the data being served was last loaded successfully (ms), or null before the first load. */
-  return Object.assign(publicFeed, { loadedAt: () => (snapshot ? loadedAt : null) });
+  return publicFeed;
 }
 
 function configuredClient() {
@@ -67,6 +66,7 @@ function configuredClient() {
   if (!url || !key) throw new Error("Missing public Supabase configuration");
   // This client has no cookie adapter and keeps no auth session. Only public views/tables are queried.
   return createClient<Database>(url, key, {
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
@@ -92,7 +92,6 @@ async function loadJobs(db: ReturnType<typeof configuredClient>, cutoff: string)
 }
 
 async function loadCompanies(db: ReturnType<typeof configuredClient>) {
-  const companies = new Set<string>();
   const companyNames: string[] = [];
   let after: string | undefined;
   for (;;) {
@@ -100,15 +99,8 @@ async function loadCompanies(db: ReturnType<typeof configuredClient>) {
     if (after !== undefined) query = query.gt("name", after);
     const { data, error } = await query;
     if (error) throw new Error(`Could not load default top companies: ${error.message}`);
-    for (const { name } of data) {
-      const trimmed = name.trim();
-      const key = trimmed.toLocaleLowerCase("en-US");
-      if (key && !companies.has(key)) {
-        companies.add(key);
-        companyNames.push(trimmed);
-      }
-    }
-    if (data.length < PAGE_SIZE) return companyNames;
+    for (const { name } of data) companyNames.push(name);
+    if (data.length < PAGE_SIZE) return normalizeFeedCompanies(companyNames);
     after = data.at(-1)?.name;
   }
 }
@@ -117,15 +109,35 @@ async function loadSnapshot(): Promise<PublicFeedSnapshot> {
   const db = configuredClient();
   const cutoff = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
   const [jobs, companies] = await Promise.all([loadJobs(db, cutoff), loadCompanies(db)]);
-  prepareFeed(jobs);
   return { jobs, companies };
 }
 
+const loadPublishedFeed = createFeedLoader({
+  shared: readSharedPublic,
+  head: async () => {
+    const { data, error, status } = await configuredClient().rpc("feed_change_head")
+      .abortSignal(AbortSignal.timeout(5000));
+    if (status === 404 && (!error?.code || error.code === "PGRST202" || error.code === "42883")) return null;
+    if (error) throw new Error(`Could not check public feed version: ${error.message}`);
+    if (!data) throw new Error("Missing public feed publication");
+    return data as unknown as Pick<FeedUpdate, "version" | "updatedAt">;
+  },
+  read: async since => {
+    const { data, error } = await configuredClient().rpc("read_feed_changes", { since_version: since })
+      .abortSignal(AbortSignal.timeout(10_000));
+    if (error) throw new Error(`Could not load public feed changes: ${error.message}`);
+    return data as unknown as FeedUpdate;
+  },
+  fallback: loadSnapshot,
+});
+
 const shared = globalThis as typeof globalThis & { __internshipWatcherPublicFeedCache?: ReturnType<typeof createPublicFeedCache> };
-const cachedPublicFeed = shared.__internshipWatcherPublicFeedCache ??= createPublicFeedCache(loadSnapshot);
+const cachedPublicFeed = shared.__internshipWatcherPublicFeedCache ??= createPublicFeedCache(async () => {
+  const snapshot = await loadPublishedFeed();
+  prepareFeed(snapshot.jobs);
+  return snapshot;
+}, Date.now, PUBLIC_CHECK_MS);
 
 export function publicFeed(): Promise<PublicFeedSnapshot> {
   return cachedPublicFeed();
 }
-
-export const publicFeedLoadedAt = () => cachedPublicFeed.loadedAt();

@@ -93,6 +93,7 @@ export function clearReadOnPage(watch: Watch, filters: FeedFilters, pageNow: num
   return { ...watch, unread, unreadOverflow: unread.length > 0 && watch.unreadOverflow };
 }
 
+export const WATCH_INTERVAL_MS = 5 * 60_000;
 const DEFAULT_BACKOFF_MS = 60_000;
 const MIN_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 600_000;
@@ -115,4 +116,8 @@ export function checkResponse(response: Response, now: number): Error | null {
   if (/^\d+$/.test(header)) wait = Number(header) * 1000;
   else if (header && Number.isFinite(Date.parse(header))) wait = Date.parse(header) - now;
   return new RateLimitedError(now + Math.min(MAX_BACKOFF_MS, Math.max(MIN_BACKOFF_MS, wait)));
+}
+
+export function watchRetryAt(error: unknown, now: number) {
+  return Math.max(now + WATCH_INTERVAL_MS, error instanceof RateLimitedError ? error.retryAt : 0);
 }

@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./database.types";
 import type { ListingSignals } from "./role-highlights";
-import { createSnapshotCache } from "./snapshot-cache.ts";
+import { createPostingLoader } from "./posting-loader.ts";
+import { readSharedPublic } from "./shared-public-cache.ts";
 
 type PostingIndex = { updated: number; checked: number; total: number; jobs: Record<string, ListingSignals> };
 type Status = { updated: number; closed: string[]; offers: string[] };
@@ -52,18 +53,32 @@ async function localFile(path: string) {
   }
 }
 
-const sharedSnapshot = createSnapshotCache(async (): Promise<Snapshot> => {
-  const db = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+function configuredClient() {
+  return createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
-  const { data, error } = await db.from("posting_snapshot").select("payload").eq("id", true)
-    .abortSignal(AbortSignal.timeout(4000)).single();
-  const snapshot = data?.payload as Snapshot | undefined;
-  if (error || !snapshot?.posting?.jobs || !snapshot.simplify || !snapshot.vanshb03) {
-    console.warn("Shared posting snapshot unavailable", error?.code ?? "invalid payload");
-    throw new Error("Posting refresh unavailable");
-  }
-  return snapshot;
+}
+
+const sharedSnapshot = createPostingLoader({
+  shared: readSharedPublic,
+  generation: async () => {
+    const { data, error } = await configuredClient().from("posting_snapshot").select("generated_ms").eq("id", true)
+      .abortSignal(AbortSignal.timeout(4000)).single();
+    if (error) throw new Error(`Posting generation unavailable: ${error.code}`);
+    return data.generated_ms;
+  },
+  read: async (generation): Promise<Snapshot> => {
+    // Constrain the payload to the checked generation, including during a concurrent publication.
+    const { data, error } = await configuredClient().from("posting_snapshot").select("payload")
+      .eq("id", true).eq("generated_ms", generation).abortSignal(AbortSignal.timeout(4000)).single();
+    const snapshot = data?.payload as Snapshot | undefined;
+    if (error || !snapshot?.posting?.jobs || Array.isArray(snapshot.posting.jobs) ||
+        typeof snapshot.posting.jobs !== "object" || !snapshot.simplify || !snapshot.vanshb03) {
+      throw new Error(`Posting refresh unavailable: ${error?.code ?? "invalid payload"}`);
+    }
+    return snapshot;
+  },
 });
 
 export async function readFeedIndex(now: number) {
