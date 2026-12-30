@@ -8,7 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Then apply `20261231000100_user_data_controls.sql`, also before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, and `20270101000200_jobright_feed_dedup.sql` in order between pipeline runs, before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 ### Added
 
@@ -40,6 +40,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 ### Fixed
 
 - New jobs and closings reach the public feed before uncached short-link lookups begin. If that pass fails, the published feed and health reporting remain available.
+- A job listed by both Jobright and another source shows once when the match is certain (about 340 fewer duplicates on December 30). Saving or hiding either copy still counts. If the company already closed the job, Jobright's copy is hidden too.
 - Company suggestions in Settings cover every company with an open role. They came from 1,000 jobs at most.
 - The feed's Location filter and the locations in Settings treat a state's name and abbreviation alike, so "Texas" and "TX" find the same roles. "CA" also finds Canada, but no longer Chicago.
 - `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.

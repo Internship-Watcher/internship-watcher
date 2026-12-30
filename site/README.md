@@ -85,6 +85,8 @@ GitHub runs the same checks on pull requests (`.github/workflows/website.yml`), 
 
 Each server process keeps one copy of the jobs seen in the last 45 days, plus the default companies. Everyone shares that copy. Personal results are worked out per request and are never cached.
 
+The database snapshot keeps the other source's posting when it and a Jobright listing uniquely match each other. The match uses the same title words (ignoring intern and internship variants), equivalent company names, a shared city, and compatible seasons. It recognizes select longer company names and common standalone cities. Ambiguous listings stay separate. A matched company board's closure wins. If a matched aggregate listing closes and Jobright still lists the job, the feed can show the Jobright link. Either copy keeps its saved or hidden history in the merged opening.
+
 - **Under a minute old:** used as is.
 - **One to five minutes old:** used right away while a new copy loads in the background.
 - **Over five minutes old:** the next request waits for a new copy.

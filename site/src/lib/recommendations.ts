@@ -1,6 +1,7 @@
 // Pure ranking for the "For you" shortlist. The caller has already applied degree level, closed rows
 // and explicit feed filters; this module applies the saved preferences and orders what is left.
 import { CATEGORIES, inferCategory, type Category } from "./classify.ts";
+import { memberDismissalKeys } from "./dismissal-keys.ts";
 import { roleId, type RoleGroup } from "./feed-groups.ts";
 import { companyKey, PLACEHOLDER_TERM } from "./listing-text.ts";
 import { placeMatcher } from "./places.ts";
@@ -80,14 +81,16 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
   const topCompanies = new Set(profile.topCompanies.map(companyKey).filter(Boolean));
 
   const savedCategories = savedCategorySet(profile);
+  const dismissed = profile.dismissed;
 
   const scored: Scored[] = [];
   const isTracked = (job: Candidate) => profile.tracked.has(job.identity)
     || job.member_identities.some(identity => profile.tracked.has(identity));
   for (const job of candidates) {
-    if (isTracked(job) || profile.dismissed?.has(job.identity)) continue;
+    if (isTracked(job)) continue;
+    if (dismissed?.size && [...memberDismissalKeys(job)].some(id => dismissed.has(id))) continue;
     const role = groups?.get(roleId(job));
-    if (role && profile.dismissed?.has(role.roleId)) continue;
+    if (role && dismissed?.has(role.roleId)) continue;
     const title = job.title ?? "";
     if (firstMatch(excluded, title)) continue;
 
