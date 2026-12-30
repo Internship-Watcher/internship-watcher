@@ -160,6 +160,7 @@ def main():
 
     write_attempted = False
     sync_failed = False
+    new_ids: set[str] = set()
     vansh = VanshShortlinks() if cfg.get("vanshb03", {}).get("enabled", False) else None
     try:
         aged = getattr(all_jobs, "aged_feed_jobs", ())
@@ -215,7 +216,8 @@ def main():
                         raise
                     laptop_checks_consumed = False
                     print(f"Jobright detail closure failed: {type(exc).__name__}", file=sys.stderr)
-            new_ids = db.upsert_jobs(all_jobs, now, conn=conn, workday_checked_at=workday_checked_at)
+            pending_new_ids = db.upsert_jobs(all_jobs, now, conn=conn, workday_checked_at=workday_checked_at)
+        new_ids = pending_new_ids
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {
             source for source in boards
@@ -259,6 +261,8 @@ def main():
                 print(f"Feed snapshot refresh failed: {type(exc).__name__}: {exc}", file=sys.stderr)
                 sync_failed = True
     if sync_failed:
+        if new_ids:
+            stage_candidates(all_jobs, new_ids)
         forget_failed_skip()
         return 1
     resolved_urls: dict[str, str] = {}

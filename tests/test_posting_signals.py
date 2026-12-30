@@ -16,6 +16,47 @@ from publish_postings import publish
 
 
 class CandidateTests(unittest.TestCase):
+    def test_rejects_bad_scan_rows_before_writing_the_batch(self):
+        good = {"job_id": "greenhouse:acme:1", "signals": {"pay": "$25/hour"}, "scanned_ms": 1000}
+        bad = [
+            {**good, "job_id": "simplify:" + "a" * 504},
+            {**good, "job_id": "bad\0id"},
+            {**good, "job_id": "long-pay", "signals": {"pay": "$" * 66}},
+            {**good, "job_id": "empty-pay", "signals": {"pay": ""}},
+            {**good, "job_id": "invalid-pay", "signals": {"pay": "bad\ud800"}},
+            {**good, "job_id": "bad-sponsorship", "signals": {"sponsorship": True}},
+            {**good, "job_id": "extra-signal", "signals": {"extra": "field"}},
+            {**good, "job_id": "extra-field", "extra": "bad\0text"},
+            {**good, "job_id": "zero-time", "scanned_ms": 0},
+            {**good, "job_id": "big-time", "scanned_ms": 2**63},
+            {"job_id": "missing-time", "signals": {}},
+            good,
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "new.json"
+            path.write_text("[]")
+            count = len(bad) + 1
+            result = {"eligible": count, "attempted": count, "checked": count, "failed": 0, "rows": [good, *bad]}
+            with (patch.dict(os.environ, {"POSTING_CANDIDATES": str(path), "DATABASE_URL": "mock"}),
+                  patch("posting_signals.subprocess.run") as node, patch("posting_signals.psycopg.connect"),
+                  patch("posting_signals.write_signals", return_value=1) as write,
+                  redirect_stdout(io.StringIO()) as output):
+                node.return_value.stdout = json.dumps(result)
+                run()
+            self.assertEqual(write.call_args.args[1], [good])
+            self.assertIn(f"{len(bad)} rejected", output.getvalue())
+
+    def test_scan_log_counts_attempted_but_unchecked_jobs_as_left_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "new.json"
+            path.write_text("[]")
+            result = {"eligible": 305, "attempted": 300, "checked": 10, "failed": 1, "rows": []}
+            with (patch.dict(os.environ, {"POSTING_CANDIDATES": str(path)}),
+                  patch("posting_signals.subprocess.run") as node, redirect_stdout(io.StringIO()) as output):
+                node.return_value.stdout = json.dumps(result)
+                run()
+            self.assertIn("295 left for the full scan", output.getvalue())
+
     def test_only_new_candidates_and_last_copy(self):
         jobs = [
             {"id": "greenhouse:acme:1"},

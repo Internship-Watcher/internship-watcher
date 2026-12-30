@@ -37,7 +37,6 @@ with referenced as (
            regexp_replace(lower(company), '[^a-z0-9]+', '', 'g') as company_key,
            regexp_replace(lower(title), '[^a-z0-9]+', '', 'g') as title_key
     from dated
-    where closed_at is null or old_closed
 ), open_copies as (
     select identity from words where closed_at is not null and (
         identity in (select identity from words where closed_at is null)

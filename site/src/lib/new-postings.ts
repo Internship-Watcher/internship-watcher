@@ -47,7 +47,7 @@ export async function scanNewPostings(candidates: Candidate[], { fetchBoard = fe
   { fetchBoard?: BoardFetch; now?: () => number } = {}) {
   const { eligible, groups } = newPostingGroups(candidates);
   const deadline = now() + SCAN_MS;
-  const rows: { job_id: string; signals: ListingSignals }[] = [];
+  const rows: ScannedSignals[] = [];
   let attempted = 0, failed = 0;
   async function worker() {
     while (groups.length && now() < deadline) {
@@ -61,6 +61,7 @@ export async function scanNewPostings(candidates: Candidate[], { fetchBoard = fe
           signal: AbortSignal.timeout(Math.max(1, Math.min(REQUEST_MS, Math.ceil(deadline - now())))),
         });
         if (!response.ok) throw new Error("Board unavailable");
+        const scanned_ms = Date.now();
         const data = await response.json();
         const postings = job ? [data] : source === "lever" ? data : data?.jobs;
         if (!Array.isArray(postings) || (job && (!data || String(data.id) !== job))) {
@@ -75,7 +76,7 @@ export async function scanNewPostings(candidates: Candidate[], { fetchBoard = fe
             const body = postingText(source, posting);
             if (!body) continue;
             const signals = listingSignals(body);
-            for (const job_id of keys) rows.push({ job_id, signals });
+            for (const job_id of keys) rows.push({ job_id, scanned_ms, signals });
             ids.delete(String(posting.id));
           } catch {
             // A malformed posting does not invalidate the other jobs on its board.

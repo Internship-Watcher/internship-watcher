@@ -61,3 +61,37 @@ test("sponsorship mentions preserve uncertainty and negatives", () => {
   }
   assert.deepEqual(listingSignals("Must be authorized to work."), {});
 });
+
+test("a direct refusal for interns or this role beats a general sponsorship welcome", () => {
+  for (const refusal of [
+    "We do not sponsor interns.",
+    "We don't sponsor interns.",
+    "We do not sponsor candidates for this position.",
+    "Interns are not eligible for visa sponsorship.",
+    "For this position, we can't sponsor work visas.",
+    "No visa sponsorship for this role.",
+  ]) {
+    const welcome = "We offer visa sponsorship for full-time roles.";
+    for (const text of [`${welcome} ${refusal}`, `${refusal} ${welcome}`]) {
+      assert.equal(listingSignals(text).sponsorship, "mentioned", text);
+    }
+  }
+  assert.equal(listingSignals("We offer visa sponsorship. We do not sponsor conferences.").sponsorship, "welcome");
+  assert.equal(listingSignals("We offer visa sponsorship. For this role, we do not sponsor conferences.").sponsorship, "welcome");
+});
+
+test("application fees are excluded from pay, even when a real wage appears alongside them", () => {
+  for (const text of [
+    "We will never ask you to pay a $50 application fee.",
+    "Applicants must pay an application fee of USD 50.",
+    "Please pay the $50 application processing fee.",
+    "You don't have to pay a $50 fee to apply.",
+  ]) {
+    assert.equal(listingSignals(text).pay, undefined, text);
+    assert.deepEqual(roleHighlights(text).Pay, [], text);
+  }
+  assert.equal(listingSignals("Pay is $25 per hour. The application fee is $50.").pay, "Pay is $25 per hour.");
+  assert.equal(listingSignals("Pay is $25 per hour, and we will never ask you to pay a $50 application fee.").pay,
+    "Pay details");
+  assert.equal(listingSignals("Pay is $25 per hour with no application fee.").pay, "Pay details");
+});

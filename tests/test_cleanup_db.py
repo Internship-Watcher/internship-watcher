@@ -39,12 +39,12 @@ class CleanupDatabaseTests(unittest.TestCase):
             return cleanup._delete(conn, now, batch_size, 750, jobs=True)
 
     def job(self, job_id, identity=None, *, title="Software Engineering Intern", company="Acme Inc.",
-            terms=(), closed=None, url=None, seen=OLD):
+            terms=(), closed=None, url=None, seen=OLD, location="Remote"):
         with db.connect() as conn:
             conn.execute("""insert into public.jobs (id, identity, source, company, title, location, url,
                                                     terms, first_seen, last_seen, closed_at)
-                            values (%s,%s,%s,%s,%s,'Remote',%s,%s,%s,%s,%s)""",
-                         (job_id, identity or job_id, job_id.split(":")[0], company, title,
+                            values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                         (job_id, identity or job_id, job_id.split(":")[0], company, title, location,
                           url or f"https://example.test/{job_id}", list(terms), seen, seen, closed))
 
     def remaining(self):
@@ -111,6 +111,25 @@ class CleanupDatabaseTests(unittest.TestCase):
         self.assertEqual(cleanup.preview(NOW), 1)
         self.assertEqual(self.delete_batch(NOW), 1)
         self.assertNotIn("simplify:gone", self.remaining())
+
+    def test_recently_closed_board_copy_protects_older_copy_of_its_identity(self):
+        acme = {"company": "Acme", "location": "Seattle, WA"}
+        self.job("simplify:old", "shared", title="SWE Intern", seen=NOW - timedelta(days=42),
+                 closed=NOW - timedelta(days=32), **acme)
+        self.job("greenhouse:acme:recent", "shared", title="Software Engineer Intern", seen=NOW - timedelta(days=5),
+                 closed=NOW - timedelta(days=1), **acme)
+        self.job("vanshb03:open", title="Software Engineer Intern", seen=NOW - timedelta(days=40),
+                 url="https://go.vansh.nyc/acme", **acme)
+        self.job("simplify:unrelated", company="Other", closed=OLD)
+
+        self.assertEqual(cleanup.preview(NOW), 1)
+        self.assertEqual(self.delete_batch(NOW), 1)
+        self.assertEqual(self.remaining(), {"simplify:old", "greenhouse:acme:recent", "vanshb03:open"})
+        db.refresh_feed_snapshot()
+        with db.connect() as conn:
+            self.assertIsNone(conn.execute(
+                "select 1 from public.feed_jobs_snapshot where id = 'vanshb03:open'"
+            ).fetchone())
 
     def test_visible_fuzzy_group_protects_saved_copy_after_it_closes(self):
         self.job("ashby:fuzzy", seen=datetime.now(timezone.utc) - timedelta(days=2))
