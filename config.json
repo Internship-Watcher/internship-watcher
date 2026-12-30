@@ -1,5 +1,5 @@
 {
-  "delete_old_jobs": true,
+  "delete_old_jobs": false,
   "include_keywords": [
     "intern",
     "internship",

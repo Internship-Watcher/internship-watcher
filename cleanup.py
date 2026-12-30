@@ -25,19 +25,23 @@ with referenced as (
     from referenced r join public.feed_jobs_snapshot f on f.member_identities @> array[r.identity]
 ), dated as materialized (
     select j.id, j.identity, j.company, j.title, j.closed_at, j.last_seen,
-           j.source in ('greenhouse', 'lever', 'ashby', 'workday', 'smartrecruiters') as board,
-           j.closed_at <= %(now)s - interval '14 days' as old_closed
+           j.closed_at <= %(now)s - interval '30 days' as old_closed
     from public.jobs j
 ), words as materialized (
+    -- A closed copy can be what hides or merges an open one, so keep it while any open row
+    -- could be the same job. These keys are looser than the feed view's own matching.
     select id, identity, closed_at, substring(lower(company) from '[[:alnum:]]+') as company_word,
            array(select distinct word from regexp_split_to_table(lower(title), '[^[:alnum:]]+') word
-                 where word not in ('', 'intern', 'internship', 'internships') order by word) as title_words
+                 where word not in ('', 'intern', 'internship', 'internships') order by word) as title_words,
+           regexp_replace(lower(company), '[^a-z0-9]+', '', 'g') as company_key,
+           regexp_replace(lower(title), '[^a-z0-9]+', '', 'g') as title_key
     from dated
-    where (not board and closed_at is null) or (board and old_closed)
+    where closed_at is null or old_closed
 ), open_copies as (
     select id from words where closed_at is not null and (
         identity in (select identity from words where closed_at is null)
         or (company_word, title_words) in (select company_word, title_words from words where closed_at is null)
+        or (company_key, title_key) in (select company_key, title_key from words where closed_at is null)
     )
 ), eligible as (
     select d.id
@@ -120,7 +124,7 @@ def _delete(conn: psycopg.Connection, now: datetime, limit: int, ms: int, *,
 
 
 def _print_count(count: int) -> None:
-    print(f"Job retention candidates: {count} closed for at least 14 days.")
+    print(f"Job retention candidates: {count} closed for at least 30 days.")
 
 
 def run_daily(now: datetime, *, delete_jobs: bool = False, batch_size: int | None = None) -> bool:
