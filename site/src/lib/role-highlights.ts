@@ -4,26 +4,32 @@ export type HighlightKind = "Pay" | "Work authorization" | "Education";
 export type Excerpt = { start: number; text: string };
 export type Highlights = Record<HighlightKind, Excerpt[]>;
 
-const amount = /(?:[$£€]|\b(?:USD|CAD|GBP|EUR|AUD|INR)\s*)\s*\d|\b\d+(?:\.\d+)?\s*(?:USD|CAD|GBP|EUR|AUD|INR)\b/i;
+const amount = /(?:[$£€]|\b(?:USD|CAD|GBP|EUR|AUD|INR))\s*\d+(?:,\d{3})*(?:\.\d+)?|\b\d+(?:,\d{3})*(?:\.\d+)?\s*(?:USD|CAD|GBP|EUR|AUD|INR)\b/i;
 const payContext = /\b(?:base pay|base salary|pay(?! attention)|wages?|salary|compensation|stipend|hourly|(?:per|an?) (?:hour|week|month|year)|annually)\b|\/\s*(?:hr|hour|mo|year|yr|week)\b/i;
 const unrelated = /\b(?:relocation|housing|referral|tuition|reimbursement|sign.on bonus|benefits? valued|last summer|last year|previous interns|previously paid|raised|funding round)\b/i;
 const applicationFee = /\b(?:application(?:[- ]processing)?[- ]fees?|fees? (?:to apply|for applying))\b/i;
+const feeAmount = `(?:${amount.source})`;
+const applicationCharge = new RegExp(
+  String.raw`${feeAmount}\s+(?:(?:non[- ]?refundable|one[- ]time)\s+)?${applicationFee.source}|` +
+  String.raw`${applicationFee.source}(?:\s*(?:(?:of|is|costs)\s+|:\s*)?${feeAmount})?`, "gi");
 const auth = /\b(?:(?:work|employment) authori[sz]ation|authori[sz]ed to work|eligible to work|right to work|work permit|immigration sponsorship|sponsorship (?:is )?(?:not |un)?available|unable to sponsor|green card|visa sponsorship|employment sponsorship|(?:work|student|employment) visas?|H-?1B|F-1|citizenship (?:is )?required|(?:require[sd]?|must (?:be|have)) (?:an? )?(?:U\.?S\.? |United States )?(?:citizenship|citizen|permanent resident)|U\.?S\.? citizens? only|without (?:current or future )?sponsorship|(?:offer|provide|require|need) (?:future |employment |visa )?sponsorship)\b/i;
 const roleScope = String.raw`(?:interns?|internships?|(?:this|the) (?:role|position|job|posting|internship))`;
 const noSponsor = String.raw`(?:no|(?:(?:do|does|will|can) not|cannot|(?:do|does|wo|ca)n['’]t|unable to)(?: offer| provide)?)\s+(?:(?:visa|employment|immigration)\s+)?sponsor`;
 const sponsorTarget = String.raw`(?:(?:work )?visas?|(?:international )?(?:candidates|applicants))`;
 const visaRefusal = String.raw`${noSponsor}(?:ship|\s+(?:work )?visas?|(?=\s*(?:[.,!?;:]|$)))`;
+const ineligible = String.raw`(?:(?:is|are) (?:ineligible|not eligible)|(?:do|does) not qualify) for (?:visa )?sponsorship`;
 const sponsorshipRefusal = new RegExp(
-  String.raw`\b(?:${noSponsor}(?:ship)?(?:\s+${sponsorTarget})?\s+(?:for\s+)?${roleScope}` +
+  String.raw`\b(?:${noSponsor}(?:ship)?(?:\s+${sponsorTarget})?\s+(?:for\s+)?${roleScope}(?=\s*(?:[.,!?;:)\n]|$))` +
   String.raw`|for\s+${roleScope},?\s+(?:(?:we|the company)\s+)?${visaRefusal}` +
-  String.raw`|${roleScope}\s+(?:(?:is|are) not eligible for (?:visa )?sponsorship|${visaRefusal}))\b`, "i");
+  String.raw`|${roleScope}\s+(?:${ineligible}|${visaRefusal}))\b`, "i");
 const school = /\b(?:graduat(?:ing|ion|e[sd]? (?:between|in|by|after|before|no earlier|no later|from))|class of 20\d\d|enrolled|(?:full.time|university|college|student|current) enrollment|current students?|return(?:ing)? to (?:school|university|college)|rising (?:freshm[ae]n|sophomores?|juniors?|seniors?)|(?:pursuing|working toward|completing|seeking) (?:an? |your )?(?:bachelor|master|undergraduate|graduate|doctoral|degree|ph\.?d|[bm]\.?s\.?)|(?:bachelor[’']?s|master[’']?s|associate[’']?s) degree|(?:undergraduate|graduate|college|university) students?)\b/i;
 
 function isPay(text: string) {
   if (/\b(?:unpaid (?:role|position|internship)|(?:role|position|internship) is unpaid)\b/i.test(text)) return true;
   return text.split(/;|\bplus\b/i).some(clause => {
-    const parts = applicationFee.test(clause) ? clause.split(/\b(?:and|but|with|without)\b/i) : [clause];
-    return parts.some(part => amount.test(part) && payContext.test(part) && !unrelated.test(part) && !applicationFee.test(part));
+    const parts = applicationFee.test(clause)
+      ? clause.replace(applicationCharge, " ").split(/\b(?:and|but|with|without)\b/i) : [clause];
+    return parts.some(part => amount.test(part) && payContext.test(part) && !unrelated.test(part));
   });
 }
 
