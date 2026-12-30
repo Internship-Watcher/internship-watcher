@@ -1,5 +1,5 @@
-from contextlib import contextmanager, redirect_stderr
-from datetime import datetime, timezone
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 import json
 import unittest
@@ -10,6 +10,8 @@ import psycopg
 import pipeline
 import watcher
 import db
+import workday_results
+from test_workday_handoff import BOARD, CFG, COMPANY, sample
 
 
 class FeedClosureEligibilityTests(unittest.TestCase):
@@ -269,6 +271,187 @@ class RawFeedPresenceTests(unittest.TestCase):
         self.assertEqual(result.feed_present_ids, {"vanshb03": {"vanshb03:old"}, "jobright": {"jobright:abc123"}})
 
 class FeedSnapshotTests(unittest.TestCase):
+    @contextmanager
+    def laptop_runs(self, *, jobright=False):
+        cfg = {**CFG, "workday_source": "laptop", "include_keywords": ["intern"]}
+        cfg["jobright"] = {"enabled": jobright, "repos": ["test"]}
+        failed = {**COMPANY, "tenant": "failed", "name": "Failed board"}
+        cfg["companies"] = [COMPANY, failed]
+        fetched = datetime.now(timezone.utc) - timedelta(minutes=1)
+        data = sample(fetched)
+        data["boards"][BOARD].update(truncated=True, checks={f"workday:{BOARD}:/job/A/C": "removed"})
+        failed_board = watcher.company_board(failed)
+        data["boards"][failed_board] = {"ok": False, "error": "Unavailable", "jobs": []}
+        saved = {}
+        transfers = []
+        clock = Mock(return_value=fetched + timedelta(minutes=1))
+        conn = MagicMock()
+        conn.__enter__.return_value = conn
+
+        def select(sql, params=()):
+            # The unchanged branch of the projection must return SQL NULL instead of data.
+            stamp = datetime.fromisoformat(data["fetched_at"])
+            unchanged = "case when fetched_at" in sql.lower() and params == (stamp,)
+            if not unchanged:
+                transfers.append(stamp)
+            payload = None if unchanged else json.loads(json.dumps(data))
+            return Mock(fetchone=lambda: (stamp, payload))
+
+        def save(value, *, confirm=None):
+            value = dict(value)
+            ok = confirm is None or confirm()
+            if not ok:
+                value.pop("workday_processed", None)
+            saved.clear()
+            saved.update(value)
+            return ok
+
+        def read(*args, **kwargs):
+            return read_results(*args, now=clock(), **kwargs)
+
+        def forget(marker):
+            if saved.get("workday_processed") == marker:
+                saved.pop("workday_processed")
+
+        conn.execute.side_effect = select
+        discover = watcher.discover
+        read_results = workday_results.read_results_db
+        with self.pipeline_calls(cfg) as calls, \
+             patch.object(pipeline.CONFIG_PATH.__class__, "read_text", side_effect=lambda: json.dumps(cfg)), \
+             patch.object(watcher, "WORKDAY_RESULTS_LOADER", None), \
+             patch.dict("os.environ", {"DATABASE_URL": "unused"}, clear=True), \
+             patch.object(pipeline.state_db, "load_health", side_effect=lambda: dict(saved)), \
+             patch.object(pipeline.state_db, "save_health", side_effect=save) as save_health, \
+             patch.object(pipeline.state_db, "forget_workday_processed", side_effect=forget), \
+             patch.object(workday_results, "_connect", return_value=conn), \
+             patch.object(workday_results, "read_results_db", side_effect=read), \
+             patch.object(pipeline.time, "time", side_effect=lambda: clock().timestamp()), \
+             patch.object(pipeline.db, "read_data_summary",
+                          side_effect=lambda now: {"open_jobs": 1, "open_jobs_by_source": {"workday": 1}}), \
+             redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
+            watcher.discover.side_effect = discover
+            yield Mock(cfg=cfg, data=data, saved=saved, transfers=transfers, calls=calls,
+                       fetched=fetched, clock=clock, output=output, save=save_health)
+
+    def test_unchanged_laptop_file_keeps_health_without_replaying_observations(self):
+        with self.laptop_runs() as run:
+            self.assertEqual(pipeline.main(), 0)
+            before = dict(run.saved)
+            self.assertEqual(run.calls.workday.call_count, 1)
+            run.clock.return_value += timedelta(minutes=10)
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(run.transfers, [run.fetched])
+            self.assertEqual(run.calls.workday.call_count, 1)
+            self.assertEqual(run.calls.board.call_args.args[0:2], (set(), set()))
+            for field in ("workday_present_ids", "workday_live_ids", "empty_board_sources"):
+                self.assertEqual(run.calls.board.call_args.kwargs[field], set())
+            self.assertIsNone(run.calls.board.call_args.kwargs["workday_checked_at"])
+            self.assertEqual(list(run.calls.upsert.call_args.args[0]), [])
+            self.assertEqual(run.saved["sources"], before["sources"])
+            self.assertEqual(run.saved["data"]["open_jobs_by_source"], {"workday": 1})
+            self.assertEqual(run.saved["successful_sources"], before["successful_sources"])
+            self.assertEqual(run.saved["failed_sources"], before["failed_sources"])
+            self.assertEqual(run.saved["matching_jobs"], before["matching_jobs"])
+            self.assertEqual(run.output.getvalue().count("Sources: 2 OK, 0 failed"), 2)
+            self.assertEqual(pipeline.publish_monitor_health.call_args.args[0]["sources"], before["sources"])
+
+    def test_failed_laptop_run_downloads_again(self):
+        for step in ("upsert", "refresh", "health", "monitor"):
+            with self.subTest(step=step), self.laptop_runs() as run:
+                target = {"upsert": run.calls.upsert, "refresh": run.calls.refresh,
+                          "health": run.save, "monitor": pipeline.publish_monitor_health}[step]
+                normal = target.side_effect
+                target.side_effect = [False] if step == "monitor" else RuntimeError(step)
+                self.assertEqual(pipeline.main(), 1)
+                target.side_effect = normal
+                self.assertEqual(pipeline.main(), 0)
+                self.assertEqual(pipeline.main(), 0)
+                self.assertEqual(run.transfers, [run.fetched, run.fetched])
+
+    def test_failed_run_after_a_payload_skip_downloads_again(self):
+        for step in ("refresh", "health"):
+            with self.subTest(step=step), self.laptop_runs() as run:
+                self.assertEqual(pipeline.main(), 0)
+                target = run.calls.refresh if step == "refresh" else run.save
+                normal = target.side_effect
+                target.side_effect = RuntimeError(step)
+                self.assertEqual(pipeline.main(), 1)
+                self.assertEqual(run.transfers, [run.fetched])
+                target.side_effect = normal
+                self.assertEqual(pipeline.main(), 0)
+                self.assertEqual(run.transfers, [run.fetched] * 2)
+
+    def test_laptop_config_change_or_invalid_marker_downloads_again(self):
+        with self.laptop_runs() as run:
+            self.assertEqual(pipeline.main(), 0)
+            run.cfg["include_keywords"] = ["software"]
+            self.assertEqual(pipeline.main(), 0)
+            run.saved["workday_processed"]["fetched_at"] = "invalid"
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(run.transfers, [run.fetched] * 3)
+
+    def test_laptop_scan_ahead_of_runner_clock_is_retried(self):
+        with self.laptop_runs() as run:
+            url = watcher.board_url("workday", BOARD)
+            run.clock.return_value = run.fetched - timedelta(minutes=1)
+            self.assertEqual(pipeline.main(), 0)
+            self.assertNotIn("raw_scan_at", run.saved["sources"][url])
+            run.clock.return_value = run.fetched
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(run.saved["sources"][url]["raw_scan_at"], run.fetched.timestamp())
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(run.transfers, [run.fetched] * 2)
+
+    def test_older_laptop_scan_downloads_again(self):
+        with self.laptop_runs() as run:
+            self.assertEqual(pipeline.main(), 0)
+            older = run.fetched - timedelta(minutes=1)
+            run.data["fetched_at"] = older.isoformat()
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(run.transfers, [run.fetched, older])
+
+    def test_incomplete_jobright_retries_actionable_laptop_checks(self):
+        with self.laptop_runs(jobright=True) as run:
+            run.data["jobright_checks"] = {"jobright:a": "live", "jobright:b": "removed"}
+            repo = "https://raw.githubusercontent.com/jobright-ai/test/master/README.md"
+
+            def jobright(_cfg):
+                watcher.SOURCE_HEALTH[repo] = {"ok": complete}
+                return watcher.FeedJobs([], {"jobright:c"} if complete else None)
+
+            complete = False
+            with patch.object(watcher, "fetch_jobright", side_effect=jobright), \
+                 patch.object(pipeline.db, "close_confirmed_jobright_jobs") as close:
+                self.assertEqual(pipeline.main(), 0)
+                close.assert_not_called()
+                complete = True
+                self.assertEqual(pipeline.main(), 0)
+                self.assertEqual(close.call_args.args[0], run.data["jobright_checks"])
+                self.assertEqual(pipeline.main(), 0)
+                close.assert_called_once()
+                self.assertEqual(run.transfers, [run.fetched] * 2)
+
+    def test_laptop_file_expires_and_alerts_after_unchanged_run(self):
+        with self.laptop_runs() as run:
+            self.assertEqual(pipeline.main(), 0)
+            run.clock.return_value += timedelta(minutes=10)
+            self.assertEqual(pipeline.main(), 0)
+            self.assertEqual(run.transfers, [run.fetched])
+            expires = run.fetched + timedelta(hours=3)
+            run.clock.return_value = expires
+            self.assertEqual(pipeline.main(), 0)
+            self.assertNotIn("workday", run.saved["data"]["open_jobs_by_source"])
+            self.assertTrue(run.saved["sources"]["workday:laptop-results"]["skipped"])
+            run.clock.return_value += timedelta(hours=12)
+            self.assertEqual(pipeline.main(), 0)
+            laptop = run.saved["sources"]["workday:laptop-results"]
+            self.assertFalse(laptop["ok"])
+            self.assertNotIn("skipped", laptop)
+            self.assertEqual(laptop["laptop_unavailable_since"], expires.timestamp())
+            self.assertEqual(run.saved["failed_sources"], 1)
+            self.assertEqual(run.saved["stale_failed_sources"], 1)
+
     def test_short_jobright_repo_stays_degraded_without_failing_runs(self):
         import time
         from datetime import datetime, timezone

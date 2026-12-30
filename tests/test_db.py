@@ -212,8 +212,8 @@ class BoardClosureUnitTests(unittest.TestCase):
         empty, partial = "greenhouse:empty", "greenhouse:partial"
         jobs = {source + ":gone": (now - timedelta(hours=1), None) for source in (empty, partial)}
         conn = RecordingBoardConnection(jobs)
-        sources = {"boards": {empty: [], partial: [{"id": partial + ":other", "title": "Intern"}]}}
-        scan = watcher.DiscoveredJobs([], **sources)
+        boards = {empty: [], partial: [{"id": partial + ":other", "title": "Intern"}]}
+        scan = watcher.DiscoveredJobs([], boards)
         companies = [{"ats": "greenhouse", "board": board, "name": board} for board in ("empty", "partial")]
 
         def discover(cfg):
