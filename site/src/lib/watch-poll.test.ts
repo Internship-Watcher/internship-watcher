@@ -125,3 +125,11 @@ test("a v1.1.0 cursor rechecks the reordered tie without replaying a seen openin
   assert.deepEqual(second.fresh, []);
   assert.equal(lookups, 1);
 });
+
+test("watch polling and network failures use five-minute intervals", async () => {
+  const { WATCH_INTERVAL_MS, watchRetryAt } = await import("./watch-poll.ts");
+  assert.equal(WATCH_INTERVAL_MS, 300_000);
+  assert.equal(watchRetryAt(new Error("network"), 1000), 301_000);
+  assert.equal(watchRetryAt(new RateLimitedError(2000), 1000), 301_000);
+  assert.equal(watchRetryAt(new RateLimitedError(400_000), 1000), 400_000);
+});

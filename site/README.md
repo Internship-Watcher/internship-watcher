@@ -83,16 +83,13 @@ GitHub runs the same checks on pull requests (`.github/workflows/website.yml`), 
 
 ## How the feed loads
 
-Each server process keeps one copy of the jobs seen in the last 45 days, plus the default companies. Everyone shares that copy. Personal results are worked out per request and are never cached.
+Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
+
+The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed. Watched searches check about every five minutes while a feed tab is open, including after an error.
 
 The database snapshot keeps the other source's posting when it and a Jobright listing uniquely match each other. The match uses the same title words (ignoring intern and internship variants), equivalent company names, a shared city, and compatible seasons. It recognizes select longer company names and common standalone cities. Ambiguous listings stay separate. A matched company board's closure wins. If a matched aggregate listing closes and Jobright still lists the job, the feed can show the Jobright link. Either copy keeps its saved or hidden history in the merged opening.
 
-- **Under a minute old:** used as is.
-- **One to five minutes old:** used right away while a new copy loads in the background.
-- **Over five minutes old:** the next request waits for a new copy.
-- **If loading fails, or comes back empty:** the site keeps showing the last good copy, however old, and tries again after 10 seconds. Only a server that has never loaded any jobs shows an error.
-
-On a serverless host every instance has its own copy, so expect slower first loads and watch how much data Supabase sends.
+Before migration `20270101000300_feed_changes.sql` is applied, the site uses an hourly full reload. Apply the migration between pipeline runs, then deploy the site.
 
 The first page and `GET /api/feed` use the same filters and order. Changing a filter cancels the older request. **Load more** sends the IDs already on screen, and switches to a fixed-size cursor after 10,000 roles.
 
@@ -146,15 +143,13 @@ It reads the ID and link of every job seen in the last 45 days, reads each linke
 
 ### On a hosted site
 
-A host like Vercel can't keep local files, so the site reads a shared copy from the `posting_snapshot` table. Anyone can read that table; only the workflow can write to it.
+On Vercel the site checks the public `posting_snapshot.generated_ms` every five minutes and shares the compressed payload by generation. A failed read retries after 30 seconds and keeps the last usable data. Only the workflow can write to the table.
 
 - `.github/workflows/postings.yml` collects and publishes the data twice a day (03:23 and 15:23 UTC, best effort). The alert Worker also starts it every 12 hours. Only the publish step has the database secret. Never put that secret in the site's settings.
 - Set `POSTING_INDEX_SOURCE=supabase` on the host and redeploy once. Then open `/?pay=1` and check that results and the coverage note appear.
 - To refresh by hand, run **Actions → Refresh website postings → Run workflow** on `main`.
 
 `npm run verify:postings` checks the shared copy and prints when the first part expires. Exit code 2 means less than 12 hours are left, and 1 means the check failed. The workflow runs it last; if only that step fails, the new data was still published.
-
-Each server keeps the shared copy for five minutes and retries a failed read after 30 seconds.
 
 ### On a Mac
 

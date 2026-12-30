@@ -8,7 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, and `20270101000200_jobright_feed_dedup.sql` in order between pipeline runs, before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, and `20270101000300_feed_changes.sql` in order between pipeline runs, before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 ### Added
 
@@ -20,6 +20,7 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 
 ### Changed
 
+- The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
 - The pipeline downloads the laptop's Workday scan only when it is new or the config changed, instead of on every run. Which jobs open and close is unchanged. A scan can now be up to 7 MiB before compression, up from 5.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
