@@ -17,18 +17,20 @@ The laptop compresses each scan before saving it. `workday_results.data` holds o
 
 A board is **capped** when we can't be sure we read all of it: it has more results than we read, its search came back empty, or it uses `workday_facets` or `workday_searches`. A job missing from a capped board may still be open, so the laptop opens the posting itself.
 
-| | Workday | Jobright |
-| --- | --- | --- |
-| Checks per run | Up to 50 | Up to 40 |
-| Which jobs | Open jobs missing from capped boards | Open jobs missing from the Jobright lists |
-| Remembers its place in | `laptop\.workday_checks.json` | `laptop\.jobright_checks.json` |
+| | Workday | Jobright | vanshb03 Workday links |
+| --- | --- | --- | --- |
+| Checks per run | Up to 50 | Up to 40 | Up to 10 |
+| Which jobs | Open jobs missing from capped boards | Open jobs missing from the Jobright lists | Open vanshb03 jobs with Workday links |
+| Remembers its place in | `laptop\.workday_checks.json` | `laptop\.jobright_checks.json` | `laptop\.workday_link_checks.json` |
 
 Checks run one second apart, and none start later than 14 minutes into a run. Each job is reported as live, removed or unknown. Only a confirmed removal can close it.
 Jobright security challenge redirects pause detail checks just like rate limits.
 
+The vanshb03 link checks run last and skip the run if Workday already blocked it. A Workday block during these checks starts the same cooldown as a board block, and the next run's rotation can continue past the blocked link. The pipeline applies a confirmed removal to the matching vanshb03 URL and holds the listing closed for 14 days from when it records the removal. If the list still says the job is active after that, it can reopen and become eligible for another check.
+
 ### Files on the laptop
 
-Git ignores all of these: `laptop\.workday_backoff.json` (pause after a block), the two check files above, and `laptop\workday.log*` (1 MB each, five backups).
+Git ignores `laptop\.workday_backoff.json` (pause after a block), the three check files above, and `laptop\workday.log*` (1 MB each, five backups).
 
 ## Setup
 
@@ -72,6 +74,14 @@ powershell -ExecutionPolicy Bypass -File laptop\install_task.ps1 -NoPassword
 ## Daily use
 
 **Updates:** the laptop updates itself from `main` at the start of each run. If a change alters what the laptop sends, the pipeline must understand it first. Merge just after a laptop run, so the pipeline runs the new code before the laptop next saves, and see the release's rollout note in `CHANGELOG.md`. A higher size limit needs nothing extra while scans are still under the old one.
+
+**Enable vanshb03 Workday link checks**
+
+1. Apply `20270101000500_workday_link_candidates.sql` after the earlier migrations.
+2. Deploy the updated pipeline and verify a successful run.
+3. Enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The laptop picks up the settings on its next run. It omits `link_checks` unless both are on, because the old pipeline rejects any payload containing that key.
+
+Turning the switch off or disabling vanshb03 makes the pipeline ignore published link checks. Holds already recorded expire on their original dates.
 
 **Gaming:** if VALORANT is running, the script reads one company at a time at idle priority. Otherwise it reads three at a time at below-normal priority. Add other games to `$games` in `run_workday.ps1`.
 
