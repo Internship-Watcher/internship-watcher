@@ -95,3 +95,38 @@ test("application fees are excluded from pay, even when a real wage appears alon
     "Pay details");
   assert.equal(listingSignals("Pay is $25 per hour with no application fee.").pay, "Pay details");
 });
+
+test("a parenthetical fee leaves wages intact and does not supply the pay amount", () => {
+  for (const note of ["no application fee", "$50 application fee waived", "application fee of $50"]) {
+    const text = `Pay is $25/hour (${note}).`;
+    assert.equal(listingSignals(text).pay, "Pay details", text);
+    assert.deepEqual(roleHighlights(text).Pay, [{ start: 0, text }]);
+  }
+  for (const text of [
+    "Pay is competitive ($50 application fee).",
+    "Pay is competitive (application fee of $50.75).",
+    "We will never ask you to pay a $50 application fee.",
+  ]) {
+    assert.equal(listingSignals(text).pay, undefined, text);
+    assert.deepEqual(roleHighlights(text).Pay, [], text);
+  }
+});
+
+test("intern sponsorship ineligibility overrides a welcome for full-time employees", () => {
+  for (const refusal of [
+    "Interns are ineligible for sponsorship.",
+    "Interns are not eligible for sponsorship.",
+    "Interns do not qualify for sponsorship.",
+  ]) {
+    const text = `Visa sponsorship is available for full-time employees. ${refusal}`;
+    assert.equal(listingSignals(text).sponsorship, "mentioned", text);
+  }
+});
+
+test("an internship noun modifier does not turn a welcome into a refusal", () => {
+  for (const target of ["internship fairs", "internship events", "internship programs at schools"]) {
+    const text = `We offer visa sponsorship. We do not sponsor ${target}.`;
+    assert.equal(listingSignals(text).sponsorship, "welcome", text);
+  }
+  assert.equal(listingSignals("We offer visa sponsorship. We do not sponsor this internship.").sponsorship, "mentioned");
+});
