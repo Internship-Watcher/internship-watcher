@@ -261,7 +261,7 @@ def main():
         if removed:
             db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, workday_checked_at)
         if os.environ.get("DATABASE_URL"):
-            cleanup.run_daily(datetime.fromtimestamp(now, timezone.utc), delete_jobs=cfg.get("delete_old_jobs", False))
+            cleanup.run_daily(datetime.now(timezone.utc), delete_jobs=cfg.get("delete_old_jobs", False))
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         sync_failed = True
