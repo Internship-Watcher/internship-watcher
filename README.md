@@ -105,7 +105,9 @@ Existing listings can close under the rules above when a filter excludes them.
 
 ### Job retention
 
-Once a day the pipeline deletes up to 1,000 jobs that have been closed for at least 14 days, and logs how many qualify. Open jobs are never deleted. `python cleanup.py` prints the count without deleting anything, and setting `delete_old_jobs` to `false` in `config.json` stops the deletion. Cleanup keeps jobs referenced by saved roles, tracker events, notifications or posting-identity hides, including their published copies. It also keeps closed company-board listings with a matching open feed copy.
+Once a day the pipeline logs how many jobs have been closed for at least 30 days. With `delete_old_jobs` set to `true` in `config.json` it also deletes them, up to 1,000 a day. It is off by default. `python cleanup.py` prints the count without deleting anything.
+
+Open jobs are never deleted. Closed jobs stay if someone saved, tracked or was notified about them, or if any open job could be another copy of the same one, because deleting the closed copy could bring a duplicate back. "Not interested" choices are stored separately and keep working after the job is deleted.
 
 ### Company boards
 

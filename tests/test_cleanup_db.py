@@ -13,7 +13,7 @@ import db
 TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2027, 1, 15, 12, tzinfo=timezone.utc)
-OLD = NOW - timedelta(days=15)
+OLD = NOW - timedelta(days=31)
 USER = "00000000-0000-0000-0000-000000000001"
 
 
@@ -53,8 +53,8 @@ class CleanupDatabaseTests(unittest.TestCase):
 
     def test_closed_cutoff_and_reopen_after_preview(self):
         self.job("ashby:reopens", closed=OLD)
-        self.job("ashby:cutoff", closed=NOW - timedelta(days=14))
-        self.job("ashby:recent", closed=NOW - timedelta(days=13))
+        self.job("ashby:cutoff", closed=NOW - timedelta(days=30))
+        self.job("ashby:recent", closed=NOW - timedelta(days=29))
         self.assertEqual(cleanup.preview(NOW), 2)
         db.upsert_jobs([{"id": "ashby:reopens", "url": "https://example.test/reopened"}], NOW)
         self.assertEqual(self.delete_batch(NOW), 1)
@@ -95,6 +95,17 @@ class CleanupDatabaseTests(unittest.TestCase):
                          {"greenhouse:exact", "simplify:exact", "smartrecruiters:fuzzy",
                           "vanshb03:fuzzy", "simplify:fuzzy-other-company"})
 
+    def test_closed_copy_stays_while_any_open_copy_could_reappear(self):
+        # An older open board copy hidden by a newer closed one, and a spelling only the feed view joins.
+        self.job("workday:acme:closed", "shared", closed=OLD)
+        self.job("greenhouse:acme:open", "shared", seen=OLD - timedelta(days=5))
+        self.job("greenhouse:beta:closed", company="Beta", title="Data Science Intern", closed=OLD)
+        self.job("vanshb03:beta", company="Beta", title="DataScience Intern")
+        self.job("simplify:gone", company="Gamma", closed=OLD)
+        self.assertEqual(cleanup.preview(NOW), 1)
+        self.assertEqual(self.delete_batch(NOW), 1)
+        self.assertNotIn("simplify:gone", self.remaining())
+
     def test_visible_fuzzy_group_protects_saved_copy_after_it_closes(self):
         self.job("ashby:fuzzy", seen=datetime.now(timezone.utc) - timedelta(days=2))
         self.job("vanshb03:fuzzy", url="https://go.vansh.nyc/fuzzy",
@@ -106,7 +117,7 @@ class CleanupDatabaseTests(unittest.TestCase):
                 "select 1 from public.feed_jobs_snapshot where member_identities @> %s",
                 (["ashby:fuzzy", "vanshb03:fuzzy"],),
             ).fetchone())
-            conn.execute("update public.jobs set closed_at = %s where id = 'vanshb03:fuzzy'", (now - timedelta(days=15),))
+            conn.execute("update public.jobs set closed_at = %s where id = 'vanshb03:fuzzy'", (now - timedelta(days=31),))
             conn.execute("insert into public.user_jobs (user_id, job_id) values (%s,'ashby:fuzzy')", (USER,))
         self.assertEqual(cleanup.preview(now), 0)
         self.assertEqual(self.delete_batch(now), 0)
@@ -146,7 +157,7 @@ class CleanupDatabaseTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         job_id = "jobright:abc"
         board_id = "workday:acme:123"
-        old = now - timedelta(days=15)
+        old = now - timedelta(days=31)
         self.job(job_id, seen=old)
         self.job(board_id, title="Data Intern", seen=old)
         with db.connect() as conn:
