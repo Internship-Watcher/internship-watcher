@@ -44,7 +44,7 @@ export default async function Login({
 
           <OAuthButtons next={next} providers={await getProviders()} />
           <p className="legal-note">
-            By signing in you agree to the <Link href="/terms">Terms</Link> and <Link href="/privacy">Privacy Policy</Link>.
+            By signing in you agree to the <Link prefetch={false} href="/terms">Terms</Link> and <Link prefetch={false} href="/privacy">Privacy Policy</Link>.
           </p>
         </section>
       </div>
