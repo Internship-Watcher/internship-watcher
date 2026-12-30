@@ -52,6 +52,7 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 - A known job that a feed lists as active again can reopen, whatever its age. New listings still have an age limit.
 - A malformed listing or status is skipped and reported instead of crashing a run or reopening a closed job, and the rest of that list still loads.
 - An incomplete Jobright list is reported as degraded instead of healthy.
+- A short Jobright list no longer counts as a failed read, which used to stop all Jobright closing. A list is complete when it reaches its end marker.
 - Closing: a Workday job that returns quickly no longer closes on its old timer, and an older observation can't undo a newer closing. Laptop closings use the scan's time, so a newer scan can always reopen a job.
 - Workday listings that answer with the error code `HTTP_404` now close. One failed search, one overlong title or a slow board no longer costs the laptop's whole result, and a job found removed is checked again, using up to half of each run's checks, until the pipeline has closed it.
 - Remote SmartRecruiters jobs keep their country, so `exclude_locations` applies to them.

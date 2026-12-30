@@ -12,6 +12,7 @@ import shortlinks
 import watcher
 import db
 import workday_results
+from jobright_fixture import jobright_readme, jobright_rows
 from test_workday_handoff import BOARD, CFG, COMPANY, sample
 
 
@@ -50,10 +51,33 @@ class FeedClosureEligibilityTests(unittest.TestCase):
 
     def test_partial_jobright_repo_cannot_supply_closure_snapshot(self):
         cfg = {"jobright": {"repos": ["one", "two"]}}
-        def rows(n):
-            return "\n".join(f"| **[Acme](https://acme.test)** | **[Intern](https://jobright.ai/jobs/info/{i:024x})** | Remote | x | Dec 01 |" for i in range(n))
-        with patch.object(watcher, "get_text", side_effect=[rows(100), rows(99)]):
+        with patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+             patch.object(watcher.requests, "get", side_effect=[
+                 Mock(status_code=200, headers={}, text=jobright_readme(jobright_rows(100))),
+                 Mock(status_code=200, headers={}, text=jobright_readme(jobright_rows(19))),
+             ]):
             self.assertIsNone(watcher.fetch_jobright(cfg).present_ids)
+            complete, incomplete = watcher.SOURCE_HEALTH.values()
+            self.assertTrue(complete["ok"])
+            self.assertFalse(incomplete["ok"])
+            self.assertEqual(incomplete["error"], "Incomplete Jobright snapshot (19 distinct valid rows)")
+
+    def test_jobright_rejects_incomplete_table_structure(self):
+        cfg = {"jobright": {"repos": ["r"]}}
+        rows = jobright_rows(101)
+        whole = jobright_readme(rows[:100])
+        cases = {
+            "missing header": whole.split("\n", 2)[2],
+            "marker before last row": whole + "\n" + rows[-1],
+            "marker outside a comment": whole.replace("<!-- TABLE_END -->", "TABLE_END"),
+            "row without a job link": jobright_readme([*rows[:100], "| malformed | broken |"]),
+            "duplicate row": jobright_readme([*rows[:100], rows[0]]),
+        }
+        for case, readme in cases.items():
+            with self.subTest(case=case), patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
+                 patch.object(watcher.requests, "get", return_value=Mock(status_code=200, headers={}, text=readme)):
+                self.assertIsNone(watcher.fetch_jobright(cfg).present_ids)
+                self.assertFalse(next(iter(watcher.SOURCE_HEALTH.values()))["ok"])
 
 
 class FeedClosingPipelineTests(unittest.TestCase):
@@ -189,8 +213,8 @@ class RawFeedPresenceTests(unittest.TestCase):
         row = "| **[Acme](https://acme.example)** | **[{}](https://jobright.ai/jobs/info/{})** | Remote | x | {} |"
         for age in (0, 30):
             with self.subTest(age=age):
-                text = "\n".join((row.format("Software Intern", "aa", now.strftime("%b %d")),
-                                  row.format("Hardware Intern\ud800", "bb", (now - timedelta(days=age)).strftime("%b %d"))))
+                text = jobright_readme([row.format("Software Intern", "aa", now.strftime("%b %d")),
+                                        row.format("Hardware Intern\ud800", "bb", (now - timedelta(days=age)).strftime("%b %d"))])
                 with patch.object(watcher, "get_text", return_value=text), \
                      patch.object(watcher, "JOBRIGHT_MIN_ROWS_PER_REPO", 1):
                     result = watcher.discover(cfg)
@@ -244,10 +268,9 @@ class RawFeedPresenceTests(unittest.TestCase):
 
     def test_unparseable_jobright_listing_invalidates_raw_snapshot(self):
         cfg = {"simplify": {"enabled": False}, "jobright": {"enabled": True, "repos": ["r"]}}
-        valid = "| **[Acme](https://acme.example)** | **[SWE Intern](https://jobright.ai/jobs/info/abc123)** | Austin, TX | x | Jan 01 |"
         def fetch(url):
             watcher.SOURCE_HEALTH[url] = {"ok": True}
-            return valid + "\n| malformed https://jobright.ai/jobs/info/def456 |"
+            return jobright_readme([*jobright_rows(20), "| malformed https://jobright.ai/jobs/info/def456 |"])
         with patch.object(watcher, "get_text", side_effect=fetch):
             result = watcher.discover(cfg)
         self.assertNotIn("jobright", result.feed_present_ids)
@@ -265,7 +288,7 @@ class RawFeedPresenceTests(unittest.TestCase):
             return [old]
         def fetch_j(url):
             watcher.SOURCE_HEALTH[url] = {"ok": True}
-            return row
+            return jobright_readme([row])
         with patch.object(watcher, "source_items", side_effect=fetch_v), patch.object(watcher, "get_text", side_effect=fetch_j), \
              patch.object(watcher, "JOBRIGHT_MIN_ROWS_PER_REPO", 1):
             result = watcher.discover(cfg)
@@ -453,22 +476,29 @@ class FeedSnapshotTests(unittest.TestCase):
             self.assertEqual(run.saved["failed_sources"], 1)
             self.assertEqual(run.saved["stale_failed_sources"], 1)
 
-    def test_short_jobright_repo_stays_degraded_without_failing_runs(self):
-        import time
-        from datetime import datetime, timezone
-
+    def test_short_whole_jobright_repo_is_healthy_and_supplies_closing_snapshot(self):
         cfg = {"simplify": {"enabled": False}, "jobright": {"enabled": True, "repos": ["short"]}}
-        date = datetime.now(timezone.utc).strftime("%b %d")
-        rows = "\n".join(
-            f"| **[Acme](https://acme.test)** | **[Intern](https://jobright.ai/jobs/info/{i:024x})** | "
-            f"Remote | x | {date} |" for i in range(99)
-        )
         repo = "https://raw.githubusercontent.com/jobright-ai/short/master/README.md"
+        readme = jobright_readme(jobright_rows(20))
+        discover = watcher.discover
+        with self.pipeline_calls(cfg) as calls, \
+             patch.object(watcher.requests, "get", return_value=Mock(status_code=200, headers={}, text=readme)):
+            watcher.discover.side_effect = discover
+            self.assertEqual(pipeline.main(), 0)
+            self.assertTrue(watcher.SOURCE_HEALTH[repo]["ok"])
+            self.assertEqual(calls.feed.call_args.args[0], {"jobright": {f"jobright:{i:024x}" for i in range(20)}})
+
+    def test_jobright_repo_without_end_marker_stays_degraded_without_failing_runs(self):
+        import time
+
+        cfg = {"simplify": {"enabled": False}, "jobright": {"enabled": True, "repos": ["partial"]}}
+        readme = jobright_readme(jobright_rows(100), end=False)
+        repo = "https://raw.githubusercontent.com/jobright-ai/partial/master/README.md"
         discover = watcher.discover
         now = time.time()
         saved = {}
         with self.pipeline_calls(cfg) as calls, \
-             patch.object(watcher.requests, "get", return_value=MagicMock(status_code=200, headers={}, text=rows)), \
+             patch.object(watcher.requests, "get", return_value=Mock(status_code=200, headers={}, text=readme)), \
              patch.object(pipeline.time, "time", side_effect=lambda: now), \
              patch.object(pipeline.state_db, "load_health", side_effect=lambda: saved), \
              patch.object(pipeline.state_db, "save_health", side_effect=saved.update):
@@ -477,10 +507,10 @@ class FeedSnapshotTests(unittest.TestCase):
             first = saved["sources"][repo].copy()
             now += 86400
             self.assertEqual(pipeline.main(), 0)
-            self.assertEqual(len(calls.upsert.call_args.args[0]), 99)
+            self.assertEqual(len(calls.upsert.call_args.args[0]), 100)
             self.assertNotIn("jobright", calls.feed.call_args.args[0])
             self.assertFalse(first["ok"])
-            self.assertIn("99", first["error"])
+            self.assertEqual(first["error"], "Incomplete Jobright snapshot (100 distinct valid rows)")
             self.assertEqual(saved["sources"][repo]["failing_since"], first["failing_since"])
 
     def test_bad_greenhouse_rows_keep_good_rows_without_authorizing_closure(self):

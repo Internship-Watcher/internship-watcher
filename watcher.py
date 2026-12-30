@@ -652,9 +652,11 @@ def fetch_vanshb03(cfg):
     return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg), aged_jobs=aged)
 
 
-# Each upstream repository currently publishes its 100 most recent listings.
-JOBRIGHT_MIN_ROWS_PER_REPO = 100
+JOBRIGHT_MIN_ROWS_PER_REPO = 20
 
+JOBRIGHT_HEADER = re.compile(r"^\s*\|\s*Company\s*\|\s*Job Title\s*\|")
+JOBRIGHT_TABLE_END = re.compile(r"\s*<!--.*\bTABLE_END\b.*-->\s*")
+JOBRIGHT_SEPARATOR = re.compile(r"\s*\|(?:\s*:?-+:?\s*\|)+\s*")
 JOBRIGHT_ROW = re.compile(
     r"^\|\s*(?:\*\*\[(?P<company>.+?)\]\(.*?\)\*\*|↳)\s*"
     r"\|\s*\*\*\[(?P<title>.+?)\]\((?P<url>https://jobright\.ai/jobs/info/(?P<jid>[0-9a-f]+)\S*?)\)\*\*\s*"
@@ -683,12 +685,23 @@ def fetch_jobright(cfg):
         parsed_rows = 0
         repo_ids = set()
         malformed = False
+        table_started = table_ended = False
         for line in text.splitlines():
+            if JOBRIGHT_HEADER.match(line):
+                table_started = True
+                continue
+            if JOBRIGHT_TABLE_END.fullmatch(line):
+                table_ended = table_started
+                continue
             m = JOBRIGHT_ROW.match(line)
             if not m:
-                if "jobright.ai/jobs/info/" in line:
+                if ("jobright.ai/jobs/info/" in line
+                        or (table_started and not table_ended and line.lstrip().startswith("|")
+                            and not JOBRIGHT_SEPARATOR.fullmatch(line))):
                     malformed = True
                 continue
+            if not table_started or table_ended:
+                malformed = True
             company = m["company"] or company  # ↳ rows inherit the company
             if not company or INVALID_DB_TEXT.search(company):
                 malformed = True
@@ -721,7 +734,7 @@ def fetch_jobright(cfg):
                     "date_posted": posted.timestamp(),
                 }
             )
-        if malformed or len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
+        if not table_ended or malformed or len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
             complete = False
             error = (f"Incomplete Jobright snapshot ({len(repo_ids)} distinct valid rows)"
                      if parsed_rows else "No parseable Jobright rows")
