@@ -43,6 +43,12 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 
 ### Fixed
 
+- The optional posting scan stays within the pipeline time budget and can pick up committed jobs after a feed change-log failure.
+- The posting scan skips invalid results individually, timestamps board replies, and reports all unchecked jobs for the full scan.
+- Pay filters ignore application fees, and sponsorship refusals for interns or this role override general welcomes.
+- A server with a cached feed version can recover from yesterday's checkpoint during an outage.
+- Recently closed copies can protect older listings from cleanup when deleting them would bring back a duplicate.
+- The laptop pauses Jobright detail checks when Jobright redirects to its security challenge.
 - New jobs and closings reach the public feed before uncached short-link lookups begin. If that pass fails, the published feed and health reporting remain available.
 - A job listed by both Jobright and another source shows once when the match is certain (about 340 fewer duplicates on December 30). Saving or hiding either copy still counts. If the company already closed the job, Jobright's copy is hidden too.
 - Company suggestions in Settings cover every company with an open role. They came from 1,000 jobs at most.

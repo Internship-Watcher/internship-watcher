@@ -57,6 +57,24 @@ test("a failed board and bad posting do not discard valid answers", async () => 
   assert.equal(result.rows[0].job_id, "greenhouse:acme:1");
 });
 
+test("rows carry the wall time from their board response", async t => {
+  let wall = 1_800_000_000_000;
+  t.mock.method(Date, "now", () => wall);
+  const result = await scanNewPostings([direct(1), direct(2)], {
+    now: () => 0,
+    fetchBoard: async () => {
+      const response = json({ jobs: [positive, { ...positive, id: 2 }] });
+      const read = response.json.bind(response);
+      response.json = () => {
+        wall += 25_000;
+        return read();
+      };
+      return response;
+    },
+  });
+  assert.deepEqual(result.rows.map(row => row.scanned_ms), [1_800_000_000_000, 1_800_000_000_000]);
+});
+
 test("300 jobs, four in flight, and a shared deadline bound requests", async () => {
   const rows = Array.from({ length: 305 }, (_, i) => direct(i, `board-${i}`));
   assert.equal(newPostingGroups(rows).groups.length, 300);

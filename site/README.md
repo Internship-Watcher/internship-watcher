@@ -86,6 +86,7 @@ GitHub runs the same checks on pull requests (`.github/workflows/website.yml`), 
 Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
 
 The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed. Watched searches check about every five minutes while a feed tab is open, including after an error.
+A server starting after midnight UTC can recover from yesterday's shared checkpoint during an outage.
 
 The database snapshot keeps the other source's posting when it and a Jobright listing uniquely match each other. The match uses the same title words (ignoring intern and internship variants), equivalent company names, a shared city, and compatible seasons. It recognizes select longer company names and common standalone cities. Ambiguous listings stay separate. A matched company board's closure wins. If a matched aggregate listing closes and Jobright still lists the job, the feed can show the Jobright link. Either copy keeps its saved or hidden history in the merged opening.
 
@@ -134,8 +135,8 @@ It reads the ID and link of every job seen in the last 45 days, reads each linke
 
 **What the data means**
 
-- The pay filter needs a real amount of money in the text.
-- Sponsorship "mentioned" includes refusals. The narrower option looks for clearly welcoming wording.
+- The pay filter needs a wage or compensation amount. It ignores application fees.
+- Sponsorship "mentioned" includes refusals. A refusal for interns or this role overrides a general welcome.
 - Both are text matches and miss some jobs, so check the original posting.
 - The status files hide a role only when its list marks that exact ID inactive, and an active copy wins. They change what the site shows, never the database or anyone's tracker.
 
@@ -145,7 +146,10 @@ It reads the ID and link of every job seen in the last 45 days, reads each linke
 
 On Vercel the site checks one public version marker every five minutes. Servers share the compressed full snapshot and new-job signals, each cached by its own version. A failed read retries after 30 seconds and keeps the last usable data.
 
-After saving new jobs, `pipeline.yml` checks up to 300 linked Greenhouse, Lever, and Ashby listings with up to four requests at a time and a 30-second scan budget. It groups jobs that share a board, and early results appear in filters and watched searches after the site's next cache check. The coverage note shows the counts from the last full scan. The incremental table holds up to 1,000 recent results. The run log shows how many jobs were left over. The full scan picks those up and removes older incremental results for the jobs it checked.
+After saving new jobs, `pipeline.yml` checks up to 300 linked Greenhouse, Lever, and Ashby listings with up to four requests at a time and a 30-second scan budget. It groups jobs that share a board, and early results appear in filters and watched searches after the site's next cache check. The coverage note shows the counts from the last full scan. The incremental table holds up to 1,000 recent results.
+
+- The optional scan runs only if the pipeline has time left. It can scan committed jobs even when the feed change log fails.
+- The scan timestamps results when boards respond. It rejects invalid rows individually and logs how many eligible jobs went unchecked. The full scan picks those up and removes older incremental results for the jobs it checked.
 
 - `.github/workflows/postings.yml` collects and publishes the full scan twice a day (03:23 and 15:23 UTC, best effort). The alert Worker also starts it every 12 hours. Keep the database secret in the workflows.
 - Set `POSTING_INDEX_SOURCE=supabase` on the host and redeploy once. Then open `/?pay=1` and check that results and the coverage note appear.

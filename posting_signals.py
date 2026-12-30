@@ -4,11 +4,13 @@ import os
 import subprocess
 from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import Any, TypedDict, TypeGuard
 from urllib.parse import urlsplit
 
 import psycopg
 from psycopg.types.json import Jsonb
+
+from job_feeds import INVALID_DB_TEXT
 
 MAX_CANDIDATES = 2_000
 MAX_STORED = 1_000  # about two busy days; the full scan clears the jobs it checked
@@ -23,7 +25,23 @@ ROOT = Path(__file__).resolve().parent
 class SignalRow(TypedDict):
     job_id: str
     signals: dict[str, str]
-    scanned_ms: NotRequired[int]
+    scanned_ms: int
+
+
+def _valid_signal_row(row: Any) -> TypeGuard[SignalRow]:
+    if not isinstance(row, dict) or row.keys() != {"job_id", "signals", "scanned_ms"}:
+        return False
+    job_id, signals, scanned_ms = row.get("job_id"), row.get("signals"), row.get("scanned_ms")
+    if (not isinstance(job_id, str) or not 1 <= len(job_id) <= 512 or INVALID_DB_TEXT.search(job_id)
+            or not isinstance(signals, dict) or signals.keys() - {"pay", "sponsorship"}
+            or type(scanned_ms) is not int or not 0 < scanned_ms < 2**63):
+        return False
+    if "sponsorship" in signals and signals["sponsorship"] not in ("mentioned", "welcome"):
+        return False
+    if "pay" in signals:
+        pay = signals["pay"]
+        return isinstance(pay, str) and 1 <= len(pay) <= 65 and not INVALID_DB_TEXT.search(pay)
+    return True
 
 
 def _possible_board(job_id: str, url: str) -> bool:
@@ -95,7 +113,7 @@ def write_signals(conn: psycopg.Connection, rows: list[SignalRow]) -> int:
         lock_signals(conn)
         stored = conn.execute("""
             insert into public.posting_signals as old (job_id, signals, scanned_ms)
-            select job_id, signals, coalesce(scanned_ms, floor(extract(epoch from statement_timestamp()) * 1000)::bigint)
+            select job_id, signals, scanned_ms
               from jsonb_to_recordset(%s) as r(job_id text, signals jsonb, scanned_ms bigint)
             on conflict (job_id) do update
               set signals = excluded.signals, scanned_ms = excluded.scanned_ms
@@ -113,7 +131,7 @@ def write_signals(conn: psycopg.Connection, rows: list[SignalRow]) -> int:
 
 
 def run() -> None:
-    eligible = attempted = checked = failed = stored = 0
+    eligible = attempted = checked = failed = stored = rejected = 0
     error = "none"
     try:
         target = os.environ.get("POSTING_CANDIDATES")
@@ -125,8 +143,15 @@ def run() -> None:
             )
             result = json.loads(output.stdout)
             eligible, attempted, checked, failed = (result[key] for key in ("eligible", "attempted", "checked", "failed"))
-            if result["rows"]:
-                rows: list[SignalRow] = result["rows"]
+            rows: list[SignalRow] = []
+            seen: set[str] = set()
+            for row in result["rows"]:
+                if not _valid_signal_row(row) or row["job_id"] in seen:
+                    rejected += 1
+                    continue
+                rows.append(row)
+                seen.add(row["job_id"])
+            if rows:
                 with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3, prepare_threshold=None,
                                      options="-c statement_timeout=2000 -c lock_timeout=1000") as conn:
                     written = write_signals(conn, rows)
@@ -134,8 +159,8 @@ def run() -> None:
     except Exception as exc:
         error = type(exc).__name__
     print(f"Posting signals: {eligible} eligible, {attempted} attempted, {checked} checked, "
-          f"{stored} stored, {failed} failed requests, "
-          f"{eligible - attempted} left for the full scan, error={error}.")
+          f"{stored} stored, {rejected} rejected, {failed} failed requests, "
+          f"{eligible - checked} left for the full scan, error={error}.")
 
 
 if __name__ == "__main__":

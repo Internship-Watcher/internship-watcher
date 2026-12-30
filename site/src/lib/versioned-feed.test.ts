@@ -168,6 +168,35 @@ test("a cold server can serve the last shared checkpoint during an outage", asyn
   assert.deepEqual(await server()(), good);
 });
 
+test("a cold server with a cached head can fall back to yesterday's checkpoint", async () => {
+  const cache = sharedCache();
+  let time = now;
+  let tip = { version: 1, updatedAt: time };
+  let unavailable = false;
+  const server = () => createFeedLoader({
+    now: () => time, shared: cache.shared,
+    head: async () => {
+      if (unavailable) throw new Error("metadata unavailable");
+      return tip;
+    },
+    read: async since => {
+      if (unavailable) throw new Error("checkpoint unavailable");
+      return { ...tip, jobs: [job(since === null ? "a" : "b")], removed: [], companies: [] };
+    },
+    fallback: async () => { throw new Error("unexpected legacy fallback"); },
+  });
+  const warm = server();
+  const yesterday = await warm();
+  time = Date.parse("2026-12-31T00:05:00Z");
+  tip = { version: 2, updatedAt: time };
+  const today = await warm();
+  unavailable = true;
+  // The warm server shared today's head and delta, but only yesterday's checkpoint.
+  assert.equal(yesterday.jobs.length, 1);
+  assert.equal(today.jobs.length, 2);
+  assert.deepEqual(await server()(), today);
+});
+
 test("posting head shares independent payloads and only reloads the part that changed", async () => {
   const cache = sharedCache();
   let time = now;

@@ -18,6 +18,9 @@ jobs:
     environment: production
     timeout-minutes: 15
     steps:
+      - name: Record pipeline start time
+        run: echo "PIPELINE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -28,39 +31,57 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Sync jobs to Supabase
+        id: sync-jobs
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PIPELINE_HEALTH_URL: ${{ vars.PIPELINE_HEALTH_URL }}
           PIPELINE_HEALTH_TOKEN: ${{ secrets.PIPELINE_HEALTH_TOKEN }}
           POSTING_CANDIDATES: ${{ runner.temp }}/posting-candidates.json
-        run: python pipeline.py
+        run: |
+          status=0
+          python pipeline.py || status=$?
+          if [[ -s "$POSTING_CANDIDATES" ]]; then
+            # Reserve one minute per optional step plus 30 seconds for runner overhead.
+            if (( $(date +%s) - PIPELINE_STARTED_AT < 690 )); then
+              echo "scan=true" >> "$GITHUB_OUTPUT"
+            else
+              echo 'Posting scan skipped because too little pipeline time remains.'
+            fi
+          fi
+          exit "$status"
 
       - name: Check posting scan runtime
         id: posting-runtime
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.sync-jobs.outputs.scan == 'true' }}
         continue-on-error: true
-        env:
-          POSTING_CANDIDATES: ${{ runner.temp }}/posting-candidates.json
+        timeout-minutes: 1
         run: |
-          if [[ -s "$POSTING_CANDIDATES" ]] && ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 18) ? 0 : 1)'; then
+          if (( $(date +%s) - PIPELINE_STARTED_AT >= 690 )); then
+            echo 'Posting scan skipped because too little pipeline time remains.'
+            exit 0
+          fi
+          if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 18) ? 0 : 1)'; then
             echo "setup=true" >> "$GITHUB_OUTPUT"
           fi
+          echo "scan=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ !cancelled() && steps.posting-runtime.outputs.setup == 'true' }}
         continue-on-error: true
+        timeout-minutes: 1
         with:
           node-version: '22.x'
 
       - name: Scan new postings
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.posting-runtime.outputs.scan == 'true' }}
         continue-on-error: true
+        timeout-minutes: 1
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           POSTING_CANDIDATES: ${{ runner.temp }}/posting-candidates.json
         run: |
-          if [[ ! -s "$POSTING_CANDIDATES" ]]; then
-            echo 'Posting signals: 0 eligible, 0 attempted, 0 checked, 0 stored, 0 failed requests.'
+          if (( $(date +%s) - PIPELINE_STARTED_AT >= 810 )); then
+            echo 'Posting scan skipped because too little pipeline time remains.'
             exit 0
           fi
           if [[ ! -d site/node_modules/entities ]]; then

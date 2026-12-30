@@ -129,6 +129,28 @@ class PublishOrderTests(unittest.TestCase):
         self.assertEqual(self.snapshot["vanshb03:old"]["url"], TARGET + "old")
         self.assertEqual(self.health["new_jobs"], 1)
 
+    def test_change_log_failure_stages_committed_listings_and_returns_an_error(self):
+        job = {"id": "greenhouse:acme:1", "url": "https://job-boards.greenhouse.io/acme/jobs/1"}
+        self.scan.append(job)
+        stage = self.mock(pipeline, "stage_candidates")
+
+        def publish_then_fail():
+            self.refresh_snapshot()
+            raise RuntimeError("Feed changes were not recorded")
+
+        self.refresh.side_effect = publish_then_fail
+        self.assertEqual(pipeline.main(), 1)
+        self.assertEqual(self.snapshot[job["id"]], job)
+        stage.assert_called_once()
+        self.assertEqual(stage.call_args.args[:2], ([job], {job["id"]}))
+
+    def test_failed_upsert_commit_does_not_stage_listings(self):
+        self.scan.append({"id": "greenhouse:acme:1", "url": "https://job-boards.greenhouse.io/acme/jobs/1"})
+        pipeline.db.connect.return_value.__exit__.side_effect = RuntimeError("Commit failed")
+        stage = self.mock(pipeline, "stage_candidates")
+        self.assertEqual(pipeline.main(), 1)
+        stage.assert_not_called()
+
     def test_cached_destination_is_published_directly(self):
         self.cache["links"]["hit"] = {"url": TARGET + "hit"}
         self.scan.append(self.job("hit"))

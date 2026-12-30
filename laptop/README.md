@@ -24,6 +24,7 @@ A board is **capped** when we can't be sure we read all of it: it has more resul
 | Remembers its place in | `laptop\.workday_checks.json` | `laptop\.jobright_checks.json` |
 
 Checks run one second apart, and none start later than 14 minutes into a run. Each job is reported as live, removed or unknown. Only a confirmed removal can close it.
+Jobright security challenge redirects pause detail checks just like rate limits.
 
 ### Files on the laptop
 
