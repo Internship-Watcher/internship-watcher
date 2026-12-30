@@ -144,7 +144,7 @@ pyright
 gitleaks git --redact --no-banner --verbose .
 ```
 
-- `scripts/db_test.sh` starts a temporary local PostgreSQL 18, applies the migrations and access rules, and runs the Python tests with the database ones included. Install PostgreSQL 18 first.
+- `scripts/db_test.sh` starts a temporary local PostgreSQL 17, the version CI uses, applies the migrations and access rules, and runs the Python tests with the database ones included. Install PostgreSQL 17 first.
 - `pyright` checks types. Like `ruff`, it must pass with no errors.
 - `pre-commit install` runs `ruff` and `gitleaks` on staged files. `brew install gitleaks` installs it on a Mac.
 - Website checks are in [`site/README.md`](site/README.md).
