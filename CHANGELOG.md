@@ -15,6 +15,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
+- Discord `#alerts` warns when the database reaches 250 MB, half of what Supabase's free plan allows.
 
 ### Changed
 

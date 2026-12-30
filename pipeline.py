@@ -25,7 +25,8 @@ from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
 CONFIG_PATH = Path(__file__).with_name("config.json")
 # Job-data numbers the alert Worker checks; None means unknown (failed read).
 SOURCE_DATA_FIELDS = ("open_jobs_by_source", "open_jobs_by_source_24h_max")
-DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at", *SOURCE_DATA_FIELDS)
+DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at", "database_bytes",
+               *SOURCE_DATA_FIELDS)
 
 
 def monitor_source(record):
