@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { clearAccountBrowserData, deleteFailureMessage } from "@/lib/account-delete-client";
 import { createClient } from "@/lib/supabase/client";
@@ -17,6 +17,12 @@ export function DeleteAccount({ userId, pauseSaves }: DeleteAccountProps) {
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
+  const sectionRef = useRef<HTMLElement>(null);
+
+  // A query, not a #anchor: it survives sign-in, and this section only renders once Settings has loaded.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("section") === "delete-account") sectionRef.current?.scrollIntoView();
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -51,7 +57,7 @@ export function DeleteAccount({ userId, pauseSaves }: DeleteAccountProps) {
   }
 
   return (
-    <section className="panel st-section st-danger" aria-labelledby="st-delete-heading">
+    <section ref={sectionRef} id="delete-account" className="panel st-section st-danger" aria-labelledby="st-delete-heading">
       <h2 id="st-delete-heading" className="st-section-title">
         Delete account
       </h2>
