@@ -43,6 +43,7 @@ export default async function Settings() {
       email={user.email ?? ""}
       hiddenRoles={hiddenRoles}
       knownCompanies={knownCompanies}
+      discordReady={Boolean(process.env.DISCORD_APP_PUBLIC_KEY)}
     />
   );
 }

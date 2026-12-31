@@ -225,7 +225,9 @@ def _fetch_direct_board(ats, board, title_field, location_fields, url_fields):
                 raise ValueError("Invalid board URL")
             jobs.append({"id": f"{ats}:{board}:{row['id']}",
                          "title": board_text(row.get(title_field)),
-                         "location": board_text(location), "url": link})
+                         "location": board_text(location), "url": link,
+                         **({"posted_at": row["publishedAt"]} if ats == "ashby"
+                            and isinstance(row.get("publishedAt"), str) else {})})
         except ValueError:
             SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "alert_only": True,
                                   "error": "Malformed board posting"}
@@ -304,6 +306,7 @@ def fetch_smartrecruiters(company_id: str):
                         "title": job["name"],
                         "location": place,
                         "url": f"{public_url}/{quote(posting_id, safe='')}",
+                        **({"posted_at": job["releasedDate"]} if isinstance(job.get("releasedDate"), str) else {}),
                     })
                 if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
                     break
@@ -630,6 +633,7 @@ def fetch_simplify(cfg):
             "url": j.get("url", ""),
             "category": category,
             "date_posted": j.get("date_posted"),
+            "posted_at": j.get("date_posted"),
         }
         (aged if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff else out).append(job)
     return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, "simplify", cfg), aged_jobs=aged)
@@ -668,6 +672,7 @@ def fetch_vanshb03(cfg):
             "location": ", ".join((j.get("locations") or [])[:3]),
             "url": j.get("url") or "",
             "date_posted": j.get("date_posted"),
+            "posted_at": j.get("date_posted"),
         })
     posting_links = ()
     if workday_link_checks_enabled(cfg):
@@ -822,6 +827,7 @@ def fetch_jobright(cfg):
                     "location": m["location"],
                     "url": link,
                     "date_posted": posted.timestamp(),
+                    "posted_at": posted.timestamp(),
                 }
             )
         if not table_ended or malformed or len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:

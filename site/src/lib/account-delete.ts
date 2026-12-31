@@ -11,7 +11,7 @@ export type AccountDeleteDeps = {
   clearSession: () => Promise<void>;
 };
 
-function isSameOrigin(request: Request) {
+export function isSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin) return false;
 

@@ -9,6 +9,10 @@ on:
       - 'scripts/db_test.sh'
       - 'requirements.txt'
       - 'internship-pinger/**'
+      - 'sender/**'
+      - 'site/src/lib/**'
+      - 'site/package-lock.json'
+      - 'site/eslint.config.mjs'
       - '.github/workflows/**'
 permissions:
   contents: read
@@ -27,6 +31,12 @@ jobs:
         with:
           node-version: '22'
       - run: node --test internship-pinger/worker.test.js
+      - run: npm test --prefix sender
+      - run: npm ci --prefix site --ignore-scripts
+      - name: Check alert sender and matcher
+        run: |
+          site/node_modules/.bin/eslint --config site/eslint.config.mjs sender/*.ts site/src/lib/alert-match*.ts
+          site/node_modules/.bin/tsc -p sender
 
   db:
     runs-on: ubuntu-latest

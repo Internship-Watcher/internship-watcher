@@ -20,7 +20,7 @@ export function Header({ user, theme }: { user: { id: string; name: string; emai
           <WatchIndicator account={user?.id ?? null} />
           <SearchButton />
           <ThemeToggle initial={theme} />
-          {user ? <UserMenu name={user.name} email={user.email} /> : <SignInLink className="btn btn-primary desktop-only">Sign in</SignInLink>}
+          {user ? <UserMenu userId={user.id} name={user.name} email={user.email} /> : <SignInLink className="btn btn-primary desktop-only">Sign in</SignInLink>}
         </div>
       </div>
     </header>

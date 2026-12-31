@@ -10,6 +10,8 @@ import type { HiddenRole } from "@/lib/hidden-roles-order";
 import { DeleteAccount } from "@/components/settings/delete-account";
 import { DiscordRow } from "@/components/settings/discord-row";
 import { HiddenRoles } from "@/components/settings/hidden-roles";
+import { AlertsSection } from "@/components/settings/alerts-section";
+import { browserPush, forgetThisDevice, type AlertDb } from "@/lib/push";
 import { createClient } from "@/lib/supabase/client";
 import { ChipInput } from "@/components/settings/chip-input";
 import { CompanyList } from "@/components/settings/company-list";
@@ -79,9 +81,10 @@ function StatusText({ state }: { state: SaveState }) {
   return <span className="st-save-status" aria-hidden="true" />;
 }
 
-type SettingsPageProps = { userId: string; email: string; hiddenRoles: HiddenRole[] | null; knownCompanies: string[] };
+type SettingsPageProps = { userId: string; email: string; hiddenRoles: HiddenRole[] | null; knownCompanies: string[]; discordReady: boolean };
 
-export function SettingsPage({ userId, email, hiddenRoles, knownCompanies }: SettingsPageProps) {
+export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, discordReady }: SettingsPageProps) {
+  const [alertsReload, setAlertsReload] = useState(0);
   const [profile, setProfile] = useState<Profile>(emptyProfile);
   const [prefs, setPrefs] = useState<Preferences>(emptyPrefs);
   const [followUpText, setFollowUpText] = useState("14");
@@ -276,6 +279,8 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies }: Set
 
   async function signOut() {
     setAccountError("");
+    // While still signed in, so this phone stops getting this account's alerts.
+    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
     const { error } = await createClient().auth.signOut();
     if (error) {
       console.error("Failed to sign out", error);
@@ -361,11 +366,11 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies }: Set
       </div>
 
       <div className="st-stack">
-        {/* 1. Profile and alerts */}
+        {/* 1. Profile */}
         <section className="panel st-section" aria-labelledby="st-profile-heading">
           <div className="st-section-head">
             <h2 id="st-profile-heading" className="st-section-title">
-              Profile and alerts
+              Profile
             </h2>
             <StatusText state={profileState} />
           </div>
@@ -384,47 +389,7 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies }: Set
             />
           </div>
 
-          <DiscordRow userId={userId} user={authUser} />
-
-          <div className="st-switch-list">
-            <div className="st-switch-row" data-disabled="true">
-              <div className="st-switch-meta">
-                <label className="st-switch-label" htmlFor="st-notify-dm">
-                  Discord DMs for new roles at your companies
-                </label>
-                <span className="st-switch-hint">Coming soon</span>
-              </div>
-              <button
-                id="st-notify-dm"
-                type="button"
-                role="switch"
-                aria-checked={false}
-                disabled
-                className="st-switch"
-              >
-                <span className="st-switch-thumb" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="st-switch-row" data-disabled="true">
-              <div className="st-switch-meta">
-                <label className="st-switch-label" htmlFor="st-notify-browser">
-                  Browser notifications
-                </label>
-                <span className="st-switch-hint">Coming soon</span>
-              </div>
-              <button
-                id="st-notify-browser"
-                type="button"
-                role="switch"
-                aria-checked={false}
-                disabled
-                className="st-switch"
-              >
-                <span className="st-switch-thumb" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+          <DiscordRow userId={userId} user={authUser} onDisconnected={() => setAlertsReload((count) => count + 1)} />
 
           {accountError && (
             <p className="error-text" role="alert" style={{ margin: 0 }}>
@@ -439,6 +404,24 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies }: Set
             </button>
           </div>
         </section>
+
+        <AlertsSection
+          userId={userId}
+          prefs={{
+            roles: prefs.roles,
+            locations: prefs.locations,
+            terms: prefs.terms,
+            excludeRoles: prefs.exclude_roles,
+            categories: prefs.categories,
+            keepUnknownTerms: prefs.keep_unknown_terms,
+          }}
+          onlyTopCompanies={prefs.only_top_companies}
+          companies={companies}
+          prefsSaving={prefsState === "saving"}
+          discordReady={discordReady}
+          publicKey={process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? ""}
+          reloadKey={alertsReload}
+        />
 
         {/* 2. What you're looking for */}
         <section className="panel st-section" aria-labelledby="st-prefs-heading">

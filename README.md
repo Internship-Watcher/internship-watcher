@@ -6,10 +6,11 @@ This repository finds internship postings and shows them on a website.
 - **Website:** a Next.js app in `site/` that reads those jobs.
 - **Laptop job:** GitHub's servers are blocked by Workday, so a Windows laptop reads the Workday boards and saves the results in Supabase.
 - **Alert Worker:** a Cloudflare Worker that starts the pipeline and posts to Discord when something breaks.
+- **Job alerts:** a separate workflow for opt-in Discord DMs and phone notifications.
 
 The pipeline is started every 10 minutes on a best-effort basis; runs can be late.
 
-The Discord bot lives in a separate repository, [`avyukthNarra/internship-watcher-discord`](https://github.com/avyukthNarra/internship-watcher-discord). Nothing here sends job alerts to Discord or email.
+The Discord bot lives in a separate repository, [`avyukthNarra/internship-watcher-discord`](https://github.com/avyukthNarra/internship-watcher-discord). It still handles the legacy Discord channels.
 
 ## Where to find what
 
@@ -19,6 +20,7 @@ The Discord bot lives in a separate repository, [`avyukthNarra/internship-watche
 | [`site/README.md`](site/README.md) | Website setup, sign-in, hosting, pay and sponsorship filters, analytics |
 | [`laptop/README.md`](laptop/README.md) | The Windows laptop that reads Workday |
 | [`internship-pinger/README.md`](internship-pinger/README.md) | The alert Worker: what it watches, when it alerts, how to deploy it |
+| [`sender/README.md`](sender/README.md) | Discord DM and phone alert setup |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, with rollout steps |
 | [`CLAUDE.md`](CLAUDE.md) | Rules for AI coding sessions in this repository |
 

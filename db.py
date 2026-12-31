@@ -1,6 +1,7 @@
 """Database writes for discovered jobs and the repository default company list."""
 from collections.abc import Set
 from contextlib import nullcontext
+import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -9,6 +10,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from alert_suppression import posted_at, release_new_jobs
 from compressed_json import storable_text
 from job_utils import job_identity
 from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, default_top_names
@@ -89,18 +91,20 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
             job.get("category"),
             now,
             now,
+            posted_at(job),
         )
     rows = list(rows_by_id.values())
     if not rows:
         return set()
 
     batch_size = 1000
-    row_placeholders = sql.SQL("({})").format(
+    row_placeholders = sql.SQL("({}, true)").format(
         sql.SQL(", ").join(sql.Placeholder() for _ in rows[0])
     )
     statement = sql.SQL("""with written as (
         insert into public.jobs
-        (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen)
+        (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen,
+         posted_at, alert_suppressed)
         values {values}
         on conflict (id) do update set
           identity = excluded.identity,
@@ -111,6 +115,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
           terms = excluded.terms,
           source = excluded.source,
           category = excluded.category,
+          posted_at = coalesce(excluded.posted_at, public.jobs.posted_at),
           last_seen = greatest(public.jobs.last_seen, excluded.last_seen),
           closed_at = null
         where (public.jobs.closed_at is null or public.jobs.closed_at <=
@@ -125,6 +130,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
            or public.jobs.terms is distinct from excluded.terms
            or public.jobs.source is distinct from excluded.source
            or public.jobs.category is distinct from excluded.category
+           or (excluded.posted_at is not null and public.jobs.posted_at is distinct from excluded.posted_at)
            or public.jobs.closed_at is not null
            or public.jobs.last_seen <= excluded.last_seen - interval '1 hour')
         returning id, (xmax = 0) as inserted
@@ -158,6 +164,16 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
             params.append(_timestamp(workday_checked_at))
             returned = conn.execute(query, params).fetchall()
             inserted_ids.update(job_id for (job_id,) in returned)
+        if inserted_ids:
+            try:
+                with conn.transaction():
+                    release_new_jobs(conn, {job_id: rows_by_id[job_id][-1] for job_id in inserted_ids}, now)
+            except psycopg.Error as exc:
+                if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+                    raise
+                logging.getLogger(__name__).warning(
+                    "New jobs remain suppressed after alert classification failed (%s)", type(exc).__name__
+                )
     return inserted_ids
 
 

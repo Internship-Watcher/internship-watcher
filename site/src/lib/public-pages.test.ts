@@ -36,6 +36,7 @@ test("contact constants: the public issues link, and no Discord link yet", () =>
 test("page views record the privacy and terms pages by name", () => {
   assert.equal(sanitizePath("/privacy"), "/privacy");
   assert.equal(sanitizePath("/terms/"), "/terms");
+  assert.equal(sanitizePath("/phone-alerts"), "/phone-alerts");
 });
 
 test("the not-found page is titled and links back to the job list", () => {
