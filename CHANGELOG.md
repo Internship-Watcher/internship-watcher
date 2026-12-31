@@ -8,9 +8,14 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, and `20270101000400_posting_signals.sql` in order between pipeline runs, before this release reaches `main`: the new pipeline needs them too. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, and `20270101000800_oracle_board_source.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+
+After the migration and a successful run of the updated pipeline, enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The switch defaults to off, so the laptop omits `link_checks` until the reader is ready. The old pipeline rejects results that contain the new key.
 
 ### Added
+
+- Oracle career boards bring in internships and co-ops from Texas Instruments, Vertiv, Navy Federal, and Nokia. A direct board posting takes precedence over its SimplifyJobs copy when the posting URLs match.
+- 95 more company boards are read directly, most of them companies that posted several tech internships last fall, so their next openings show up sooner. The Federal Reserve, Moog, Highmark Health and CoStar Group are read from Workday.
 
 - Internships for Winter, Spring and Summer 2028 are now included, and the season filter lists them.
 - Limits are sized for August to October volume, about twice winter's, and tested at three times today's jobs. The site's shared copy of the list is stored about a third smaller at that size.
@@ -19,13 +24,17 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
+- Added 108 Greenhouse, Lever, and Ashby internship boards. Their listings use the role filter for non-top companies.
 - Discord `#alerts` warns when the database reaches 250 MB, half of what Supabase's free plan allows.
+- The laptop can check up to 10 Workday links from vanshb03 per run. The pipeline holds a listing closed for 14 days after it records a confirmed removal of the same URL, even if the list still marks it active.
 
 ### Changed
 
-- The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
+- PostgreSQL updates company-board closing checkpoints in place, and the pipeline compresses per-source health before saving it, reducing downloads on each run.
+- The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
+- The website shares the job list across servers and downloads only the jobs that changed. Watched searches check a small public version first, poll less often in background tabs, and check as soon as the tab is visible. Company icons use versioned URLs that browsers can cache for a year. Feed pages and searches reuse session verification.
 - The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
-- The pipeline counts jobs that have been closed for 30 days each day and can delete them (`delete_old_jobs`, off by default). Page views are deleted after 13 months.
+- The pipeline runs [retention](README.md#job-retention) at most once per day, between 09:00 and 12:00 UTC. It counts jobs that have been closed for 30 days and can delete them (`delete_old_jobs`, off by default). Page views are deleted after 13 months.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
@@ -48,7 +57,7 @@ Rollout: apply migrations `20261230000100_account_safeguards.sql`, `202612310001
 - The posting scan skips invalid results individually, timestamps board replies, and reports all unchecked jobs for the full scan.
 - Pay filters ignore application fees, and sponsorship refusals for interns or this role override general welcomes.
 - A server with a cached feed version can recover from yesterday's checkpoint during an outage.
-- Recently closed copies can protect older listings from cleanup when deleting them would bring back a duplicate.
+- Job retention rolls back any batch that changes the freshly rebuilt public feed. It retries smaller batches and logs rollbacks and save-lock durations. `delete_old_jobs` stays off by default.
 - The laptop pauses Jobright detail checks when Jobright redirects to its security challenge.
 - New jobs and closings reach the public feed before uncached short-link lookups begin. If that pass fails, the published feed and health reporting remain available.
 - A job listed by both Jobright and another source shows once when the match is certain (about 340 fewer duplicates on December 30). Saving or hiding either copy still counts. If the company already closed the job, Jobright's copy is hidden too.

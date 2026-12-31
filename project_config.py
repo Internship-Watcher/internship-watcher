@@ -2,9 +2,13 @@
 
 import re
 
-from job_feeds import BOARD_APIS
+from job_feeds import BOARD_APIS, oracle_board_parts
 
 DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS = 30
+
+
+def workday_link_checks_enabled(cfg) -> bool:
+    return cfg.get("workday_link_checks") is True and cfg.get("vanshb03", {}).get("enabled") is True
 
 
 def _string_lists(options, keys, prefix=""):
@@ -74,6 +78,8 @@ def validate_config(cfg):
                 raise ValueError("Workday host must look like wd5")
         elif not isinstance(company.get("board"), str) or not company["board"].strip():
             raise ValueError("Every company needs a board string")
+        elif company["ats"] == "oracle":
+            oracle_board_parts(company["board"])
     _non_negative_integers(cfg, ("dedup_days",))
     _string_lists(cfg, ("terms", "include_keywords", "exclude_keywords", "exclude_locations",
                           "title_exclude"))
@@ -82,7 +88,7 @@ def validate_config(cfg):
             re.compile(pattern, re.IGNORECASE)
         except re.error as exc:
             raise ValueError("Invalid title_exclude regex: " + str(exc)) from exc
-    _booleans(cfg, ("keep_unknown_terms", "delete_old_jobs"))
+    _booleans(cfg, ("keep_unknown_terms", "delete_old_jobs", "workday_link_checks"))
 
     for name, list_keys in (("simplify", ("terms", "company_keywords", "include_categories")),
                             ("vanshb03", ()),

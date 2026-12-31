@@ -1,9 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { createClient } from "@supabase/supabase-js";
-import type { Database } from "./database.types";
+import { loadPostingHead, publicDataClient } from "./publication-heads.ts";
 import type { ListingSignals } from "./role-highlights";
 import type { ScannedSignals } from "./new-postings";
-import { createPostingLoader, type PostingHead, type PostingPublication } from "./posting-loader.ts";
+import { createPostingLoader, type PostingPublication } from "./posting-loader.ts";
 import { readSharedPublic } from "./shared-public-cache.ts";
 
 type PostingIndex = { updated: number; started?: number; checked: number; total: number; jobs: Record<string, ListingSignals> };
@@ -66,24 +65,12 @@ async function localFile(path: string) {
   }
 }
 
-function configuredClient() {
-  return createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-}
-
 const sharedSnapshot = createPostingLoader({
   shared: readSharedPublic,
-  head: async () => {
-    const { data, error } = await configuredClient().rpc("posting_index_head")
-      .abortSignal(AbortSignal.timeout(4000));
-    if (error) throw new Error(`Posting generation unavailable: ${error.code}`);
-    return data as PostingHead | null;
-  },
+  head: loadPostingHead,
   readSnapshot: async (generation): Promise<Snapshot> => {
     // Constrain the payload to the checked generation, including during a concurrent publication.
-    const { data, error } = await configuredClient().from("posting_snapshot").select("payload")
+    const { data, error } = await publicDataClient().from("posting_snapshot").select("payload")
       .eq("id", true).eq("generated_ms", generation).abortSignal(AbortSignal.timeout(4000)).single();
     const snapshot = data?.payload as Snapshot | undefined;
     if (error || !snapshot?.posting?.jobs || Array.isArray(snapshot.posting.jobs) ||
@@ -93,20 +80,45 @@ const sharedSnapshot = createPostingLoader({
     return snapshot;
   },
   readSignals: async (revision): Promise<ScannedSignals[]> => {
-    const { data, error } = await configuredClient().rpc("read_posting_signals", { revision })
+    const { data, error } = await publicDataClient().rpc("read_posting_signals", { revision })
       .abortSignal(AbortSignal.timeout(4000));
     if (error || !Array.isArray(data)) throw new Error(`Posting signals unavailable: ${error?.code ?? "revision changed"}`);
     return data as ScannedSignals[];
   },
 });
 
-export async function readFeedIndex(now: number) {
+type LoadedPosting = NonNullable<Awaited<ReturnType<typeof sharedSnapshot>>>;
+let preparedIndex: {
+  loaded: LoadedPosting; at: number; until: number; result: ReturnType<typeof feedIndex>;
+} | undefined;
+
+/** Reuse the merge until a publication changes or time affects any source's validity. */
+function preparedFeedIndex(loaded: LoadedPosting, now: number) {
+  if (preparedIndex?.loaded === loaded && now >= preparedIndex.at && now < preparedIndex.until) return preparedIndex;
+  const { snapshot, signals, publication } = loaded;
+  const dates = [snapshot?.posting?.updated, snapshot?.simplify?.updated, snapshot?.vanshb03?.updated,
+    ...signals.map(row => row.scanned_ms)];
+  let until = Infinity;
+  for (const time of dates) {
+    if (time === undefined || !Number.isFinite(time)) continue;
+    const boundary = time > now ? time : time + SNAPSHOT_TTL;
+    if (boundary > now) until = Math.min(until, boundary);
+  }
+  for (const time of [publication.published, publication.fullPublished]) if (time > now) until = Math.min(until, time);
+  const result = feedIndex(snapshot, now, signals, publication);
+  return preparedIndex = { loaded, at: now, until, result };
+}
+
+export async function readFeedIndex(now: number, minimum?: { snapshot: number; signals: number }) {
   if (process.env.POSTING_INDEX_SOURCE === "supabase") {
-    const loaded = await sharedSnapshot();
-    return feedIndex(loaded?.snapshot ?? null, now, loaded?.signals, loaded?.publication);
+    const loaded = await sharedSnapshot(minimum && (last =>
+      last.generation.snapshot < minimum.snapshot || last.generation.signals < minimum.signals));
+    if (!loaded) return { index: null, closed: [], generation: null, generationUntil: null };
+    const { result, until } = preparedFeedIndex(loaded, now);
+    return { ...result, generation: loaded.generation, generationUntil: Number.isFinite(until) ? until : null };
   }
   const [posting, simplify, vanshb03] = await Promise.all([
     localFile(".posting-index.json"), localFile(".simplify-status.json"), localFile(".vanshb03-status.json"),
   ]);
-  return feedIndex({ posting, simplify, vanshb03 }, now);
+  return { ...feedIndex({ posting, simplify, vanshb03 }, now), generation: null, generationUntil: null };
 }

@@ -105,14 +105,17 @@ Existing listings can close under the rules above when a filter excludes them.
 
 ### Job retention
 
-Once a day the pipeline logs how many jobs have been closed for at least 30 days. With `delete_old_jobs` set to `true` in `config.json` it also deletes them, up to 1,000 a day. It is off by default. `python cleanup.py` prints the count without deleting anything.
+The pipeline runs retention at most once a day, when cleanup starts between 09:00 and 12:00 UTC (1 to 4 AM Pacific in winter, 2 to 5 AM in summer). If no run reaches cleanup in that window, retention waits for the next night. Retention logs how many jobs have been closed for at least 30 days and deletes page views older than 13 months. With `delete_old_jobs` set to `true` in `config.json` it also deletes eligible closed jobs, up to 1,000 a day. Job deletion is off by default. `python cleanup.py` prints the count without deleting anything.
 
-Open jobs are never deleted. Closed jobs stay if someone saved, tracked or was notified about them, or if any open job could be another copy of the same one, because deleting the closed copy could bring a duplicate back. "Not interested" choices are stored separately and keep working after the job is deleted.
-Recently closed copies can protect older listings with the same identity from deletion.
+Open jobs are never deleted. Closed jobs stay if someone saved, applied to, or was notified about them, or if the candidate filter finds a possible open copy. Recently closed copies can also protect older listings with the same identity. Hidden jobs can be deleted. Hide choices are stored separately and continue to apply after deletion. If a list later adds a new entry for a deleted job, it can appear again until the normal checks close it.
+
+For each deletion batch, the database builds a fresh copy of the public feed, deletes the selected jobs and clears their missing timers, then rebuilds the feed. It rolls back the batch if any feed row appears, disappears, or changes. The pipeline publishes the snapshot and change log through its regular refresh. Cleanup tries smaller batches after a rollback and changes the job order each day. With deletion enabled, cleanup has a 20-second budget to allow two builds per batch. It logs how many batches it rolled back and the measured lock window for saves. Each save-lock window has a 3-second SQL budget plus transaction cleanup. PostgreSQL ends a deletion transaction if the connection sits idle for 3 seconds.
 
 ### Company boards
 
 Each entry in `companies` has a `name`, an `ats` and a `board`. Check a new board with `verify_boards.py` before adding it, because a wrong name can fail quietly.
+
+**Oracle** entries use `"ats": "oracle"` and `"board": "HOST/SITE"`, with an `.oraclecloud.com` host. Each scan makes up to three keyword requests for internships and co-ops. Failed or incomplete searches cannot close jobs by absence.
 
 **Workday** entries use `tenant`, `site` and `host` (such as `wd5`) instead of `board`:
 
@@ -121,6 +124,8 @@ Each entry in `companies` has a `name`, an `ats` and a `board`. Check a new boar
 - If Workday retires a filter ID, that search fails and the laptop log says so. The board only counts as down, which raises an alert, when all its searches fail.
 
 **`"top": false`** marks a broad employer. It is left out of the default top companies, which signed-out visitors see on the site, and only titles that match a role word are kept. The role words are the `roles` lists in `alert_channels`, which is named after the old Discord channels. Its other options are checked but do nothing here. Each entry still needs a `name`, a `webhook_env` that starts with `DISCORD_WEBHOOK_`, and at least one of `roles`, `companies`, `locations`, `terms` or `categories`.
+
+The pipeline uses the same role words when deciding whether a live check can keep a listing from a non-top Workday board open. The Discord bot runs from its own repository.
 
 Postman has no direct board. Its jobs come through the lists below.
 
@@ -138,6 +143,7 @@ Postman has no direct board. Its jobs come through the lists below.
 python verify_boards.py                              # every configured board
 python verify_boards.py --company Wayve              # one configured company
 python verify_boards.py --candidate ashby wayve      # a new board
+python verify_boards.py --candidate oracle edbz.fa.us2.oraclecloud.com/CX
 python verify_boards.py --candidate workday nvidia/NVIDIAExternalCareerSite/wd5
 ```
 

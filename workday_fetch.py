@@ -17,11 +17,13 @@ from urllib.parse import urlsplit
 
 import watcher
 from job_feeds import INVALID_DB_TEXT, board_url, company_board
-from project_config import validate_config
-from workday_results import (JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS, MAX_JOBRIGHT_CHECKS, MAX_RESULTS_BYTES,
+from project_config import validate_config, workday_link_checks_enabled
+from workday_results import (JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS, MAX_JOBRIGHT_CHECKS, MAX_LINK_CHECKS,
+                             MAX_RESULTS_BYTES,
                              detail_path, read_check_candidates_db,
-                             read_jobright_check_candidates_db, valid_job, validate_results,
-                             write_results_db)
+                             read_jobright_check_candidates_db, read_link_check_candidates_db,
+                             valid_job, valid_link_check_id, validate_results,
+                             workday_link_target, write_results_db)
 
 LAPTOP_MAX_PAGES = 5
 DEFAULT_WORKERS = 3
@@ -30,6 +32,7 @@ BACKOFF_INITIAL = 30 * 60
 BACKOFF_MAX = 6 * 3600
 CHECK_PATH = watcher.ROOT / "laptop" / ".workday_checks.json"
 JOBRIGHT_CHECK_PATH = watcher.ROOT / "laptop" / ".jobright_checks.json"
+LINK_CHECK_PATH = watcher.ROOT / "laptop" / ".workday_link_checks.json"
 DETAIL_DELAY = 1
 MAX_PENDING_REMOVALS = 200
 BOARD_BUDGET = 12 * 60
@@ -100,6 +103,25 @@ def load_workday_state(path) -> dict[str, Any] | None:
         return {'cursor': ''}
     except (OSError, ValueError, RecursionError):
         warn_bad_check_state(path, 'Workday')
+        return None
+
+
+def load_link_state(path) -> dict[str, Any] | None:
+    try:
+        state = json.loads(Path(path).read_text(encoding='utf-8'))
+        cursor = state.get('cursor') if isinstance(state, dict) else None
+        if (not isinstance(cursor, str) or INVALID_DB_TEXT.search(cursor)
+                or cursor and not cursor.startswith('vanshb03:')):
+            raise ValueError('Invalid Workday link cursor')
+        removed = state.get('removed', [])
+        if (not isinstance(removed, list) or len(removed) > MAX_PENDING_REMOVALS
+                or any(not valid_link_check_id(job_id) for job_id in removed)):
+            raise ValueError('Invalid Workday link removal history')
+        return {'cursor': cursor, 'removed': removed}
+    except FileNotFoundError:
+        return {'cursor': ''}
+    except (OSError, ValueError, RecursionError):
+        warn_bad_check_state(path, 'Workday link')
         return None
 
 
@@ -331,8 +353,56 @@ def check_missing(boards, database_url, state, blocked, *, deadline=float('inf')
     return retry_at
 
 
+def check_links(database_url, state, blocked, *, deadline):
+    if blocked.is_set() or time.monotonic() >= deadline:
+        return {}, 0
+    from psycopg import Error
+
+    removed = state.get('removed', [])
+    try:
+        candidates = dict(read_link_check_candidates_db(database_url, state['cursor'], removed))
+    except Error as exc:
+        print(f'Workday link checks unknown: {type(exc).__name__}')
+        return {}, 0
+    priority = set(removed).intersection(candidates)
+    checks = {}
+    retry_at = 0
+    for job_id in probe_batch(candidates, removed, MAX_LINK_CHECKS):
+        if blocked.is_set() or time.monotonic() >= deadline:
+            break
+        url = candidates[job_id]
+        target = workday_link_target(url) if valid_link_check_id(job_id) else None
+        retry = None
+        if target is not None:
+            time.sleep(DETAIL_DELAY)
+            if blocked.is_set() or time.monotonic() >= deadline:
+                break
+            status, retry = probe_job(*target)
+            checks[job_id] = {'url': url, 'status': status}
+        if job_id not in priority:
+            state['cursor'] = job_id
+        if target is None:
+            priority.discard(job_id)
+        if retry is not None:
+            blocked.set()
+            retry_at = retry
+            break
+    statuses = {job_id: check['status'] for job_id, check in checks.items()}
+    if removed or 'removed' in statuses.values():
+        state['removed'] = update_removals((job_id for job_id in removed if job_id in priority), statuses)
+    return checks, retry_at
+
+
+def save_workday_block(path, blocks, retry, *, dry_run):
+    cooldown = min(BACKOFF_MAX, BACKOFF_INITIAL * 2 ** min(blocks - 1, 4))
+    retry_at = max(time.time() + cooldown, retry)
+    if not dry_run:
+        atomic_write(path, {'blocks': blocks, 'retry_at': retry_at})
+    print(f"Workday block: cooling down until {datetime.fromtimestamp(retry_at, timezone.utc).isoformat()}")
+
+
 def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT_WORKERS,
-            database_url=None, check_path=None, jobright_state=None, published_workday_state=None):
+            database_url=None, check_path=None, jobright_state=None, published_workday_state=None, link_state=None):
     """Fetch every Workday board. Different companies run on up to `workers`
     threads (each board still pages sequentially with a 1s gap); use 1 to keep
     the laptop quiet, for example while gaming."""
@@ -382,21 +452,25 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
             previous_workday_state = dict(workday_state)
         detail_retry = check_missing(boards, database_url, workday_state, blocked,
                                      deadline=detail_deadline, quarantined=quarantined)
-    if blocked.is_set():
-        retry_after = max((record.get('retry_at', 0) for _, record in results.values()), default=0)
-        blocks = state['blocks'] + 1
-        cooldown = min(BACKOFF_MAX, BACKOFF_INITIAL * 2 ** min(blocks - 1, 4))
-        retry_at = max(time.time() + cooldown, retry_after, detail_retry)
-        if not dry_run:
-            atomic_write(backoff_path, {'blocks': blocks, 'retry_at': retry_at})
-        print(f"Workday block: cooling down until {datetime.fromtimestamp(retry_at, timezone.utc).isoformat()}")
-    elif all(result['ok'] for result in boards.values()) and state['blocks'] and not dry_run:
-        atomic_write(backoff_path, {'blocks': 0, 'retry_at': 0})
+    earlier_block = blocked.is_set()
+    board_retry = max((record.get('retry_at', 0) for _, record in results.values()), default=0)
+    if earlier_block:
+        save_workday_block(backoff_path, state['blocks'] + 1, max(board_retry, detail_retry), dry_run=dry_run)
     data = {'schema': 1, 'fetched_at': fetched_at, 'boards': boards}
     if database_url and jobright_state is not None and config.get('jobright', {}).get('enabled'):
         checks = check_jobright(database_url, jobright_state, deadline=detail_deadline)
         if checks:
             data['jobright_checks'] = checks
+    link_retry = 0
+    if not earlier_block and database_url and link_state is not None and workday_link_checks_enabled(config):
+        checks, link_retry = check_links(database_url, link_state, blocked, deadline=detail_deadline)
+        if checks:
+            data['link_checks'] = checks
+    if blocked.is_set():
+        if not earlier_block:
+            save_workday_block(backoff_path, state['blocks'] + 1, max(board_retry, link_retry), dry_run=dry_run)
+    elif all(result['ok'] for result in boards.values()) and state['blocks'] and not dry_run:
+        atomic_write(backoff_path, {'blocks': 0, 'retry_at': 0})
     if workday_state is not None:
         checks = {job_id: status for result in boards.values()
                   for job_id, status in result.get('checks', {}).items()}
@@ -452,10 +526,12 @@ def main(argv=None):
             previous_jobright_state = dict(jobright_state)
             if 'checked' in jobright_state:
                 previous_jobright_state['checked'] = jobright_state['checked'].copy()
+    link_state = load_link_state(LINK_CHECK_PATH) if args.db and workday_link_checks_enabled(config) else None
+    previous_link_state = dict(link_state) if link_state is not None else None
     workday_state = {}
     data = collect(config, dry_run=args.dry_run, workers=args.workers,
                    database_url=os.environ['WORKDAY_DATABASE_URL'] if args.db else None,
-                   jobright_state=jobright_state, published_workday_state=workday_state)
+                   jobright_state=jobright_state, published_workday_state=workday_state, link_state=link_state)
     if data is None:
         return 0
     if args.dry_run:
@@ -466,7 +542,9 @@ def main(argv=None):
         if args.db:
             write_results_db(os.environ['WORKDAY_DATABASE_URL'], data)
             pending_jobright = jobright_state if jobright_state != previous_jobright_state else None
-            for path, state in ((CHECK_PATH, workday_state), (JOBRIGHT_CHECK_PATH, pending_jobright)):
+            pending_links = link_state if link_state != previous_link_state else None
+            for path, state in ((CHECK_PATH, workday_state), (JOBRIGHT_CHECK_PATH, pending_jobright),
+                                (LINK_CHECK_PATH, pending_links)):
                 if state:
                     try:
                         atomic_write(path, state)

@@ -1,17 +1,18 @@
 import type { NextRequest } from "next/server";
 import { POSTED, parseFilters } from "@/lib/feed";
 import { selectFeed } from "@/lib/feed-selection";
-import { userCompanies } from "@/lib/feed-server";
+import { userCompanies } from "@/lib/companies";
 import { readFeedIndex } from "@/lib/posting-index";
 import { reopenSeen } from "@/lib/listing-status";
 import { publicFeed } from "@/lib/public-feed";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, createViewerClient } from "@/lib/supabase/server";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
 import { readBounded } from "@/lib/analytics-collect";
-import { lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
+import { lateWatchFrom, lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
 import { roleId } from "@/lib/feed-groups";
 import { identityFilters } from "@/lib/feed-tracking";
 import { cleanListing } from "@/lib/listing-text";
+import { parseWatchGeneration, watchGeneration } from "@/lib/watch-gate";
 import { isLegacyWatchId, WATCH_ID_BATCH_SIZE, type WatchHit } from "@/lib/watch-state";
 
 // New watches treat the last few minutes as baseline: those matches are returned and marked seen,
@@ -92,33 +93,43 @@ export async function GET(request: NextRequest) {
     }
   }
   const signals = Boolean(filters.pay || filters.sponsor);
+  const expected = parseWatchGeneration(params.get("generation"));
+  const [version, snapshotVersion, signalVersion] = expected?.split(":").map(Number) ?? [];
+  const minimum = expected ? { snapshot: snapshotVersion, signals: signalVersion } : undefined;
+  const viewer = params.get("viewer");
   try {
     // Identity is only needed for the personal top-company list.
     let personal: string[] | null = null;
     if (filters.top) {
-      const db = await createClient();
-      const { data: { user }, error } = await db.auth.getUser();
+      const { db, user, error } = await createViewerClient();
       if (error && error.name !== "AuthSessionMissingError") throw error;
+      if (viewer !== null && (viewer || null) !== (user?.id ?? null)) {
+        return new Response(null, { status: 409, headers });
+      }
       if (user) personal = await userCompanies(db, user.id);
     }
     const [snapshot, status] = await Promise.all([
-      publicFeed(),
+      publicFeed(version),
       // Closed-listing data is a nicety without posting filters; with them, missing data must fail.
-      signals ? readFeedIndex(now) : readFeedIndex(now).catch(() => null),
+      signals ? readFeedIndex(now, minimum) : readFeedIndex(now, minimum).catch(() => null),
     ]);
     const feedIndex = status && reopenSeen(status, snapshot.jobs);
     // Without the posting index nothing can be judged; 503 keeps the client from recording a check.
     if (signals && !feedIndex?.index) return new Response(null, { status: 503, headers });
+    const updated = signals ? feedIndex?.index?.updated ?? null : null;
+    const fullUpdated = feedIndex?.index?.fullUpdated ?? null;
+    const from = cursor ? Math.min(Date.parse(cursor.firstSeen), lateWatchFrom(since, indexAt, updated, fullUpdated) ?? Infinity) : since;
     const { jobs } = selectFeed(snapshot.jobs, filters, {
       now, topCompanies: personal ?? snapshot.companies, closed: feedIndex?.closed, listings: feedIndex?.index?.jobs, lastVisit: null,
-    });
+    }, from);
     const all: WatchHit[] = jobs.map(job => ({ id: job.roleId, company: job.company, title: job.title, firstSeen: job.first_seen }));
     const { hits, more, tip } = pageWatchHits(all, since, cursor);
-    const updated = signals ? feedIndex?.index?.updated ?? null : null;
     // A rebuilt index can add matches behind the continuation, so start that recheck over.
     const after = lateFirstSeen && lateId && Number(lateIndex) === updated ? { firstSeen: lateFirstSeen, id: lateId } : null;
-    const { late, lateMore } = updated === null ? { late: [], lateMore: false } : lateWatchHits(all, since, cursor, indexAt, updated, after, feedIndex?.index?.fullUpdated);
-    return Response.json({ now, since, hits, more, tip, late, lateMore, indexAt: updated }, { headers });
+    const { late, lateMore } = updated === null ? { late: [], lateMore: false } : lateWatchHits(all, since, cursor, indexAt, updated, after, fullUpdated);
+    return Response.json({ now, since, hits, more, tip, late, lateMore, indexAt: updated,
+      generation: watchGeneration(snapshot.version, status?.generation), generationUntil: status?.generationUntil ?? null,
+    }, { headers });
   } catch {
     return new Response(null, { status: 503, headers });
   }

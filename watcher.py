@@ -18,8 +18,10 @@ from urllib.parse import quote, urlparse
 
 import requests
 
-from job_utils import canonical_url, clean_job, term_matches
+import oracle_boards
 from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
+from job_utils import canonical_url, clean_job, clean_text, term_matches
+from project_config import workday_link_checks_enabled
 from workday_results import UnchangedResults, parse_fetched_at
 
 ROOT = Path(__file__).parent
@@ -318,6 +320,19 @@ def fetch_smartrecruiters(company_id: str):
     return list(jobs.values())
 
 
+def fetch_oracle(board: str):
+    url = board_url("oracle", board)
+    result = oracle_boards.scan(board)
+    if result.error:
+        SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
+                              "alert_only": True, "error": result.error}
+        print(f"  [warn] {url} -> {result.error}")
+    else:
+        SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time(),
+                              "raw_postings": len(result.jobs), "truncated": not result.complete}
+    return result.jobs
+
+
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
@@ -454,6 +469,7 @@ ATS_FETCHERS = {
     "lever": fetch_lever,
     "ashby": fetch_ashby,
     "smartrecruiters": fetch_smartrecruiters,
+    "oracle": fetch_oracle,
 }
 
 
@@ -468,12 +484,14 @@ def _filter_digest(cfg):
 
 class FeedJobs(list):
     """Filtered jobs and, when complete, IDs present before filtering."""
-    def __init__(self, jobs=(), present_ids=None, inactive_ids=None, title_excluded_ids=None, *, aged_jobs=()):
+    def __init__(self, jobs=(), present_ids=None, inactive_ids=None, title_excluded_ids=None, *,
+                 aged_jobs=(), posting_links=()):
         super().__init__(jobs)
         self.present_ids = present_ids
         self.inactive_ids = inactive_ids or set()
         self.title_excluded_ids = title_excluded_ids or set()
         self.aged_jobs = aged_jobs
+        self.posting_links = posting_links
 
 
 def title_excluded(title, cfg):
@@ -649,7 +667,12 @@ def fetch_vanshb03(cfg):
             "url": j.get("url") or "",
             "date_posted": j.get("date_posted"),
         })
-    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg), aged_jobs=aged)
+    posting_links = ()
+    if workday_link_checks_enabled(cfg):
+        posting_links = tuple({"id": f"vanshb03:{item['id']}", "url": clean_text(item["url"])}
+                              for item in items if item.get("url"))
+    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg),
+                    aged_jobs=aged, posting_links=posting_links)
 
 
 JOBRIGHT_MIN_ROWS_PER_REPO = 20
@@ -749,7 +772,8 @@ class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
                  feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None,
-                 jobright_checks=None, *, aged_feed_jobs=(), unchanged_sources=frozenset()):
+                 jobright_checks=None, *, link_checks=None, workday_link_feed_jobs=(),
+                 aged_feed_jobs=(), unchanged_sources=frozenset()):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
@@ -759,6 +783,8 @@ class DiscoveredJobs(list):
         self.feed_inactive_ids = feed_inactive_ids or {}
         self.feed_title_excluded_ids = feed_title_excluded_ids or {}
         self.jobright_checks = jobright_checks or {}
+        self.link_checks = link_checks or {}
+        self.workday_link_feed_jobs = workday_link_feed_jobs
         self.aged_feed_jobs = aged_feed_jobs
         self.unchanged_sources = unchanged_sources
 
@@ -793,10 +819,11 @@ def discover(cfg):
     loader = WORKDAY_RESULTS_LOADER
     use_laptop = loader is not None
     jobright_enabled = cfg.get("jobright", {}).get("enabled", False)
+    link_checks_enabled = workday_link_checks_enabled(cfg)
     laptop = None
     laptop_checked_at = None
     unchanged_sources = frozenset()
-    if use_laptop and (workday or jobright_enabled):
+    if use_laptop and (workday or jobright_enabled or link_checks_enabled):
         try:
             loaded = loader([company_board(c) for c in workday])
             if isinstance(loaded, UnchangedResults):
@@ -873,12 +900,17 @@ def discover(cfg):
             boards[key] = found
     if boards:
         feeds.add("boards")
+    link_checks = laptop.get("link_checks", {}) if laptop and link_checks_enabled else {}
+    workday_link_feed_jobs = []
     for name, fetcher in (("simplify", fetch_simplify), ("vanshb03", fetch_vanshb03),
                            ("jobright", fetch_jobright)):
         if cfg.get(name, {}).get("enabled", name == "simplify"):
             try:
                 before = dict(SOURCE_HEALTH)
                 found = fetcher(cfg)
+                if name == "vanshb03" and link_checks:
+                    workday_link_feed_jobs = [link for link in getattr(found, "posting_links", ())
+                                              if link["id"] in link_checks]
                 jobs.extend({**j, "feed": name} for j in found)
                 aged.extend({**j, "feed": name} for j in getattr(found, "aged_jobs", ()))
                 urls = ([cfg.get(name, {}).get("url", SIMPLIFY_URL if name == "simplify" else VANSHB03_URL)]
@@ -911,4 +943,5 @@ def discover(cfg):
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
                           feed_title_excluded_ids=feed_title_excluded_ids,
                           jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None,
+                          link_checks=link_checks, workday_link_feed_jobs=workday_link_feed_jobs,
                           aged_feed_jobs=list(eligible(aged)), unchanged_sources=unchanged_sources)

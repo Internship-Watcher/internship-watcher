@@ -1,4 +1,5 @@
-import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { createPageClient, getPageViewer } from "@/lib/supabase/server";
 import { TrackerTable } from "@/components/tracker/tracker-table";
 import { defaultQuery, trackerWithHistory } from "@/lib/tracker";
 import { statuses } from "@/lib/utils";
@@ -6,10 +7,9 @@ import type { ApplicationStatus } from "@/lib/database.types";
 import "@/styles/tracker.css";
 
 export default async function Tracker() {
-  const db = await createClient();
-  const { data: { user }, error } = await db.auth.getUser();
+  const [db, { viewer: user, error }] = await Promise.all([createPageClient(), getPageViewer()]);
+  if (!user) redirect("/login?next=%2Ftracker");
   if (error) throw error;
-  if (!user) return null;
 
   const [page, counts] = await Promise.all([
     trackerWithHistory(db, user.id, defaultQuery),

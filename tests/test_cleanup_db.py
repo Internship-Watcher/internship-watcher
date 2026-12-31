@@ -1,7 +1,10 @@
 """Run only against a disposable TEST_DATABASE_URL (the public schema is reset)."""
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+import io
 import os
 from pathlib import Path
+from random import Random
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +15,7 @@ import db
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2027, 1, 15, 12, tzinfo=timezone.utc)
+NOW = datetime(2027, 1, 15, 9, tzinfo=timezone.utc)
 OLD = NOW - timedelta(days=31)
 USER = "00000000-0000-0000-0000-000000000001"
 
@@ -36,7 +39,8 @@ class CleanupDatabaseTests(unittest.TestCase):
 
     def delete_batch(self, now, *, batch_size=cleanup.JOB_BATCH):
         with db.connect() as conn:
-            return cleanup._delete(conn, now, batch_size, 750, jobs=True)
+            result = cleanup._delete_job_batch(conn, now, batch_size, 5_000)
+            return result.deleted if result else None
 
     def job(self, job_id, identity=None, *, title="Software Engineering Intern", company="Acme Inc.",
             terms=(), closed=None, url=None, seen=OLD, location="Remote"):
@@ -50,6 +54,135 @@ class CleanupDatabaseTests(unittest.TestCase):
     def remaining(self):
         with db.connect() as conn:
             return {row[0] for row in conn.execute("select id from public.jobs")}
+
+    def rebuilt_feed(self):
+        # Refresh independently of cleanup and leave the published snapshot alone.
+        with db.connect() as conn, conn.transaction(force_rollback=True):
+            conn.execute("refresh materialized view public.feed_jobs_snapshot")
+            return conn.execute("select * from public.feed_jobs order by id").fetchall()
+
+    def ambiguous_jobright(self, other_source="greenhouse"):
+        common = {"company": "DoorDash", "location": "Seattle, WA", "seen": NOW - timedelta(days=40)}
+        self.job("jobright:open", title="Cyber Security Intern", **common)
+        self.job("vanshb03:spring", title="Cyber Security Intern", terms=["Spring 2027"],
+                 closed=NOW - timedelta(days=10), url="https://go.vansh.nyc/spring", **common)
+        self.job(f"{other_source}:a", title="Intern, Cyber Security", closed=NOW - timedelta(days=20), **common)
+        self.job(f"{other_source}:b", title="Cyber Security Internship", closed=NOW - timedelta(days=20), **common)
+        self.job("vanshb03:summer", title="Cybersecurity Internship", terms=["Summer 2027"],
+                 closed=OLD, url="https://go.vansh.nyc/summer", **common)
+
+    def test_closed_vansh_season_cannot_make_a_hidden_job_reappear(self):
+        self.ambiguous_jobright()
+        ids = self.remaining()
+        before = self.rebuilt_feed()
+        self.assertEqual(before, [])
+        self.assertEqual(cleanup.preview(NOW), 1)
+        self.assertEqual(self.delete_batch(NOW), 0)
+        self.assertEqual(self.remaining(), ids)
+        self.assertEqual(self.rebuilt_feed(), before)
+
+    def test_feed_column_change_rejects_a_delete_even_if_the_visible_id_stays(self):
+        self.ambiguous_jobright(other_source="simplify")
+        before = self.rebuilt_feed()
+        self.assertEqual([row[0] for row in before], ["jobright:open"])
+        with db.connect() as conn, conn.transaction(force_rollback=True):
+            conn.execute("delete from public.jobs where id = 'vanshb03:summer'")
+            conn.execute("refresh materialized view public.feed_jobs_snapshot")
+            after = conn.execute("select * from public.feed_jobs order by id").fetchall()
+            self.assertEqual([row[0] for row in after], ["jobright:open"])
+            self.assertNotEqual(after, before)
+        self.assertEqual(self.delete_batch(NOW), 0)
+        self.assertIn("vanshb03:summer", self.remaining())
+        self.assertEqual(self.rebuilt_feed(), before)
+
+    def test_safe_delete_compares_with_a_fresh_feed(self):
+        self.job("ashby:stale", seen=NOW)
+        db.refresh_feed_snapshot()
+        self.job("ashby:today", company="Today", seen=NOW)
+        self.job("ashby:obsolete", company="Old", closed=OLD)
+        before = self.rebuilt_feed()
+        self.assertEqual([row[0] for row in before], ["ashby:stale", "ashby:today"])
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select id from public.feed_jobs").fetchall(), [("ashby:stale",)])
+        self.assertEqual(self.delete_batch(NOW), 1)
+        self.assertEqual(self.remaining(), {"ashby:stale", "ashby:today"})
+        self.assertEqual(self.rebuilt_feed(), before)
+
+    def test_rejected_batch_is_split_and_safe_jobs_can_be_deleted(self):
+        self.ambiguous_jobright()
+        self.job("ashby:safe", company="Other", closed=OLD)
+        before = self.rebuilt_feed()
+        logs = io.StringIO()
+        with redirect_stdout(logs):
+            self.assertTrue(cleanup.run_daily(NOW, delete_jobs=True))
+        self.assertIn("Retention deleted 1 jobs and 0 page views", logs.getvalue())
+        self.assertRegex(logs.getvalue(), r"undid [1-9][0-9]* job batches")
+        self.assertIn("vanshb03:summer", self.remaining())
+        self.assertNotIn("ashby:safe", self.remaining())
+        self.assertEqual(self.rebuilt_feed(), before)
+
+    def test_rollback_keeps_missing_timers_snapshot_and_change_log(self):
+        self.ambiguous_jobright()
+        self.job("ashby:published", company="Other", seen=datetime.now(timezone.utc))
+        db.refresh_feed_snapshot()
+        with db.connect() as conn:
+            conn.execute("""insert into public.state_docs (name, kind, value)
+                            values ('missing-feed:vanshb03', 'value',
+                                    '{"missing":{"vanshb03:summer":123,"vanshb03:keep":456}}')""")
+            conn.execute("update public.jobs set title = 'Updated title' where id = 'ashby:published'")
+        queries = (
+            "select * from public.jobs order by id",
+            "select * from public.state_docs order by name",
+            "select * from public.feed_jobs order by id",
+            "select * from public.feed_change_state",
+            "select * from public.feed_change_rows order by id",
+        )
+        with db.connect() as conn:
+            before = [conn.execute(query).fetchall() for query in queries]
+        self.assertTrue(before[-1])
+        self.assertEqual(self.delete_batch(NOW), 0)
+        with db.connect() as conn:
+            self.assertEqual([conn.execute(query).fetchall() for query in queries], before)
+
+    def test_seeded_mixes_preserve_every_feed_column(self):
+        rng = Random(50327)
+        sources = ("greenhouse", "ashby", "vanshb03", "jobright", "simplify")
+        titles = ("Cyber Security Intern", "Cybersecurity Internship",
+                  "Intern, Cyber Security", "Cyber Security Internship")
+        seasons = ([], [], ["Spring 2027"], ["Summer 2027"])
+        deleted = 0
+        with db.connect() as conn:
+            conn.autocommit = True
+            for case in range(200):
+                with self.subTest(case=case):
+                    conn.execute("delete from public.jobs")
+                    jobs = []
+                    for n in range(8):
+                        source = rng.choice(sources)
+                        job_id = f"{source}:{n}"
+                        identity = f"role:{rng.randrange(6)}"
+                        age = rng.randint(31, 65)
+                        seen = NOW - timedelta(days=age)
+                        closed = None if n == 0 else rng.choice(
+                            (None, OLD, NOW - timedelta(days=20), seen))
+                        host = "go.vansh.nyc" if source == "vanshb03" else "example.test"
+                        jobs.append((job_id, identity, source, rng.choice(("DoorDash", "DoorDash Inc.")),
+                                     rng.choice(titles), "Seattle, WA", f"https://{host}/{n}",
+                                     rng.choice(seasons), seen, seen, closed))
+                    jobs.append(("lever:obsolete", "obsolete", "lever", "Other", "Data Intern", "Remote",
+                                 "https://example.test/obsolete", [], OLD, OLD, OLD))
+                    with conn.cursor() as cur:
+                        cur.executemany("""insert into public.jobs
+                            (id, identity, source, company, title, location, url, terms, first_seen, last_seen, closed_at)
+                            values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", jobs)
+                    conn.execute("refresh materialized view public.feed_jobs_snapshot")
+                    before = conn.execute("select * from public.feed_jobs order by id").fetchall()
+                    result = cleanup._delete_job_batch(conn, NOW, 3, 5_000)
+                    self.assertIsNotNone(result)
+                    deleted += result.deleted if result else 0
+                    conn.execute("refresh materialized view public.feed_jobs_snapshot")
+                    self.assertEqual(conn.execute("select * from public.feed_jobs order by id").fetchall(), before)
+        self.assertGreater(deleted, 0)
 
     def test_closed_cutoff_and_reopen_after_preview(self):
         self.job("ashby:reopens", closed=OLD)
@@ -150,7 +283,7 @@ class CleanupDatabaseTests(unittest.TestCase):
     def test_daily_off_batches_page_view_cutoff_and_lock(self):
         for n in range(5):
             self.job(f"ashby:{n}", closed=OLD)
-        cutoff = datetime(2025, 12, 15, 12, tzinfo=timezone.utc)
+        cutoff = datetime(2025, 12, 15, 9, tzinfo=timezone.utc)
         with db.connect() as conn:
             for offset in (-2, -1, 0, 1):
                 conn.execute("insert into public.page_views (at,path,visitor,session) values (%s,'/','v','s')",
@@ -175,8 +308,24 @@ class CleanupDatabaseTests(unittest.TestCase):
             conn.execute("insert into public.extra_reference values ('ashby:blocked')")
         self.assertIsNone(self.delete_batch(NOW))
         self.job("ashby:next-batch", closed=OLD)
-        self.assertTrue(cleanup.run_daily(NOW, delete_jobs=True, batch_size=1))
+        self.assertTrue(cleanup.run_daily(NOW.replace(hour=11, minute=59), delete_jobs=True, batch_size=1))
         self.assertEqual(self.remaining(), {"ashby:save-later", "ashby:blocked"})
+
+    def test_save_after_staging_is_seen_before_delete(self):
+        self.job("ashby:save-during-check", closed=OLD)
+        original_count = cleanup._scalar_count
+
+        def save_after_count(conn, query):
+            count = original_count(conn, query)
+            if query == "select count(*) from pg_temp.retention_job_batch":
+                with db.connect() as saving:
+                    saving.execute("""insert into public.user_jobs (user_id, job_id, status)
+                                      values (%s, 'ashby:save-during-check', 'applied')""", (USER,))
+            return count
+
+        with patch("cleanup._scalar_count", side_effect=save_after_count):
+            self.assertEqual(self.delete_batch(NOW), 0)
+        self.assertEqual(self.remaining(), {"ashby:save-during-check"})
 
     def test_deleted_rows_leave_laptop_candidates_and_clear_timers(self):
         now = datetime.now(timezone.utc)

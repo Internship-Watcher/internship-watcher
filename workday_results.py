@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, cast, overload
 from urllib.parse import unquote, urlsplit
 
-from job_feeds import INVALID_DB_TEXT
+from job_feeds import INVALID_DB_TEXT, valid_posting_id
 from compressed_json import compress_json, decompress_json, require_storable_text
 
 MAX_RESULTS_BYTES = 7 * 1024 * 1024
@@ -16,8 +16,20 @@ CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
 MAX_FIELD_CHARS = 500
 MAX_DETAIL_CHECKS = 50
 MAX_JOBRIGHT_CHECKS = 40
+MAX_LINK_CHECKS = 10
+MAX_LINK_URL_CHARS = 2500
 JOBRIGHT_ID = re.compile(r'jobright:[0-9a-f]+')
 FETCHED_AT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|\+00:00)')
+WORKDAY_JOB_LINK = re.compile(
+    r'https://(?ai:([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.(wd[0-9]{1,61})\.myworkdayjobs\.com)'
+    r'/(?:[a-zA-Z]{2,3}-[a-zA-Z]{2}/)?([a-zA-Z0-9_-]+)(/job/[^\x00-\x20\x7f]+)'
+)
+
+
+def valid_link_check_id(job_id):
+    prefix = 'vanshb03:'
+    return (isinstance(job_id, str) and job_id.startswith(prefix)
+            and valid_posting_id(job_id[len(prefix):]))
 
 
 def detail_path(board, job_id):
@@ -33,6 +45,23 @@ def detail_path(board, job_id):
             or decoded.count('/') != path.count('/')):
         raise ValueError('Invalid check path')
     return path
+
+
+def workday_link_target(url) -> tuple[str, str] | None:
+    """Turn a public posting URL into the board and ID that probe_job accepts."""
+    if (not isinstance(url, str) or len(url) > MAX_LINK_URL_CHARS or INVALID_DB_TEXT.search(url)
+            or not (match := WORKDAY_JOB_LINK.fullmatch(url))):
+        return None
+    tenant, host, site, path = match.groups()
+    if '//' in path or path.endswith('/') or re.search(r'[\x00-\x1f\x7f]', unquote(path)):
+        return None
+    board = f'{tenant.lower()}/{site}/{host.lower()}'
+    job_id = f'workday:{board}:{path}'
+    try:
+        detail_path(board, job_id)
+    except ValueError:
+        return None
+    return board, job_id
 
 
 class StaleResultsError(ValueError):
@@ -78,7 +107,7 @@ def valid_job(job, board):
 def validate_results(data, boards):
     required = {'schema', 'fetched_at', 'boards'}
     if (not isinstance(data, dict) or not required <= set(data)
-            or set(data) - required - {'jobright_checks'}
+            or set(data) - required - {'jobright_checks', 'link_checks'}
             or type(data['schema']) is not int or data['schema'] != 1):
         raise ValueError('Invalid results envelope')
     jobright_checks = data.get('jobright_checks', {})
@@ -87,6 +116,12 @@ def validate_results(data, boards):
                    or status not in ('removed', 'live', 'unknown')
                    for job_id, status in jobright_checks.items())):
         raise ValueError('Invalid Jobright checks')
+    link_checks = data.get('link_checks', {})
+    if (not isinstance(link_checks, dict) or len(link_checks) > MAX_LINK_CHECKS
+            or any(not valid_link_check_id(job_id) or not isinstance(check, dict)
+                   or set(check) != {'url', 'status'} or check['status'] not in ('removed', 'live', 'unknown')
+                   or workday_link_target(check['url']) is None for job_id, check in link_checks.items())):
+        raise ValueError('Invalid Workday link checks')
     timestamp = parse_fetched_at(data['fetched_at'])
     if not isinstance(data['boards'], dict):
         raise ValueError('Invalid boards')
@@ -260,3 +295,13 @@ def read_jobright_check_candidates_db(url, checked, removed_ids=()):
         print(f'Jobright detail checks unknown: {type(exc).__name__}')
         return None
     return [job_id for (job_id,) in retries + rows]
+
+
+def read_link_check_candidates_db(url, cursor, removed_ids):
+    """Read still-open removals and a bounded circular slice of new candidates."""
+    with _connect(url) as conn:
+        return conn.execute(
+            """select id, url from public.workday_link_candidates
+               order by (id = any(%s::text[])) desc, (id <= %s), id limit %s""",
+            (list(removed_ids), cursor, MAX_LINK_CHECKS + len(removed_ids)),
+        ).fetchall()

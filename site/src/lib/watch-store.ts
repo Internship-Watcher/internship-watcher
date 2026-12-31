@@ -43,7 +43,18 @@ export function writeWatch(account: string | null, watch: Watch | null) {
 /** Removes everything this browser holds about one account's watch. */
 export function clearWatch(account: string) {
   writeWatch(account, null);
-  try { localStorage.removeItem(watchKey(account) + ":polled"); } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(watchKey(account) + ":polled");
+    localStorage.removeItem(watchKey(account) + ":companies");
+  } catch { /* ignore */ }
+}
+
+export function companyRevision(account: string) {
+  try { return localStorage.getItem(watchKey(account) + ":companies") ?? ""; } catch { return ""; }
+}
+
+export function markCompanyChange(account: string) {
+  try { localStorage.setItem(watchKey(account) + ":companies", crypto.randomUUID()); } catch { /* Storage is optional. */ }
 }
 
 /** Notifies on changes from this tab (custom event) and other tabs (storage event). */

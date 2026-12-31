@@ -39,10 +39,16 @@ def check(company, options=None):
             return name, ats, board, len(found), None
         except (ValueError, KeyError, TypeError) as exc:
             return name, ats, board, -1, type(exc).__name__
-    if ats == "smartrecruiters":
-        from watcher import SOURCE_HEALTH, fetch_smartrecruiters
-        jobs = fetch_smartrecruiters(board)
-        health = SOURCE_HEALTH[board_url(ats, board)]
+    if ats in ("smartrecruiters", "oracle"):
+        from watcher import ATS_FETCHERS, SOURCE_HEALTH
+        try:
+            url = board_url(ats, board)
+        except ValueError as exc:
+            return name, ats, board, -1, str(exc)
+        jobs = ATS_FETCHERS[ats](board)
+        health = SOURCE_HEALTH[url]
+        if ats == "oracle" and health["ok"] and health["truncated"]:
+            return name, ats, board, -1, "Incomplete Oracle keyword searches"
         return name, ats, board, len(jobs) if health["ok"] else -1, health.get("error")
     try:
         response = requests.get(board_url(ats, board), headers=HEADERS, timeout=15)

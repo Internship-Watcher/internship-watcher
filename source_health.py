@@ -10,7 +10,7 @@ BROAD_OUTAGE_FRACTION = 0.10  # stale share of sources that counts as an outage
 # closure sweep or upsert drops the count within one run. The Worker's thresholds
 # live in DATA_LIMITS in internship-pinger/worker.js.
 OPEN_JOBS_BASELINE_SECONDS = 24 * 3600
-JOB_SOURCE_GROUPS = ("greenhouse", "ashby", "lever", "smartrecruiters", "workday",
+JOB_SOURCE_GROUPS = ("greenhouse", "ashby", "lever", "smartrecruiters", "oracle", "workday",
                      "simplify", "vanshb03", "jobright")
 
 

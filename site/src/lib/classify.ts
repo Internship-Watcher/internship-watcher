@@ -75,8 +75,16 @@ export function ageLabel(firstSeen: string | number, now: number) {
 const TIME_GROUPS = ["Last hour", "Earlier today", "Yesterday", "This week", "Older"] as const;
 export type TimeGroup = (typeof TIME_GROUPS)[number];
 
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function dayNumber(time: number, timeZone: string) {
-  const [year, month, day] = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(time).split("-").map(Number);
+  let formatter = dateFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    if (dateFormatters.size >= 64) dateFormatters.clear();
+    dateFormatters.set(timeZone, formatter);
+  }
+  const [year, month, day] = formatter.format(time).split("-").map(Number);
   return Date.UTC(year, month - 1, day) / DAY;
 }
 
