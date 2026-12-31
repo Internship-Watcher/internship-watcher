@@ -14,6 +14,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Added
 
+- Site: a Research tab lists 30 summer 2027 research programs for undergraduates, soonest deadline first, with pay, eligibility and dates.
 - Site: `robots.txt` asks search engines to skip filter links and account pages, and asks a few heavy crawlers to stay away, so crawlers don't use up the hosting plan.
 - Site: links no longer load other pages in the background before you open them.
 - Site: a starting server gets the day's job list from the CDN instead of Vercel's metered cache.
