@@ -160,14 +160,31 @@ export async function removeDevice(db: AlertDb, env: PushEnv, userId: string, de
 /** Stops alerts on this browser. Never throws, so signing out can't be blocked by it. */
 export async function forgetThisDevice(db: AlertDb, env: PushEnv, userId: string) {
   const forget = async () => {
+    const saved = marker(env);
+    if (saved && saved.userId !== userId) return;
     env.storage.removeItem(MARKER);
-    const subscription = await (await env.registration(false))?.pushManager.getSubscription();
-    if (!subscription) return;
-    const hash = await endpointHash(subscription.endpoint);
-    // First, because it works offline: the push service then rejects anything still sent here.
-    await subscription.unsubscribe().catch(() => {});
-    const device = (await savedDevices(db, userId)).find(item => item.endpointHash === hash);
-    if (device) await call(db, "remove_alert_device", { p_user: userId, p_id: device.id });
+
+    const unsubscribe = async () => {
+      const subscription = await (await env.registration(false))?.pushManager.getSubscription();
+      if (!subscription || marker(env)) return null;
+      await subscription.unsubscribe().catch(() => {});
+      return endpointHash(subscription.endpoint);
+    };
+    let devices: Promise<AlertDevice[]> | undefined;
+    const remove = async (hash: string | null) => {
+      if (!hash) return;
+      const device = (await (devices ??= savedDevices(db, userId))).find(item => item.endpointHash === hash);
+      if (device) await call(db, "remove_alert_device", { p_user: userId, p_id: device.id, p_endpoint_hash: hash });
+    };
+
+    if (saved) {
+      await Promise.allSettled([
+        remove(saved.endpointHash),
+        unsubscribe().then(hash => hash === saved.endpointHash ? undefined : remove(hash)),
+      ]);
+    } else {
+      await remove(await unsubscribe());
+    }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([

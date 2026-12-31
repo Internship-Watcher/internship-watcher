@@ -78,7 +78,7 @@ test("signing out unsubscribes this browser and removes only this device", async
   await forgetThisDevice(db, env, "user-1");
   assert.equal(current(), null);
   assert.deepEqual(calls.filter(call => call[0] !== "unsubscribe"),
-    [["get_alert_settings", { p_user: "user-1" }], ["remove_alert_device", { p_user: "user-1", p_id: "mine" }]]);
+    [["get_alert_settings", { p_user: "user-1" }], ["remove_alert_device", { p_user: "user-1", p_id: "mine", p_endpoint_hash: hash }]]);
 });
 
 test("this browser is still unsubscribed when the database cannot be reached", async () => {
@@ -144,4 +144,14 @@ test("a stale settings page cannot unsubscribe another account or a different li
   own.store.set("intrn:push:v1", JSON.stringify({ userId: "old-user", endpointHash: hash }));
   assert.equal(await removeDevice(own.db, own.env, "old-user", device), true);
   assert.deepEqual(own.calls.map(call => call[0]), ["remove_alert_device", "unsubscribe"]);
+});
+
+test("sign-out removes the marked device even without a live subscription", async () => {
+  const hash = await endpointHash(ENDPOINT);
+  const { env, db, calls, store } = fakes({ devices: [{ id: "mine", endpointHash: hash }, { id: "other", endpointHash: "0" }] });
+  store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: hash }));
+  await forgetThisDevice(db, env, "user-1");
+  assert.deepEqual(calls, [["get_alert_settings", { p_user: "user-1" }],
+    ["remove_alert_device", { p_user: "user-1", p_id: "mine", p_endpoint_hash: hash }]]);
+  assert.equal(store.size, 0);
 });

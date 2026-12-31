@@ -58,3 +58,11 @@ test("credits carry the notices the MIT-licensed lists require", () => {
     "The above copyright notice and this permission notice shall be included", "THE SOFTWARE IS PROVIDED \"AS IS\""]) assert.ok(page.includes(notice), notice);
   for (const list of ["SimplifyJobs", "Jobright", "USAJOBS"]) assert.ok(page.includes(list), list);
 });
+
+test("Privacy ties saved-search cleanup to confirmed account deletion", () => {
+  assert.match(flat(pages.privacy()), /once (?:account |the )?deletion is confirmed/i);
+});
+
+test("Privacy explains where to remove a phone if sign-out cleanup cannot finish", () => {
+  assert.match(flat(pages.privacy()), /if .*can’t finish.*remove .*phone.*Settings/i);
+});

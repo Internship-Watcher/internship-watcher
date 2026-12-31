@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createPageClient, getPageViewer } from "@/lib/supabase/server";
 import { sessionUnavailable } from "@/lib/supabase/viewer";
+import { PrivateViewer } from "@/components/private-viewer";
 import { SessionError } from "@/components/session-error";
 import { SettingsPage } from "@/components/settings/settings-page";
 import { uniqueCompanies } from "@/lib/companies";
@@ -33,18 +34,24 @@ async function loadKnownCompanies() {
   }
 }
 
-export default async function Settings() {
+export default async function Settings({ searchParams }: {
+  searchParams: Promise<{ discord?: string | string[] }>;
+}) {
   const [supabase, { viewer: user, error }] = await Promise.all([createPageClient(), getPageViewer()]);
   if (sessionUnavailable(error)) return <div className="container page"><SessionError href="/settings" /></div>;
   if (!user) redirect("/login?next=%2Fsettings");
   const [hiddenRoles, knownCompanies] = await Promise.all([loadHiddenRoles(supabase, user.id), loadKnownCompanies()]);
+  const { discord } = await searchParams;
   return (
-    <SettingsPage
-      userId={user.id}
-      email={user.email}
-      hiddenRoles={hiddenRoles}
-      knownCompanies={knownCompanies}
-      discordReady={Boolean(process.env.DISCORD_APP_PUBLIC_KEY)}
-    />
+    <PrivateViewer key={user.id} userId={user.id}>
+      <SettingsPage
+        userId={user.id}
+        email={user.email}
+        hiddenRoles={hiddenRoles}
+        knownCompanies={knownCompanies}
+        discordReady={Boolean(process.env.DISCORD_APP_PUBLIC_KEY)}
+        discordLinkResult={discord === "cancelled" || discord === "failed" ? discord : undefined}
+      />
+    </PrivateViewer>
   );
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "@/components/app-link";
 import { clearAccountBrowserData, deleteFailureMessage } from "@/lib/account-delete-client";
 import { browserPush, forgetThisDevice, type AlertDb } from "@/lib/push";
+import { leaveForFeed } from "@/lib/sign-out";
 import { createClient } from "@/lib/supabase/client";
 
 type DeleteAccountProps = {
@@ -48,15 +49,16 @@ export function DeleteAccount({ userId, pauseSaves }: DeleteAccountProps) {
       setDeleting(false);
       return;
     }
-    clearAccountBrowserData(userId);
-    // The saved phones went with the account; this stops the browser's own subscription.
-    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
-    try {
-      await createClient().auth.signOut({ scope: "local" });
-    } catch {
-      // The account is gone; the server already cleared the session cookies.
-    }
-    window.location.assign("/");
+    await leaveForFeed(userId, async () => {
+      clearAccountBrowserData(userId);
+      // The saved phones went with the account; this stops the browser's own subscription.
+      await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
+      try {
+        await createClient().auth.signOut({ scope: "local" });
+      } catch {
+        // The account is gone; the server already cleared the session cookies.
+      }
+    });
   }
 
   return (

@@ -66,6 +66,14 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Fixed
 
+- Tracker and Settings hide your data as soon as you sign out or switch accounts in another tab.
+- Sign out affects only this browser, and never signs out a different account from an old tab.
+- Settings: an edit made just before leaving or signing out is saved, and two open tabs no longer undo each other's changes.
+- Removing a company or unhiding a role no longer says it worked when the account had changed.
+- If the sign-in service stalls, the page offers a retry after about five seconds instead of hanging.
+- The Tracker shows new roles and correct counts when it reloads.
+- Cancelled or failed Discord linking shows a message in Settings.
+- Signing out removes this phone's alerts even if the browser had already dropped its subscription. Privacy says what to do if that can't finish.
 - Research tab: SIParCS closes at 5 PM MT, not 11:59 PM. Five programs now link to the page that shows their deadline.
 - The laptop checks missing Jobright jobs more slowly (20 a run, three seconds apart) and waits longer each time Jobright shows its security check, which had stopped dead Jobright jobs from closing.
 - A dead Workday link no longer keeps a vanshb03 job closed for 14 days after the list corrects the link or `workday_link_checks` is turned off.

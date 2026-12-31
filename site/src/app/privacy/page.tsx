@@ -20,7 +20,7 @@ export default function Privacy() {
         <li>Companies you add.</li>
         <li>Roles you save or hide.</li>
         <li>If you set up alerts: whether each kind is on, how often, your quiet hours and time zone, your Discord user ID for Discord alerts, and a record of which roles you were already told about, kept for about 35 days.</li>
-        <li>For phone alerts: the address and keys your browser gives us to reach that phone, and a short name such as “iPhone”. Removing the phone or signing out on it deletes them.</li>
+        <li>For phone alerts: the address and keys your browser gives us to reach that phone, and a short name such as “iPhone”. Removing the phone deletes them. Signing out also tries to remove the phone. If it can’t finish, you can remove the phone in Settings.</li>
         <li>In the tracker: status, notes, applied and follow-up dates, when each role was saved and changed, and the history of status changes.</li>
       </ul>
       <p>If you can also sign in with Google, you can <Link href="/settings">disconnect Discord in Settings</Link> to remove that ID from your profile. Other details Discord sent at sign-in may stay until you delete your account.</p>
@@ -33,7 +33,7 @@ export default function Privacy() {
         <li><code>intrn_lv</code> and <code>intrn_lv_s</code> mark what’s new in the internship feed. <code>intrn_lv_new</code> and <code>intrn_lv_new_s</code> do the same for New grad. The last visit is kept for a year and the session baseline for 30 minutes.</li>
         <li><code>intrn_tz</code>: your time zone, to group listings by your day, kept for a year.</li>
         <li><code>intrn:push:v1</code> in local storage: which phone alert setup belongs to this browser. Signing out removes it.</li>
-        <li><code>intrn:watch:v1:…</code> in local storage: a search you chose to watch, the roles it has matched and when it last checked. Stop watching to remove the search and its matches. Deleting your account removes the one saved for your account in that browser.</li>
+        <li><code>intrn:watch:v1:…</code> in local storage: a search you chose to watch, the roles it has matched and when it last checked. Stop watching to remove the search and its matches. We remove the search and its matches saved for your account in that browser once deletion is confirmed.</li>
       </ul>
       <p>There are no advertising or third-party tracking cookies.</p>
 
