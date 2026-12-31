@@ -54,7 +54,7 @@ export type Summary = Partial<Record<Outcome, number>> & {
 
 export interface Database {
   alert_tick_begin(worker: string): Promise<{ sendsEnabled: boolean; maxSends: number; allowlist: string[] | null }>;
-  alert_claim(worker: string, limit: number): Promise<{ jobs: Job[]; claims: Claim[] }>;
+  alert_claim(worker: string, limit: number): Promise<{ jobs: Job[]; claims: Claim[]; due: number }>;
   alert_create_batch(worker: string, user: string, channel: Channel, kind: Kind, identities: string[], through: string,
     deliveries: Target[]): Promise<Prepared[]>;
   alert_begin_send(worker: string, delivery: DeliveryId, checkOnly?: boolean, endpoint?: string): Promise<boolean>;

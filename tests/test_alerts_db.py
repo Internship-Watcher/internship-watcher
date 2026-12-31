@@ -335,7 +335,7 @@ class AlertsDatabaseTests(unittest.TestCase):
         self.activate()
         self.job("aged", suppressed=True)
         self.job("burst", suppressed=True)
-        self.assertEqual(self.claim(), {"jobs": [], "claims": []})
+        self.assertEqual(self.claim(), {"jobs": [], "claims": [], "due": 1})
         self.assertEqual(self.conn.execute("""
             select cursor_at > (select max(first_seen) from public.jobs) from public.alert_settings
         """).fetchone(), (True,))
@@ -620,6 +620,11 @@ class AlertsDatabaseTests(unittest.TestCase):
             self.assertIn("Robotics Intern", json.dumps(message))
         self.make_due()
         self.assertEqual(self.tick()["requests"], [])
+
+    def test_a_claim_counts_people_with_nothing_new(self):
+        self.activate()
+        self.assertEqual(self.claim(), {"jobs": [], "claims": [], "due": 1})
+        self.assertEqual(self.claim(), {"jobs": [], "claims": [], "due": 0})
 
     def test_a_job_that_changed_mid_run_waits_for_the_next_run(self):
         self.activate()
