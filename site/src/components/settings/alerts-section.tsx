@@ -6,7 +6,7 @@ import { InlineConfirm } from "@/components/shared/inline-confirm";
 import { alertFilterProblem, type AlertPrefs } from "@/lib/alert-match";
 import { alertRequests, type Saved } from "@/lib/alert-requests";
 import {
-  alertErrorMessage, defaultChannel, describeSchedule, describeWhat, hourLabel, parseAlertSettings, pausedNotice, perDayText,
+  alertErrorMessage, defaultChannel, describeSchedule, describeWhat, DISCORD_INVITE, hourLabel, parseAlertSettings, pausedNotice, perDayText,
   type AlertChannel, type AlertDevice, type AlertFrequency, type AlertScope, type AlertSettings, type ChannelSettings,
 } from "@/lib/alerts";
 import {
@@ -258,6 +258,13 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
           </div>
         )}
         {blocker && <p className="st-note muted">{blocker}</p>}
+
+        {channel === "discord" && ready && (
+          <p className="st-note muted">
+            Discord only delivers these if you’re in the{" "}
+            <a className="st-link" href={DISCORD_INVITE} target="_blank" rel="noopener noreferrer">INTRN server</a>.
+          </p>
+        )}
 
         {paused && (
           <div className="st-alert-paused">

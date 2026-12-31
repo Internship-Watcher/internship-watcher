@@ -14,6 +14,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Added
 
+- Settings links to the INTRN Discord server, which people must join to get Discord alerts.
 - Optional new grad collection from SimplifyJobs, vanshb03, and existing Greenhouse, Lever and Ashby responses. New grad listings have a 14-day intake window and their own feed marker and closure state. The feature defaults to off, and job alerts stay internship-only.
 - Site: a Research tab lists 30 summer 2027 research programs for undergraduates, soonest deadline first, with pay, eligibility and dates.
 - Site: `robots.txt` asks search engines to skip filter links and account pages, and asks a few heavy crawlers to stay away, so crawlers don't use up the hosting plan.
@@ -64,6 +65,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Fixed
 
+- Research tab: SIParCS closes at 5 PM MT, not 11:59 PM. Five programs now link to the page that shows their deadline.
 - The laptop checks missing Jobright jobs more slowly (20 a run, three seconds apart) and waits longer each time Jobright shows its security check, which had stopped dead Jobright jobs from closing.
 - A dead Workday link no longer keeps a vanshb03 job closed for 14 days after the list corrects the link or `workday_link_checks` is turned off.
 - More jobs outside the US are dropped when only the city is listed, such as Abu Dhabi, São Paulo, Baku and Toulouse. "Business Developer" and "Visual Display" internships no longer pass as technical.
