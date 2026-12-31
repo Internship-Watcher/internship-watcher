@@ -12,6 +12,7 @@ import { lateWatchFrom, lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
 import { roleId } from "@/lib/feed-groups";
 import { identityFilters } from "@/lib/feed-tracking";
 import { cleanListing } from "@/lib/listing-text";
+import { readPublicationHeads } from "@/lib/publication-heads";
 import { parseWatchGeneration, watchGeneration } from "@/lib/watch-gate";
 import { isLegacyWatchId, WATCH_ID_BATCH_SIZE, type WatchHit } from "@/lib/watch-state";
 
@@ -59,7 +60,8 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * Lightweight poll for the saved search watch: GET /api/feed/watch?<feed filters>[&since=<unix ms>].
+ * Lightweight poll for the saved search watch: GET /api/feed/watch?<feed filters>[&since=<unix ms>][&known=<version>].
+ * Returns 204 without searching while the published version is still `known`.
  * Returns only id, company, title and firstSeen for matches first seen after `since`, oldest first, with an optional (firstSeen, id) cursor.
  * Reuses the shared public snapshot and in-memory filtering; never touches tracker rows.
  */
@@ -93,9 +95,10 @@ export async function GET(request: NextRequest) {
     }
   }
   const signals = Boolean(filters.pay || filters.sponsor);
-  const expected = parseWatchGeneration(params.get("generation"));
-  const [version, snapshotVersion, signalVersion] = expected?.split(":").map(Number) ?? [];
-  const minimum = expected ? { snapshot: snapshotVersion, signals: signalVersion } : undefined;
+  const known = parseWatchGeneration(params.get("known"));
+  // Without a published version, search what this server has.
+  const [head, posting] = await readPublicationHeads(now).catch(() => [null, null] as const);
+  if (known && known === watchGeneration(head?.version, posting)) return new Response(null, { status: 204, headers });
   const viewer = params.get("viewer");
   try {
     // Identity is only needed for the personal top-company list.
@@ -109,9 +112,9 @@ export async function GET(request: NextRequest) {
       if (user) personal = await userCompanies(db, user.id);
     }
     const [snapshot, status] = await Promise.all([
-      publicFeed(version),
+      publicFeed(head?.version),
       // Closed-listing data is a nicety without posting filters; with them, missing data must fail.
-      signals ? readFeedIndex(now, minimum) : readFeedIndex(now, minimum).catch(() => null),
+      signals ? readFeedIndex(now, posting ?? undefined) : readFeedIndex(now, posting ?? undefined).catch(() => null),
     ]);
     const feedIndex = status && reopenSeen(status, snapshot.jobs);
     // Without the posting index nothing can be judged; 503 keeps the client from recording a check.

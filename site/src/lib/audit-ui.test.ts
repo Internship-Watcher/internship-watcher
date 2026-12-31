@@ -11,6 +11,7 @@ const feedModule = moduleUrl("export const data = { jobs: [] }; export const pub
 const indexModule = moduleUrl(
   "export const state = { index: null }; export const readFeedIndex = async () => ({ index: state.index, closed: [] });",
 );
+const headsModule = moduleUrl("export const heads = { value: [null, null] }; export const readPublicationHeads = async () => heads.value;");
 const serverModule = moduleUrl(`export const viewer = { user: null };
   export const createClient = async () => ({ auth: { getUser: async () => ({ data: { user: viewer.user } }) },
     rpc: async name => ({ data: null, error: { message: "unexpected " + name } }) });
@@ -22,13 +23,14 @@ const hooks = testHooks({
     export const redirect = to => { throw new Error("redirect " + to); };
     export const notFound = () => { throw new Error("not found"); };`),
   "@/lib/public-feed": feedModule, "@/lib/posting-index": indexModule,
-  "@/lib/supabase/server": serverModule,
+  "@/lib/supabase/server": serverModule, "@/lib/publication-heads": headsModule,
 });
 const { SearchWatch } = await import("../components/feed/search-watch.tsx");
 const { GET } = await import("../app/api/feed/watch/route.ts");
 const { effects } = await import(reactStub) as { effects: (() => unknown)[] };
 const { data: snapshot } = await import(feedModule) as { data: { jobs: unknown[] } };
 const { state } = await import(indexModule) as { state: { index: unknown } };
+const { heads } = await import(headsModule) as { heads: { value: unknown[] } };
 const { viewer } = await import(serverModule) as { viewer: { user: object | null } };
 hooks.deregister();
 
@@ -126,8 +128,9 @@ test("#14 a pay watch drains every late match before moving past the newer index
   }
 });
 
-test("returning to a hidden watch tab immediately checks the marker and skips an unchanged search", async t => {
+test("returning to a hidden watch tab checks at once, and an unchanged check is one request", async t => {
   save({ ...startWatch("/", Date.now() - 300_000, [], false, false), generation: "1:2:3" });
+  const before = store.get(KEY);
   let visibilityChanged: (() => void) | undefined;
   let queued: (() => void) | undefined;
   let delay = -1;
@@ -135,10 +138,10 @@ test("returning to a hidden watch tab immediately checks the marker and skips an
   t.after(() => { Reflect.deleteProperty(document, "hidden"); });
   t.mock.method(document, "addEventListener", (_name: string, callback: () => void) => { visibilityChanged = callback; });
   t.mock.method(window, "setTimeout", (callback: () => void, ms: number) => { queued = callback; delay = ms; return 1; });
-  const fetch = t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
-    assert.equal(url, "/api/feed/generation");
-    assert.equal(init?.credentials, "omit");
-    return new Response("1:2:3");
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.match(url, /^\/api\/feed\/watch\?/);
+    assert.equal(new URLSearchParams(url.split("?")[1]).get("known"), "1:2:3");
+    return new Response(null, { status: 204 });
   });
   const { mounted } = render(DEFAULT_FILTERS, true);
   const cleanup = mounted[1]() as () => void;
@@ -152,7 +155,38 @@ test("returning to a hidden watch tab immediately checks the marker and skips an
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(delay, 480_000);
+  assert.equal(store.get(KEY), before);
   cleanup();
+});
+
+test("a check that finds new jobs is also one request", async t => {
+  const since = Date.now() - 15_000;
+  save({ ...startWatch("/", since, [], false, false), generation: "1:2:3" });
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ since, generation: "2:2:3",
+    hits: [{ id: "new", firstSeen: new Date(since + 1000).toISOString(), company: "Acme", title: "Intern" }] }));
+  const cleanup = render(DEFAULT_FILTERS, false).mounted[1]() as () => void;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(stored().seen, ["new"]);
+  assert.equal(stored().generation, "2:2:3");
+  cleanup();
+});
+
+test("the watch route skips the search only while nothing newer is published", async () => {
+  snapshot.jobs = [];
+  const watch = (query: string) => GET(new Request("https://example.test/api/feed/watch?" + query) as NextRequest);
+  heads.value = [{ version: 27, updatedAt: 1 }, { published: 1, fullPublished: 1, snapshot: 2, signals: 3 }];
+  try {
+    const same = await watch("known=27:2:3");
+    assert.equal(same.status, 204);
+    assert.equal(same.headers.get("cache-control"), "private, no-store");
+    for (const query of ["known=26:2:3", "known=27:2:2", "known=junk", ""]) assert.equal((await watch(query)).status, 200, query);
+    assert.equal((await watch("known=27:2:3&since=bad")).status, 400);
+    heads.value = [null, null];
+    assert.equal((await watch("known=27:2:3")).status, 200, "an unknown version always searches");
+  } finally {
+    heads.value = [null, null];
+  }
 });
 
 test("a watch page in flight cannot save its cursor after the account changes in another tab", async t => {
@@ -161,7 +195,7 @@ test("a watch page in flight cannot save its cursor after the account changes in
   save(startWatch("/", since, [], false, false));
   let watchResponse: ((response: Response) => void) | undefined;
   t.mock.method(globalThis, "fetch", async (url: string) => {
-    if (url === "/api/feed/generation") return new Response("1:2:3");
+    assert.match(url, /^\/api\/feed\/watch\?/);
     return new Promise<Response>(resolve => { watchResponse = resolve; });
   });
   effects.length = 0;

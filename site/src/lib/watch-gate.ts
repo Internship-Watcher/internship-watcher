@@ -7,8 +7,9 @@ export function watchPollDelay(hidden: boolean, justShown: boolean) {
   return justShown ? 0 : hidden ? WATCH_HIDDEN_MS : WATCH_ACTIVE_MS;
 }
 
-export function watchNeedsCheck(checked: string | undefined, current: string | null, until = Infinity, now = Date.now()) {
-  return !current || checked !== current || now >= until;
+/** The version a check can skip if it is still current, or null when the search must run anyway. */
+export function knownGeneration(checked: string | undefined, until = Infinity, now = Date.now()) {
+  return checked && now < until ? checked : null;
 }
 
 export function matchedWatchGeneration(pages: (string | null)[], more: boolean) {

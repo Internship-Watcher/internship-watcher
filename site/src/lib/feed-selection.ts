@@ -20,28 +20,29 @@ export type FeedSelection = {
 const BOTH_LEVELS: ("bs" | "grad")[] = ["bs", "grad"];
 type PreparedJob = ReturnType<typeof buildPreparedJob>;
 const preparedJobs = new WeakMap<Candidate, PreparedJob>();
-const preparedFeeds = new WeakMap<Candidate[], PreparedJob[]>();
-const roleOpenings = new WeakMap<PreparedJob[], Map<string, PreparedJob[]>>();
+// Roles and companies are numbered once per job list, so a request can count them in arrays instead of
+// looking up text for every job.
+type PreparedFeed = { entries: PreparedJob[]; roles: Int32Array; roleCount: number; companies: Int32Array; companyKeys: string[] };
+const preparedFeeds = new WeakMap<Candidate[], PreparedFeed>();
+const roleOpenings = new WeakMap<PreparedFeed, number[][]>();
 
-function watchCandidates(prepared: PreparedJob[], since: number, companies?: Set<string>) {
-  let openings = roleOpenings.get(prepared);
+/** Positions of every opening of the roles first seen since the watch started. */
+function watchCandidates(feed: PreparedFeed, since: number, companies?: Set<string>) {
+  let openings = roleOpenings.get(feed);
   if (!openings) {
-    openings = new Map();
-    for (const job of prepared) {
-      const existing = openings.get(job.key);
-      if (existing) existing.push(job);
-      else openings.set(job.key, [job]);
-    }
-    roleOpenings.set(prepared, openings);
+    openings = Array.from({ length: feed.roleCount }, () => []);
+    for (let i = 0; i < feed.entries.length; i++) openings[feed.roles[i]].push(i);
+    roleOpenings.set(feed, openings);
   }
-  const selected: PreparedJob[] = [];
-  const roles = new Set<string>();
-  for (const job of prepared) {
-    if (job.firstSeen < since) break;
-    if (roles.has(job.key) || (companies && !companies.has(job.company))) continue;
-    roles.add(job.key);
+  const selected: number[] = [];
+  const roles = new Set<number>();
+  for (let i = 0; i < feed.entries.length; i++) {
+    const entry = feed.entries[i], role = feed.roles[i];
+    if (entry.firstSeen < since) break;
+    if (roles.has(role) || (companies && !companies.has(entry.company))) continue;
+    roles.add(role);
     // Include older openings of a candidate role so its first match still anchors its date.
-    for (const opening of openings.get(job.key)!) selected.push(opening);
+    for (const opening of openings[role]) selected.push(opening);
   }
   return selected;
 }
@@ -67,12 +68,20 @@ function prepareJob(job: Candidate) {
 // The public snapshot calls this once on load. The WeakMap also supports callers
 // with standalone candidate arrays without keeping expired snapshots alive.
 export function prepareFeed(jobs: Candidate[]) {
-  let prepared = preparedFeeds.get(jobs);
-  if (!prepared) {
-    prepared = jobs.map(prepareJob).sort((a, b) =>
-      b.firstSeen - a.firstSeen || (a.job.first_seen < b.job.first_seen ? 1 : a.job.first_seen > b.job.first_seen ? -1 : 0));
-    preparedFeeds.set(jobs, prepared);
-  }
+  const existing = preparedFeeds.get(jobs);
+  if (existing) return existing;
+  const entries = jobs.map(prepareJob).sort((a, b) =>
+    b.firstSeen - a.firstSeen || (a.job.first_seen < b.job.first_seen ? 1 : a.job.first_seen > b.job.first_seen ? -1 : 0));
+  const number = (keys: Map<string, number>, key: string) => {
+    let index = keys.get(key);
+    if (index === undefined) keys.set(key, index = keys.size);
+    return index;
+  };
+  const roleKeys = new Map<string, number>(), companyKeys = new Map<string, number>();
+  const roles = Int32Array.from(entries, entry => number(roleKeys, entry.key));
+  const companies = Int32Array.from(entries, entry => number(companyKeys, entry.company));
+  const prepared = { entries, roles, roleCount: roleKeys.size, companies, companyKeys: [...companyKeys.keys()] };
+  preparedFeeds.set(jobs, prepared);
   return prepared;
 }
 
@@ -117,10 +126,12 @@ export function selectFeed(
   const signalsActive = Boolean(filters.pay || filters.sponsor);
   const recent = filters.posted !== "45d";
 
-  const chosen = new Map<string, RoleGroup | null>();
-  const otherLevel = new Set<string>();
-  const companyRoles = new Set<string>();
-  const companyCounts = new Map<string, number>();
+  const feed = prepareFeed(jobs);
+  const isTop = feed.companyKeys.map(name => top.has(name));
+  const chosen = new Array<RoleGroup | null | undefined>(feed.roleCount);
+  const otherLevel = { bs: new Uint8Array(feed.roleCount), grad: new Uint8Array(feed.roleCount) };
+  const companyRoles = new Uint8Array(feed.roleCount);
+  const rolesByCompany = new Int32Array(feed.companyKeys.length);
   const digestByName = new Map<string, { name: string; count: number }>();
   const selected: RoleGroup[] = [];
   const counts = { bs: 0, grad: 0, newSince: lastVisit ? 0 : null as number | null };
@@ -128,18 +139,18 @@ export function selectFeed(
 
   // Walk oldest first. The first matching opening fixes the role's date and
   // counts, even for short posted windows. Later matches only add openings.
-  const all = prepareFeed(jobs);
-  const prepared = watchSince === undefined ? all : watchCandidates(all, watchSince, filters.top ? top : undefined);
-  for (let i = prepared.length - 1; i >= 0; i--) {
-    const entry = prepared[i];
-    const { job, key, firstSeen, company: jobCompany, location } = entry;
-    if (!(entry.lastSeen >= windowFrom) || closed.has(job.id)) continue;
+  const watched = watchSince === undefined ? null : watchCandidates(feed, watchSince, filters.top ? top : undefined);
+  for (let i = (watched ?? feed.entries).length - 1; i >= 0; i--) {
+    const at = watched ? watched[i] : i;
+    const entry = feed.entries[at], role = feed.roles[at], companyIndex = feed.companies[at];
+    const { job, firstSeen, company: jobCompany, location } = entry;
+    if (!(entry.lastSeen >= windowFrom) || (closed.size && closed.has(job.id))) continue;
     const level = filters.level !== "new" && entry.levels.includes(filters.level) ? filters.level : null;
 
-    if (summarize && level && !companyRoles.has(key)) {
-      companyRoles.add(key);
-      companyCounts.set(jobCompany, (companyCounts.get(jobCompany) ?? 0) + 1);
-      if (firstSeen > digestSince && top.has(jobCompany)) {
+    if (summarize && level && !companyRoles[role]) {
+      companyRoles[role] = 1;
+      rolesByCompany[companyIndex]++;
+      if (firstSeen > digestSince && isTop[companyIndex]) {
         digestTotal++;
         const existing = digestByName.get(jobCompany);
         if (existing) existing.count++;
@@ -148,7 +159,7 @@ export function selectFeed(
     }
 
     if (company && jobCompany !== company) continue;
-    if (filters.top && !top.has(jobCompany)) continue;
+    if (filters.top && !isTop[companyIndex]) continue;
     if (term && !job.terms?.includes(term) && !(keepUnlisted && !listsTerm(job.terms))) continue;
     if (loc && !(place ? place(job.location) : location.includes(loc))) continue;
     if (filters.remote && !location.includes("remote")) continue;
@@ -158,14 +169,14 @@ export function selectFeed(
 
     if (summarize) {
       for (const other of entry.levels) {
-        if (other === level || otherLevel.has(other + key)) continue;
-        otherLevel.add(other + key);
+        if (other === level || otherLevel[other][role]) continue;
+        otherLevel[other][role] = 1;
         if (!recent || firstSeen >= postedFrom) counts[other]++;
       }
     }
     if (!level) continue;
 
-    const group = chosen.get(key);
+    const group = chosen[role];
     if (group === null) continue;
     if (group) {
       group.openings.push(job);
@@ -173,12 +184,12 @@ export function selectFeed(
       group.company = job.company;
       group.title = job.title;
     } else if ((recent && firstSeen < postedFrom) || (watchSince !== undefined && firstSeen < watchSince)) {
-      chosen.set(key, null);
+      chosen[role] = null;
     } else {
-      const role = { roleId: key, id: job.id, company: job.company, title: job.title,
+      const added = { roleId: entry.key, id: job.id, company: job.company, title: job.title,
         first_seen: job.first_seen, firstSeenMs: firstSeen, openings: [job] };
-      chosen.set(key, role);
-      selected.push(role);
+      chosen[role] = added;
+      selected.push(added);
       counts[level]++;
       if (lastVisit && firstSeen > lastVisit) counts.newSince!++;
     }
@@ -187,5 +198,7 @@ export function selectFeed(
   selected.reverse();
   for (const role of selected) if (role.openings.length > 1) role.openings.reverse();
   const companies = [...digestByName.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const companyCounts = new Map<string, number>();
+  feed.companyKeys.forEach((name, index) => { if (rolesByCompany[index]) companyCounts.set(name, rolesByCompany[index]); });
   return { jobs: selected, counts, companyCounts, digest: { total: digestTotal, companies } };
 }
