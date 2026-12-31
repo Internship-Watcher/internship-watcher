@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { BRAND } from "./brand.ts";
 import { DISCORD_FEEDBACK_URL, ISSUES_URL } from "./contact.ts";
 import { moduleUrl, reactStub, testHooks } from "./test-hooks.ts";
@@ -68,4 +68,30 @@ test("links don't load pages nobody opened", () => {
     .filter(file => file.endsWith(".tsx") && readFileSync(new URL(file, source), "utf8").includes('from "next/link"'));
   assert.deepEqual(direct, ["components/app-link.tsx"], "import Link from @/components/app-link instead");
   assert.equal(AppLink({ href: "/tracker", children: "Tracker" }).props.prefetch, false);
+});
+
+test("the job list, sign-in page and header don't load the sign-in library up front", () => {
+  const source = new URL("../", import.meta.url);
+  const seen = new Set<string>();
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const text = readFileSync(new URL(file, source), "utf8");
+    for (const [, name] of text.matchAll(/^(?:import|export) (?!type\b)[^;]*?from "([^"]+)"/gm)) {
+      const base = name.startsWith("@/") ? new URL(name.slice(2), source) : name.startsWith(".") ? new URL(name, new URL(file, source)) : null;
+      const found = base && ["", ".ts", ".tsx"].map(end => base.href + end).find(href => /\.tsx?$/.test(href) && existsSync(new URL(href)));
+      if (found) visit(found.slice(source.href.length));
+    }
+  };
+  for (const page of ["app/layout.tsx", "app/page.tsx", "app/login/page.tsx"]) visit(page);
+  assert.ok(seen.has("components/feed/job-row.tsx") && seen.has("components/shell/user-menu.tsx"));
+  assert.ok(!seen.has("lib/supabase/client.ts"), "use loadClient from lib/supabase/lazy-client.ts");
+});
+
+test("other sites can't show this one inside their pages", async () => {
+  const { default: config } = await import(new URL("../../next.config.mjs", import.meta.url).href);
+  const everywhere = (await config.headers()).find((rule: { source: string }) => rule.source === "/:path*");
+  const headers = Object.fromEntries(everywhere.headers.map(({ key, value }: { key: string; value: string }) => [key, value]));
+  assert.equal(headers["Content-Security-Policy"], "frame-ancestors 'none'");
+  assert.equal(headers["X-Content-Type-Options"], "nosniff");
 });

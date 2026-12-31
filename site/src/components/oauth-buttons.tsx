@@ -3,7 +3,7 @@
 import { authCallbackUrl } from "@/lib/utils";
 import Link from "@/components/app-link";
 import { useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { loadClient } from "@/lib/supabase/lazy-client";
 
 type Provider = "discord" | "google";
 
@@ -16,7 +16,7 @@ export function OAuthButtons({ next, providers }: { next: string; providers: Par
     setError("");
     setPending(provider);
     try {
-      const { error: authError } = await createClient().auth.signInWithOAuth({
+      const { error: authError } = await (await loadClient()).auth.signInWithOAuth({
         provider,
         options: {
           redirectTo: authCallbackUrl(window.location.origin, next),

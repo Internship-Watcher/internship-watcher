@@ -92,13 +92,13 @@ NEXT_PUBLIC_SUPABASE_URL=https://load-check.invalid NEXT_PUBLIC_SUPABASE_ANON_KE
 node scripts/load-check.mjs --people 100
 ```
 
-The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, watched searches, and the public generation check. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--cdn-misses`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before the public generation route was added.
+The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, watched searches, and the public generation check. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--start-units`, `--check-units`, `--cdn-misses`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before the public generation route was added.
 
-The default estimate allows 1,000 first-page-equivalent cold starts and 43,200 CDN misses per month. These are planning assumptions. The shared Supabase payload budget is estimated separately at 436 MB per month. It includes 30 daily feed checkpoints, 60 posting snapshots, 4,300 warm deltas, 2,500 distinct cold catch-ups, and 17,280 metadata reads. The model adds the measured private response bytes and prints the cold-start headroom at the measured request costs.
+The default estimate allows 1,000 first-page-equivalent cold starts and 43,200 CDN misses per month. These are planning assumptions: Vercel doesn't say how long an idle server stays up on the free plan. Each start is charged 25 Data Cache read units of 8 KB, and each five-minute check 8. The shared Supabase payload budget is estimated separately at 436 MB per month. It includes 30 daily feed checkpoints, 60 posting snapshots, 4,300 warm deltas, 2,500 distinct cold catch-ups, and 17,280 metadata reads. The model adds the measured private response bytes and prints the cold-start headroom at the measured request costs.
 
 ## How the feed loads
 
-Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
+Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. On the live site, a starting server downloads that checkpoint from the CDN through `/api/feed/checkpoint/<day>`, because the free plan limits Data Cache reads by size. It reads the Data Cache directly if that fails, and always does on previews. This needs Vercel's system environment variables, which are on by default. Don't set `maxDuration`, `runtime` or `preferredRegion` on a page or route: Vercel would give it a separate server with its own copy of the jobs. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
 
 The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed.
 
@@ -199,6 +199,8 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 `src/app/robots.ts` asks search engines to skip filter links, account pages and `/api/`, and asks a few heavy crawlers to stay away. Each filter combination is its own address, so without this a crawler could use up the hosting plan. Crawlers can ignore the file: if Vercel's usage page shows a jump, block that crawler's user agent in the Vercel Firewall.
 
 Import `Link` from `@/components/app-link`, not `next/link`: it turns off background loading of linked pages, which would add one or two server renders to every page view.
+
+The job list, sign-in page and header get the Supabase browser client through `loadClient` in `src/lib/supabase/lazy-client.ts`, so it downloads only when someone signs in, saves something or is already signed in. `next.config.mjs` stops other sites from showing this one in a frame.
 
 ## Company icons
 

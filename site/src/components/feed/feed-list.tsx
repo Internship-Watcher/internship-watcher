@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { loadClient } from "@/lib/supabase/lazy-client";
 import { sinceLabel, timeGroup, type TimeGroup } from "@/lib/classify";
 import { DEFAULT_FILTERS, feedHref, type FeedFilters, type FeedRow } from "@/lib/feed";
 import type { RoleCursor } from "@/lib/feed-pagination";
@@ -77,7 +77,7 @@ export function FeedList({ onDismiss, dismissBusy, initialRows, initialHasMore, 
     const flip = (on: boolean) => setTop((current) => { const next = new Set(current); if (on) next.add(key); else next.delete(key); return next; });
     flip(!wasTop); setError("");
     // One at a time, so a quick star and unstar can't finish in the wrong order.
-    const save = starQueue.current.then(() => (wasTop ? removeCompany : addCompany)(createClient(), userId, company));
+    const save = starQueue.current.then(async () => (wasTop ? removeCompany : addCompany)(await loadClient(), userId, company));
     starQueue.current = save.catch(() => {});
     try {
       await save;

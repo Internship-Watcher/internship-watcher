@@ -20,6 +20,8 @@ const { values } = parseArgs({ options: {
   "refreshes": { type: "string", default: "8600" },
   deployments: { type: "string", default: "2" },
   "icon-revisions": { type: "string", default: "2" },
+  "start-units": { type: "string", default: "25" },
+  "check-units": { type: "string", default: "8" },
   before: { type: "boolean" },
   "cold-kind": { type: "string", default: "page" },
   "cold-only": { type: "boolean" },
@@ -227,6 +229,15 @@ if (!values.before) {
   assert.match(String(signed.headers["cache-control"]), /s-maxage=60/);
 }
 
+let checkpoint;
+if (!values.before) {
+  const day = Math.floor(Date.now() / 86_400_000);
+  checkpoint = await request(`/api/feed/checkpoint/${day}`, { signedIn: false });
+  assert.match(String(checkpoint.headers["cache-control"]), /s-maxage=172800/);
+  assert(checkpoint.raw.length < 4_500_000, "Vercel refuses larger responses");
+  await request(`/api/feed/checkpoint/${day}?x=1`, { signedIn: false, statuses: [404] });
+}
+
 const markup = cold.raw.toString();
 const assets = [...new Set([...markup.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g)].map(match => match[1]))];
 const assetBytes = (await Promise.all(assets.map(async asset => gzipSync(await readFile(resolve(dir, ".next", asset.slice(7)))).length)))
@@ -294,11 +305,15 @@ const warmCPU = sum("cpu") + integer("refreshes") * refreshExtra;
 const results = {
   "Active CPU hours (3×)": [3 * (warmCPU + coldStarts * coldExtra) / 3_600_000, 2],
   "Function invocations": [invocations + middleware, 500_000],
-  "CDN requests": [invocations - misses + (values.before ? 0 : polls) + fixedRequests + iconRequests, 500_000],
+  // Units of 8 KB from the Data Cache. A start reads the pay snapshot, new-job signals, version markers and the
+  // day's changes; a running server reads a little every five minutes, on up to three servers at once.
+  "Cache read units": [coldStarts * integer("start-units") + 3 * 8640 * integer("check-units"), 500_000],
+  "CDN requests": [(values.before ? 0 : coldStarts) + invocations - misses + (values.before ? 0 : polls) + fixedRequests + iconRequests, 500_000],
   "Origin transfer GB": [(sum("bytes") + people * deployments * assetBytes + iconTransfer) / 1e9, 5],
   "Supabase downloads GB": [(sum("privateDownload") + publicMB * 1e6) / 1e9, 0.6],
 };
 const coldHeadroom = Math.floor((2 * 3_600_000 / 3 - warmCPU) / Math.max(1, coldExtra));
+if (checkpoint) console.log(`A starting server reads the job list from the CDN: ${(checkpoint.raw.length / 1000).toFixed(0)} KB, made in ${checkpoint.cpu.toFixed(0)} ms CPU once a day.`);
 console.log(`Publication refresh adds ${refreshExtra.toFixed(1)} ms CPU across ${integer("refreshes")} modeled warm reloads.`);
 console.log(`CPU budget covers up to ${Math.max(0, coldHeadroom).toLocaleString()} first-page-equivalent cold starts at these warm rates.`);
 console.log(`Monthly projection • ${coldStarts} cold starts • ${misses} generation misses • ${deployments} deployments • ${publicMB} MB public Supabase baseline`);
