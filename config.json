@@ -2245,48 +2245,6 @@
       "top": false
     },
     {
-      "name": "AbbVie",
-      "ats": "smartrecruiters",
-      "board": "AbbVie",
-      "top": false
-    },
-    {
-      "name": "CRB",
-      "ats": "smartrecruiters",
-      "board": "CRB",
-      "top": false
-    },
-    {
-      "name": "LinkedIn",
-      "ats": "smartrecruiters",
-      "board": "LinkedIn3",
-      "top": false
-    },
-    {
-      "name": "Lawrence Livermore National Laboratory",
-      "ats": "smartrecruiters",
-      "board": "LLNL",
-      "top": false
-    },
-    {
-      "name": "NBCUniversal",
-      "ats": "smartrecruiters",
-      "board": "NBCUniversal3",
-      "top": false
-    },
-    {
-      "name": "SAP",
-      "ats": "smartrecruiters",
-      "board": "SAPITBusinessSysteme",
-      "top": false
-    },
-    {
-      "name": "Wellmark",
-      "ats": "smartrecruiters",
-      "board": "WellmarkInc",
-      "top": false
-    },
-    {
       "name": "Tevora",
       "ats": "lever",
       "board": "tevora",
@@ -2701,48 +2659,6 @@
       "top": false
     },
     {
-      "name": "Solidigm",
-      "ats": "smartrecruiters",
-      "board": "Solidigm",
-      "top": false
-    },
-    {
-      "name": "Western Digital",
-      "ats": "smartrecruiters",
-      "board": "WesternDigital",
-      "top": false
-    },
-    {
-      "name": "Intuitive",
-      "ats": "smartrecruiters",
-      "board": "Intuitive",
-      "top": false
-    },
-    {
-      "name": "Keenfinity",
-      "ats": "smartrecruiters",
-      "board": "keenfinity",
-      "top": false
-    },
-    {
-      "name": "Arista Networks",
-      "ats": "smartrecruiters",
-      "board": "AristaNetworks",
-      "top": false
-    },
-    {
-      "name": "InfiniteQuant",
-      "ats": "smartrecruiters",
-      "board": "InfiniteQuant",
-      "top": false
-    },
-    {
-      "name": "Resultant",
-      "ats": "smartrecruiters",
-      "board": "Resultant",
-      "top": false
-    },
-    {
       "name": "Leidos",
       "ats": "workday",
       "tenant": "leidos",
@@ -2807,27 +2723,9 @@
       "top": false
     },
     {
-      "name": "Bosch",
-      "ats": "smartrecruiters",
-      "board": "BoschGroup",
-      "top": false
-    },
-    {
-      "name": "Renesas Electronics",
-      "ats": "smartrecruiters",
-      "board": "RenesasElectronics",
-      "top": false
-    },
-    {
       "name": "Klaviyo",
       "ats": "greenhouse",
       "board": "klaviyocampus",
-      "top": false
-    },
-    {
-      "name": "Wabtec",
-      "ats": "smartrecruiters",
-      "board": "Wabtec",
       "top": false
     },
     {
@@ -2909,12 +2807,6 @@
       "top": false
     },
     {
-      "name": "Interco",
-      "ats": "smartrecruiters",
-      "board": "Interco",
-      "top": false
-    },
-    {
       "name": "Normal Computing",
       "ats": "ashby",
       "board": "normalcomputing",
@@ -2987,12 +2879,6 @@
       "top": false
     },
     {
-      "name": "Canva",
-      "ats": "smartrecruiters",
-      "board": "Canva",
-      "top": false
-    },
-    {
       "name": "Composio",
       "ats": "ashby",
       "board": "composio",
@@ -3041,27 +2927,9 @@
       "top": false
     },
     {
-      "name": "Syngenta Group",
-      "ats": "smartrecruiters",
-      "board": "SyngentaGroup",
-      "top": false
-    },
-    {
-      "name": "Winsupply",
-      "ats": "smartrecruiters",
-      "board": "Winsupply1",
-      "top": false
-    },
-    {
       "name": "The Exploration Company",
       "ats": "ashby",
       "board": "the-exploration-company",
-      "top": false
-    },
-    {
-      "name": "Loram",
-      "ats": "smartrecruiters",
-      "board": "Loram1",
       "top": false
     },
     {
@@ -3089,12 +2957,6 @@
       "top": false
     },
     {
-      "name": "Pilot Company",
-      "ats": "smartrecruiters",
-      "board": "PilotCompany",
-      "top": false
-    },
-    {
       "name": "Barnes & Thornburg",
       "ats": "ashby",
       "board": "barnes",
@@ -3116,12 +2978,6 @@
       "name": "The MJ Companies",
       "ats": "greenhouse",
       "board": "themjcos",
-      "top": false
-    },
-    {
-      "name": "Fortune Brands",
-      "ats": "smartrecruiters",
-      "board": "FortuneBrands",
       "top": false
     },
     {
@@ -3182,18 +3038,6 @@
       "name": "Cadence Solutions",
       "ats": "greenhouse",
       "board": "solutions",
-      "top": false
-    },
-    {
-      "name": "CapTech Consulting",
-      "ats": "smartrecruiters",
-      "board": "CapTechConsulting",
-      "top": false
-    },
-    {
-      "name": "ServiceNow",
-      "ats": "smartrecruiters",
-      "board": "ServiceNow",
       "top": false
     },
     {
@@ -3320,12 +3164,6 @@
       "name": "Beli",
       "ats": "ashby",
       "board": "beli",
-      "top": false
-    },
-    {
-      "name": "Wavestone",
-      "ats": "smartrecruiters",
-      "board": "Wavestone1",
       "top": false
     },
     {
@@ -4025,21 +3863,9 @@
       "top": false
     },
     {
-      "name": "Visa",
-      "ats": "smartrecruiters",
-      "board": "visa",
-      "top": false
-    },
-    {
       "name": "PlusAI",
       "ats": "lever",
       "board": "plus-2",
-      "top": false
-    },
-    {
-      "name": "Sandisk",
-      "ats": "smartrecruiters",
-      "board": "sandisk",
       "top": false
     },
     {
@@ -4052,12 +3878,6 @@
       "name": "d-Matrix",
       "ats": "ashby",
       "board": "d-matrix",
-      "top": false
-    },
-    {
-      "name": "RR Donnelley",
-      "ats": "smartrecruiters",
-      "board": "rrdonnelley",
       "top": false
     },
     {
@@ -4109,12 +3929,6 @@
       "top": false
     },
     {
-      "name": "ATPCO",
-      "ats": "smartrecruiters",
-      "board": "atpco1",
-      "top": false
-    },
-    {
       "name": "Exiger",
       "ats": "greenhouse",
       "board": "exiger",
@@ -4124,12 +3938,6 @@
       "name": "Podium",
       "ats": "greenhouse",
       "board": "podium81",
-      "top": false
-    },
-    {
-      "name": "Experian",
-      "ats": "smartrecruiters",
-      "board": "experian",
       "top": false
     },
     {
@@ -4499,12 +4307,6 @@
       "top": false
     },
     {
-      "name": "Expeditors",
-      "ats": "smartrecruiters",
-      "board": "expeditors",
-      "top": false
-    },
-    {
       "name": "Upstart",
       "ats": "greenhouse",
       "board": "upstart",
@@ -4721,12 +4523,6 @@
       "top": false
     },
     {
-      "name": "Smiths Detection",
-      "ats": "smartrecruiters",
-      "board": "smithsgroup2",
-      "top": false
-    },
-    {
       "name": "Zello",
       "ats": "ashby",
       "board": "zello",
@@ -4811,12 +4607,6 @@
       "top": false
     },
     {
-      "name": "Nielsen",
-      "ats": "smartrecruiters",
-      "board": "thenielsencompany",
-      "top": false
-    },
-    {
       "name": "Allegiant Air",
       "ats": "lever",
       "board": "allegiantair",
@@ -4877,12 +4667,6 @@
       "top": false
     },
     {
-      "name": "RESPEC",
-      "ats": "smartrecruiters",
-      "board": "respecinc",
-      "top": false
-    },
-    {
       "name": "Red Ventures",
       "ats": "greenhouse",
       "board": "redventures",
@@ -4892,12 +4676,6 @@
       "name": "Alloy Enterprises",
       "ats": "ashby",
       "board": "alloyenterprises",
-      "top": false
-    },
-    {
-      "name": "Northwestern Mutual",
-      "ats": "smartrecruiters",
-      "board": "northwesternmutual",
       "top": false
     },
     {

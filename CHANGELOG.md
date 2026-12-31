@@ -8,12 +8,13 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. Apply `20270101001000_drop_analytics.sql` once this release is on `main`. It deletes the analytics tables and functions. Apply `20270101001100_new_grad.sql` after it and before enabling new grad collection. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
+Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. Apply `20270101001000_drop_analytics.sql` once this release is on `main`. It deletes the analytics tables and functions. Apply `20270101001100_new_grad.sql` after it and before enabling new grad collection. Apply `20270101001300_account_limits.sql` last. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
 
 After the migration and a successful run of the updated pipeline, enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The switch defaults to off, so the laptop omits `link_checks` until the reader is ready. The old pipeline rejects results that contain the new key.
 
 ### Added
 
+- Settings links to the INTRN Discord server, which people must join to get Discord alerts.
 - Optional new grad collection from SimplifyJobs, vanshb03, and existing Greenhouse, Lever and Ashby responses. New grad listings have a 14-day intake window and their own feed marker and closure state. The feature defaults to off, and job alerts stay internship-only.
 - Site: a Research tab lists 30 summer 2027 research programs for undergraduates, soonest deadline first, with pay, eligibility and dates.
 - Site: `robots.txt` asks search engines to skip filter links and account pages, and asks a few heavy crawlers to stay away, so crawlers don't use up the hosting plan.
@@ -26,12 +27,13 @@ After the migration and a successful run of the updated pipeline, enable the van
 - Cybersecurity internships from the [HackedRico/2027-cyber-jobs](https://github.com/HackedRico/2027-cyber-jobs) list (new `hackedrico` config block; 14-day window).
 - Technical internships from USAJOBS. Collection runs hourly when the USAJOBS API key and email are configured.
 - Settings offers opt-in Discord DMs and phone alerts for new roles that match your preferences, with a delivery schedule and quiet hours.
+- Each role in a Discord alert links to its posting. Alerts stop completely if Discord flags the bot as spam, new people are messaged slowly (20 a run), and `#alerts` reports when sending stops or breaks. Apply `20270101001200_alert_retry_kind.sql` after `20270101001100_new_grad.sql`, and deploy the alert Worker to get the new warnings.
 - Oracle career boards bring in internships and co-ops from Texas Instruments, Vertiv, Navy Federal, and Nokia. A direct board posting takes precedence over its SimplifyJobs copy when the posting URLs match.
 - 95 more company boards are read directly, most of them companies that posted several tech internships last fall, so their next openings show up sooner. The Federal Reserve, Moog, Highmark Health and CoStar Group are read from Workday.
 - Internships for Winter, Spring and Summer 2028 are now included, and the season filter lists them.
 - Limits are sized for August to October volume, about twice winter's, and tested at three times today's jobs. The site's shared copy of the list is stored about a third smaller at that size.
 - New Greenhouse, Lever, and Ashby listings can show pay and sponsorship after the pipeline saves them. The twice-daily full scan covers deferred jobs.
-- Site: a Privacy page linked from the sign-in page, a placeholder Terms page, a footer with Privacy and Report a problem links, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
+- Site: Terms, Privacy and Credits pages linked from the footer, a line at sign-in agreeing to the terms and confirming you're at least 13, a contact email, a Report a problem link, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
@@ -41,6 +43,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Changed
 
+- An account can hold up to 3,000 tracked jobs, 5,000 hidden roles, 5 MB of notes and its 10,000 newest status changes. One request can change up to 10 tracked jobs or hidden roles. Display names can be up to 200 characters.
 - Tracker and Settings offer a retry when Supabase can't be reached to check your session, instead of asking you to sign in again.
 - PostgreSQL updates company-board closing checkpoints in place, and the pipeline compresses per-source health before saving it, reducing downloads on each run.
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
@@ -63,6 +66,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Fixed
 
+- Research tab: SIParCS closes at 5 PM MT, not 11:59 PM. Five programs now link to the page that shows their deadline.
 - The laptop checks missing Jobright jobs more slowly (20 a run, three seconds apart) and waits longer each time Jobright shows its security check, which had stopped dead Jobright jobs from closing.
 - A dead Workday link no longer keeps a vanshb03 job closed for 14 days after the list corrects the link or `workday_link_checks` is turned off.
 - More jobs outside the US are dropped when only the city is listed, such as Abu Dhabi, São Paulo, Baku and Toulouse. "Business Developer" and "Visual Display" internships no longer pass as technical.
@@ -104,6 +108,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Removed
 
+- The 37 SmartRecruiters company boards, and descriptions loaded from SmartRecruiters. Its `robots.txt` asks bots like ours to stay out. Jobs that also come from another list stay, with a link to the posting. Once this is on `main` and a pipeline run has finished, apply `20270101001400_drop_smartrecruiters.sql` to remove the leftover listings.
 - Site: the `/status` page, its footer link and the `STATUS_JSON_URL` setting. Discord `#alerts` already says what broke. The alert Worker still serves `/status.json`.
 - Site: the owner-only `/analytics` page, page-view collection (`/api/collect`) and the `ANALYTICS_SALT` setting. The site no longer records visits, and the privacy page says so.
 - The old Discord and email bot code, its tests and its settings (`python watcher.py`, `site_export.py`, `smtp_host`, `smtp_port`, `max_discord_per_run`, `site_export_days`, `follow_up_days`, `profiles`). The bot runs from its own repository, and the pipeline never used this copy. `alert_channels` stays because its role words filter company boards.

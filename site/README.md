@@ -123,6 +123,8 @@ The first page and `GET /api/feed` use the same filters and order. Changing a fi
 
 The tracker opens sorted by last activity. Applied and follow-up dates can be changed or cleared, and **Remove** deletes a role with its notes and status history after asking. The feed's quick unsave never deletes notes.
 
+Each account can hold up to 3,000 tracked jobs, 5 MB of notes and 5,000 **Not interested** roles. Past 10,000 status changes, the oldest are dropped. One request can change at most 10 tracked jobs or hidden roles. The database enforces this (`20270101001300_account_limits.sql`).
+
 ## Alerts
 
 **Settings → Alerts** has three cards. Desktop is the existing **Watch search**. Discord and Phone are off until turned on, and say "Coming soon" while their key above is missing or migration `20270101000900_alerts.sql` isn't applied. Matching is shared with the sender in `src/lib/alert-match.ts`. Discord and Phone alerts cover internships only. Their daily estimate uses the last seven days of internships for the account shown in Settings. Desktop watches work in all job tabs. Turn off, Discord Stop, and Pause cancel any earlier Turn on still in progress.
@@ -139,10 +141,9 @@ Clicking a role opens a panel; the arrow beside it opens the original posting. T
 Descriptions load only when someone opens a role. The server first checks that the role is in our feed, then reads it from:
 
 - **Greenhouse, Lever and Ashby:** the public board, found by source ID or a recognized link.
-- **SmartRecruiters:** the single posting.
 - **Jobright:** the public page, only if the page, the feed and the posting all have the same ID.
 
-Oracle listings and other unsupported sources link directly to the original posting. The original link also stays available for postings that are gone. The browser only gets the text of the role that was opened.
+SmartRecruiters, Oracle and other unsupported listings link directly to the original posting. The original link also stays available for postings that are gone. The browser only gets the text of the role that was opened.
 
 The panel highlights pay, work authorization and education by matching sentences, and shows the board's own pay data when it has some. Clicking a highlight jumps to that text. **No match doesn't mean no pay or no restriction.** An opened role's row then shows a short pay note until it leaves the page. "First seen" is when our pipeline found the role.
 
@@ -194,7 +195,7 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 
 ## Public pages
 
-`/privacy` and `/phone-alerts` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder that nothing links to yet. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
+`/terms`, `/privacy`, `/credits` and `/phone-alerts` work signed out and are linked from the footer. The sign-in page asks people to agree to the first two above its buttons. Keep the privacy page true to what the code stores. When you change the terms or privacy text, change its "Last updated" date, and show a notice on the site first if the change is important. `/credits` names the job lists and carries the license notices they require, so update it when a list is added or removed. The contact email and links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
 
 `/research` lists summer research programs for undergraduates, soonest deadline first. The list is `src/lib/research-programs.ts`, kept by hand: it uses no scraper or database. A program drops off when its deadline passes. Before adding or changing one, read its deadline on the program's own page, leave out what the page doesn't say, and update `RESEARCH_CHECKED`. Redo the whole list each December, when most programs post their dates.
 

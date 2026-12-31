@@ -9,6 +9,8 @@ const NONCE_WINDOW = 90_000;
 const TICK_TIME = 235_000;
 const CLAIM_TIME = 110_000;
 const MAX_CLAIMS = 1_000;
+// A rush of sign-ups is what gets a bot flagged as spam. The rest wait for the next run.
+const MAX_NEW_PEOPLE = 20;
 
 type Options = {
   db: Database;
@@ -67,6 +69,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
   const deadline = now() + TICK_TIME;
   let attempted = 0;
   let visited = 0;
+  let newPeople = 0;
   let stopped = false;
   let began = false;
   let budget = 0;
@@ -89,10 +92,14 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       }
       return allowed;
     };
+    // Only a confirmation can be someone's first message. Count a retry of unknown kind as one too.
+    const newPerson = item.channel === "discord" && (item.kind === undefined || item.kind === "confirm");
+    if (newPerson && newPeople >= MAX_NEW_PEOPLE) return;
     let result: Result | null = null;
     let openFailed = false;
     if (item.channel === "discord" && discord && "content" in payload && item.discordUserId) {
-      const opened = await discord.open(item.discordUserId, () => gate(false, true));
+      if (newPerson) newPeople++;
+      const opened = await discord.open(item.discordUserId, () => gate(false, true), newPerson);
       const channel = "channelId" in opened ? opened.channelId : undefined;
       result = opened.result;
       openFailed = result !== null;
@@ -132,6 +139,8 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
 
   async function createAndSend(claim: Claim, jobs: Job[], claimDeadline: number) {
     if ((claim.channel === "discord" && !discord) || (claim.channel === "phone" && !push)) return;
+    // Leave the confirmation for the next run instead of queueing it now.
+    if (claim.channel === "discord" && claim.kind === "confirm" && newPeople >= MAX_NEW_PEOPLE) return;
     let identities: string[];
     const deliveries: Target[] = [];
     try {
@@ -158,7 +167,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       if (!hasRoom() || now() >= claimDeadline) break;
       const delivery = deliveries.find(({ target }) => target === row.target);
       if (!delivery) continue;
-      await deliver({ ...row, payload: delivery.payload, channel: claim.channel, userId: claim.userId,
+      await deliver({ ...row, payload: delivery.payload, channel: claim.channel, kind: claim.kind, userId: claim.userId,
         discordUserId: claim.discordUserId, device: claim.devices.find(device => device.id === row.target) ?? null }, claimDeadline);
     }
   }

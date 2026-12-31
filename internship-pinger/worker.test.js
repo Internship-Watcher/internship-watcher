@@ -1602,3 +1602,43 @@ test("Job data: a missing or unreadable size never clears an open database alert
   }
   assert.ok(!h.messages.some((m) => m.startsWith("✅") && m.includes("database is")));
 });
+
+const SENDING = { sends_enabled: true, pause_reason: null, last_tick_at: BASE / 1000 - 60, failed: false };
+async function sendingProblems(alerts) {
+  const h = dataHarness();
+  await healthData(h, alerts === undefined ? GOOD_DATA : { ...GOOD_DATA, alerts });
+  return (await h.tick()).problems;
+}
+
+test("Job alerts: healthy, deliberately off and unknown states stay quiet", async () => {
+  for (const alerts of [undefined, null, "bad", {}, SENDING, { ...SENDING, sends_enabled: false, last_tick_at: null }]) {
+    assert.deepEqual(await sendingProblems(alerts), [], JSON.stringify(alerts));
+  }
+});
+
+test("Job alerts: a stop, a silent sender and a failed run are reported", async () => {
+  const stopped = (pause_reason) => sendingProblems({ ...SENDING, sends_enabled: false, pause_reason });
+  assert.deepEqual(await stopped("bot_flagged"),
+    ["**Job data**: job alerts stopped sending: Discord flagged the bot as spam. Don't turn sending back on until Discord clears it"]);
+  assert.match((await stopped("token_invalid"))[0], /Discord rejected the bot token/);
+  assert.match((await stopped("something_new"))[0], /the sender paused itself/);
+  assert.match((await sendingProblems({ ...SENDING, last_tick_at: BASE / 1000 - 3600 }))[0], /hasn't run since <t:/);
+  assert.match((await sendingProblems({ ...SENDING, last_tick_at: null }))[0], /has never run/);
+  assert.match((await sendingProblems({ ...SENDING, failed: true }))[0], /failed partway through/);
+});
+
+test("Job alerts: the alert clears once sending is back on", async () => {
+  const h = dataHarness();
+  const at = async (minutes, alerts) => {
+    await healthData(h, { ...GOOD_DATA, alerts }, BASE + minutes * MIN);
+    if (minutes) h.fresh(minutes);
+    await h.tick(minutes);
+  };
+  const off = { ...SENDING, sends_enabled: false, pause_reason: "bot_flagged" };
+  await at(0, off); await at(10, off); await at(20, null);
+  assert.equal(h.messages.filter((m) => m.startsWith("🔴") && m.includes("flagged the bot")).length, 1);
+  assert.ok(!h.messages.some((m) => m.startsWith("✅")), "an unknown state clears nothing");
+  // The old reason can stay in the database after a person turns sending on again.
+  for (const minutes of [30, 40]) await at(minutes, { ...off, sends_enabled: true, last_tick_at: (BASE + minutes * MIN) / 1000 - 60 });
+  assert.equal(h.messages.filter((m) => m.startsWith("✅") && m.includes("job alerts")).length, 1);
+});
