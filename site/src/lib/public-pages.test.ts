@@ -51,12 +51,12 @@ test("the not-found page is titled and links back to the job list", () => {
 
 test("crawlers may read the home page but not every filter combination", async () => {
   const { default: robots } = await import("../app/robots.ts");
-  const [blocked, everyone] = robots().rules as { userAgent: string | string[]; allow?: string; disallow: string | string[] }[];
+  const [blocked, everyone] = robots().rules as { userAgent: string | string[]; allow?: string | string[]; disallow: string | string[] }[];
   assert.equal(blocked.disallow, "/");
   assert.ok(blocked.userAgent.includes("meta-externalagent"));
   assert.ok(!blocked.userAgent.includes("Googlebot"));
   assert.equal(everyone.userAgent, "*");
-  assert.equal(everyone.allow, "/");
+  assert.deepEqual(everyone.allow, ["/", "/opengraph-image"], "the preview image's address has a query string");
   assert.ok(everyone.disallow.includes("/*?"), "each filter link is a new address that a server has to build");
   assert.ok(everyone.disallow.includes("/api/"));
   assert.ok(!everyone.disallow.includes("/_next/"), "search engines need the scripts and styles");
