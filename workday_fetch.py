@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import watcher
 from job_feeds import INVALID_DB_TEXT, board_url, company_board
 from project_config import validate_config, workday_link_checks_enabled
-from workday_results import (JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS, MAX_JOBRIGHT_CHECKS, MAX_LINK_CHECKS,
+from workday_results import (JOBRIGHT_ID, MAX_DETAIL_CHECKS, MAX_FIELD_CHARS, MAX_LINK_CHECKS,
                              MAX_RESULTS_BYTES,
                              detail_path, read_check_candidates_db,
                              read_jobright_check_candidates_db, read_link_check_candidates_db,
@@ -34,6 +34,9 @@ CHECK_PATH = watcher.ROOT / "laptop" / ".workday_checks.json"
 JOBRIGHT_CHECK_PATH = watcher.ROOT / "laptop" / ".jobright_checks.json"
 LINK_CHECK_PATH = watcher.ROOT / "laptop" / ".workday_link_checks.json"
 DETAIL_DELAY = 1
+# Jobright began showing its security check at 40 pages a run, one second apart.
+JOBRIGHT_BATCH = 20
+JOBRIGHT_DELAY = 3
 MAX_PENDING_REMOVALS = 200
 BOARD_BUDGET = 12 * 60
 BACKOFF_PATH = watcher.ROOT / "laptop" / ".workday_backoff.json"
@@ -281,20 +284,26 @@ def check_jobright(database_url, state, *, deadline=float('inf')):
         # Finish this pass with the pending retries. The next run starts a new pass.
         checked.clear()
     checks = {}
-    for job_id in probe_batch(candidates, removed, MAX_JOBRIGHT_CHECKS):
+    blocked = False
+    for job_id in probe_batch(candidates, removed, JOBRIGHT_BATCH):
         if time.monotonic() >= deadline:
             break
-        time.sleep(DETAIL_DELAY)
+        time.sleep(JOBRIGHT_DELAY)
         if time.monotonic() >= deadline:
             break
         status, retry = probe_jobright(job_id)
         checks[job_id] = status
         if retry is not None:
-            state['retry_at'] = retry
+            blocked = True
+            state['blocks'] = state.get('blocks', 0) + 1
+            cooldown = min(BACKOFF_MAX, BACKOFF_INITIAL * 2 ** min(state['blocks'] - 1, 4))
+            state['retry_at'] = max(retry, time.time() + cooldown)
             print('Jobright detail checks paused after a challenge or rate limit')
             break
         if status != 'removed':
             checked.append(job_id)
+    if checks and not blocked:
+        state['blocks'] = 0
     if removed or any(status == 'removed' for status in checks.values()):
         state['removed'] = update_removals((job_id for job_id in removed if job_id in priority), checks)
     return checks

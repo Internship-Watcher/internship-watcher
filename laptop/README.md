@@ -19,12 +19,12 @@ A board is **capped** when we can't be sure we read all of it: it has more resul
 
 | | Workday | Jobright | vanshb03 Workday links |
 | --- | --- | --- | --- |
-| Checks per run | Up to 50 | Up to 40 | Up to 10 |
+| Checks per run | Up to 50 | Up to 20 | Up to 10 |
 | Which jobs | Open jobs missing from capped boards | Open jobs missing from the Jobright lists | Open vanshb03 jobs with Workday links |
 | Remembers its place in | `laptop\.workday_checks.json` | `laptop\.jobright_checks.json` | `laptop\.workday_link_checks.json` |
 
-Checks run one second apart, and none start later than 14 minutes into a run. Each job is reported as live, removed or unknown. Only a confirmed removal can close it.
-Jobright security challenge redirects pause detail checks just like rate limits.
+Checks run one second apart (Jobright three), and none start later than 14 minutes into a run. Each job is reported as live, removed or unknown. Only a confirmed removal can close it.
+If Jobright shows its security check or a rate limit, the laptop stops after that one page and waits 30 minutes. The wait doubles each time it happens again, up to 6 hours, and resets after a full batch gets through.
 
 The vanshb03 link checks run last and skip the run if Workday already blocked it. A Workday block during these checks starts the same cooldown as a board block, and the next run's rotation can continue past the blocked link. The pipeline applies a confirmed removal to the matching vanshb03 URL and holds the listing closed for 14 days from when it records the removal. If the list still says the job is active after that, it can reopen and become eligible for another check.
 

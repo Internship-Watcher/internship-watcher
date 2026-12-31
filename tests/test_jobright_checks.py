@@ -58,7 +58,36 @@ class JobrightProbeTests(unittest.TestCase):
                 self.assertNotIn('jobright_checks', workday_fetch.collect(
                     cfg, database_url='unused', jobright_state=state))
                 get.assert_called_once()
-                sleep.assert_called_once_with(workday_fetch.DETAIL_DELAY)
+                sleep.assert_called_once_with(workday_fetch.JOBRIGHT_DELAY)
+
+    def test_repeated_challenges_wait_longer_until_a_whole_batch_gets_through(self):
+        ids = [f'jobright:{i:x}' for i in range(5)]
+        state = {'blocks': 0, 'retry_at': 0, 'checked': []}
+        clock = [1_000_000.0]
+
+        def run(answers):
+            with patch.object(workday_fetch, 'read_jobright_check_candidates_db', return_value=ids), \
+                 patch.object(workday_fetch, 'probe_jobright', side_effect=answers), \
+                 patch.object(workday_fetch.time, 'sleep'), \
+                 patch.object(workday_fetch.time, 'time', side_effect=lambda: clock[0]):
+                workday_fetch.check_jobright('unused', state)
+            wait = state['retry_at'] - clock[0]
+            clock[0] = max(clock[0], state['retry_at'])
+            return wait
+
+        def blocked():
+            return ('unknown', clock[0] + workday_fetch.BACKOFF_INITIAL)
+
+        half_hour = 1800
+        self.assertEqual([run([blocked()]) for _ in range(6)],
+                         [half_hour, 2 * half_hour, 4 * half_hour, 8 * half_hour, 12 * half_hour, 12 * half_hour])
+        # A few answers before the next challenge do not count as recovered.
+        self.assertEqual(run([('live', None), blocked()]), 12 * half_hour)
+        run([('live', None)] * 5)
+        self.assertEqual(state['blocks'], 0)
+        self.assertEqual(run([blocked()]), half_hour)
+        # Jobright's own wait wins when it is longer.
+        self.assertEqual(run([('unknown', clock[0] + 5 * 3600)]), 5 * 3600)
 
     def test_batches_advance_past_checked_jobs(self):
         ids = [f'jobright:{i:x}' for i in range(10)]
@@ -87,9 +116,9 @@ class JobrightProbeTests(unittest.TestCase):
             self.assertEqual(state['checked'], ['jobright:cd'])
             self.assertEqual(workday_fetch.check_jobright('unused', state), {ID: 'removed'})
 
-    def test_forty_jobright_removals_leave_half_the_slots_for_rotation(self):
-        ids = [f'jobright:{i:x}' for i in range(60)]
-        open_ids = ids[:40]
+    def test_a_full_batch_of_removals_leaves_half_the_slots_for_rotation(self):
+        ids = [f'jobright:{i:x}' for i in range(30)]
+        open_ids = ids[:20]
 
         def candidates(url, checked, removed=()):
             return [job_id for job_id in removed if job_id in open_ids] + [
@@ -99,9 +128,9 @@ class JobrightProbeTests(unittest.TestCase):
         with patch.object(workday_fetch, 'read_jobright_check_candidates_db', side_effect=candidates), \
              patch.object(workday_fetch, 'probe_jobright', return_value=('removed', None)), \
              patch.object(workday_fetch.time, 'sleep'):
-            self.assertEqual(set(workday_fetch.check_jobright('unused', state)), set(ids[:40]))
+            self.assertEqual(set(workday_fetch.check_jobright('unused', state)), set(ids[:20]))
             open_ids = ids
-            self.assertEqual(set(workday_fetch.check_jobright('unused', state)), set(ids[:20] + ids[40:]))
+            self.assertEqual(set(workday_fetch.check_jobright('unused', state)), set(ids[:10] + ids[20:]))
 
     def test_waiting_jobright_removal_does_not_block_the_next_pass(self):
         peer = 'jobright:cd'
@@ -120,8 +149,8 @@ class JobrightProbeTests(unittest.TestCase):
         self.assertEqual(runs, [{ID: 'removed', peer: 'unknown'}, {ID: 'removed'},
                                 {ID: 'removed', peer: 'unknown'}])
 
-    def test_forty_checks_run_and_the_rest_wait_for_the_next_run(self):
-        ids = [f'jobright:{i:x}' for i in range(41)]
+    def test_twenty_checks_run_and_the_rest_wait_for_the_next_run(self):
+        ids = [f'jobright:{i:x}' for i in range(21)]
         cfg = {'companies': [], 'jobright': {'enabled': True}}
         state = {'retry_at': 0, 'checked': []}
         with patch.object(workday_results, '_connect') as connect, \
@@ -133,7 +162,7 @@ class JobrightProbeTests(unittest.TestCase):
             connect.return_value.__enter__.return_value.execute.side_effect = execute
             runs = [list(workday_fetch.collect(cfg, database_url='unused', jobright_state=state)['jobright_checks'])
                     for _ in range(2)]
-        self.assertEqual(runs, [ids[:40], ids[40:]])
+        self.assertEqual(runs, [ids[:20], ids[20:]])
 
     def test_candidate_db_errors_still_allow_workday_publish(self):
         cfg = {'companies': [{'name': 'Example', 'ats': 'workday', 'tenant': 'example',
@@ -168,7 +197,7 @@ class JobrightProbeTests(unittest.TestCase):
     def test_deadline_is_shared_with_workday_and_results_are_published(self):
         config_path = Mock()
         config_path.read_text.return_value = json.dumps({'companies': [], 'jobright': {'enabled': True}})
-        for after_workday in (14 * 60, 14 * 60 - 2):
+        for after_workday in (14 * 60, 14 * 60 - 4):
             elapsed = 0
             state = {'retry_at': 0, 'checked': []}
             expected = [ID] if after_workday < 14 * 60 else []
