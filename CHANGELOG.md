@@ -46,7 +46,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
 - The website shares the job list across servers and downloads only the jobs that changed. Watched searches check a small public version first, poll less often in background tabs, and check as soon as the tab is visible. Company icons use versioned URLs that browsers can cache for a year. Feed pages and searches reuse session verification.
 - The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
-- The pipeline runs [retention](README.md#job-retention) at most once per day, between 09:00 and 12:00 UTC. It counts jobs that have been closed for 30 days and can delete them (`delete_old_jobs`, off by default).
+- The pipeline runs [retention](README.md#job-retention) at most once per day, between 09:00 and 12:00 UTC. It counts jobs that have been closed for 14 days and can delete them (`delete_old_jobs`, off by default).
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.

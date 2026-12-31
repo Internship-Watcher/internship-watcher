@@ -109,7 +109,7 @@ Existing listings can close under the rules above when a filter excludes them.
 
 ### Job retention
 
-The pipeline runs retention at most once a day, when cleanup starts between 09:00 and 12:00 UTC (1 to 4 AM Pacific in winter, 2 to 5 AM in summer). If no run reaches cleanup in that window, retention waits for the next night. Retention logs how many jobs have been closed for at least 30 days. With `delete_old_jobs` set to `true` in `config.json` it also deletes eligible closed jobs, up to 1,000 a day. Job deletion is off by default. `python cleanup.py` prints the count without deleting anything.
+The pipeline runs retention at most once a day, when cleanup starts between 09:00 and 12:00 UTC (1 to 4 AM Pacific in winter, 2 to 5 AM in summer). If no run reaches cleanup in that window, retention waits for the next night. Retention logs how many jobs have been closed for at least 14 days. With `delete_old_jobs` set to `true` in `config.json` it also deletes eligible closed jobs, up to 1,000 a day. Job deletion is off by default. `python cleanup.py` prints the count without deleting anything.
 
 Open jobs are never deleted. Closed jobs stay if someone saved, applied to, or was notified about them, or if the candidate filter finds a possible open copy. Recently closed copies can also protect older listings with the same identity. Hidden jobs can be deleted. Hide choices are stored separately and continue to apply after deletion. If a list later adds a new entry for a deleted job, it can appear again until the normal checks close it.
 

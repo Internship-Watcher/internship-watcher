@@ -34,7 +34,7 @@ referenced as (
 _CANDIDATES = "with " + _PROTECTED + r"""
 , dated as materialized (
     select j.id, j.identity, j.company, j.title, j.closed_at, j.last_seen,
-           j.closed_at <= %(now)s - interval '30 days' as old_closed
+           j.closed_at <= %(now)s - interval '14 days' as old_closed
     from public.jobs j
 ), words as materialized (
     -- A closed copy can be what hides or merges an open one, so keep it while any open row
@@ -212,7 +212,7 @@ def _delete_job_batch(conn: psycopg.Connection, now: datetime, limit: int, ms: i
 
 
 def _print_count(count: int) -> None:
-    print(f"Job retention candidates: {count} closed for at least 30 days.")
+    print(f"Job retention candidates: {count} closed for at least 14 days.")
 
 
 def run_daily(now: datetime, *, delete_jobs: bool = False, batch_size: int | None = None) -> bool:
