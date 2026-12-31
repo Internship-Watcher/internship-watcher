@@ -255,7 +255,8 @@ def main():
                                     and source.removeprefix(watcher.NEW_GRAD_BOARD_PREFIX) in board_sources_ok)
         raw_board_seen_ids = {job["id"] for board in boards.values() for job in board}
         board_seen_ids = {job["id"] for board in boards.values() for job in board
-                          if not watcher.title_excluded(job.get("title"), cfg)}
+                          if not (watcher.title_excluded if job.get("kind") == "new_grad" else watcher.internship_excluded)(
+                              job.get("title"), cfg)}
         workday_present_ids = {job["id"] for source, board in boards.items()
                                if source.startswith("workday:") and source not in board_sources_ok
                                for job in board}

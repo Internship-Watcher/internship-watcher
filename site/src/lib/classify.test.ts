@@ -1,16 +1,13 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ageLabel, inferCategory, graduateOnly, initials, timeGroup, workMode } from "./classify.ts";
 
+// The pipeline applies the same rule and reads the same list (tests/test_filter_fixes.py).
+const titles = JSON.parse(readFileSync(new URL("./graduate-titles.json", import.meta.url), "utf8"));
 test("graduateOnly spots titles that undergraduates can't apply to", () => {
-  for (const title of ["PhD Research Intern, Robotics", "Ph.D. Machine Learning Intern", "Software Engineer Intern (Master's)",
-    "MS Intern - Hardware", "Application Engineer Intern, MS - Summer 2027", "MBA Product Intern", "Graduate Student Intern",
-    "Software Engineering Intern (Graduate)", "Graduate Data Science Internship"]) assert.equal(graduateOnly(title), true, title);
-  for (const title of ["Software Engineering Intern", "Systems Engineering Intern", "New Graduate Software Engineer",
-    "Undergraduate Research Intern", "Master Data Management Intern", "Quant Research Intern (BS/MS)", "Bachelor's or Master's Intern",
-    "Undergraduate/Graduate Intern", "Systems Engineer Intern - Summer 2027 - Canton, MS", "IT Intern (Ocean Springs, MS)"]) {
-    assert.equal(graduateOnly(title), false, title);
-  }
+  for (const title of titles.graduateOnly) assert.equal(graduateOnly(title), true, title);
+  for (const title of titles.open) assert.equal(graduateOnly(title), false, title);
 });
 
 test("inferCategory prefers the title, then the source column", () => {

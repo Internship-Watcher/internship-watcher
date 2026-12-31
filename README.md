@@ -98,8 +98,9 @@ Everything is in `config.json`, and the pipeline checks it before each scan.
 
 These filters apply across the internship sources.
 
-- **`include_keywords`, `exclude_keywords`:** whole words in the title.
+- **`include_keywords`, `exclude_keywords`:** whole words in the title. An excluded word always drops the job, so use `title_exclude` for a word that can also appear in a technical title, such as "supply chain".
 - **`title_exclude`:** case-insensitive regular expressions. The current patterns spare titles with a technical word, but an unclear title can still be missed. Test a change before merging it.
+- **Graduate-only internships** are dropped: titles that name only a master's, PhD or MBA, and SimplifyJobs listings whose degrees leave out bachelor's and associate's. A title that also names a bachelor's stays. SimplifyJobs' degrees are sometimes wrong, but a copy from the company's own board still shows. The site uses the same title rule, and both are tested against `site/src/lib/graduate-titles.json`.
 - **`exclude_locations`:** whole words. A location that names a US state or the USA is kept, and so is an empty one.
 - **`terms`:** seasons to keep. `keep_unknown_terms` decides what happens to jobs without a season, including SimplifyJobs' `N/A`.
 - **`dedup_days`:** must stay at 30, to match the database's feed view.
@@ -134,7 +135,7 @@ Postman has no direct board. Its jobs come through the lists below.
 
 ### Lists
 
-- **SimplifyJobs (`simplify`):** keeps the companies in `company_keywords`, plus every job in `include_categories`. `category_exclude` and `category_roles` narrow only those category jobs, by title word.
+- **SimplifyJobs (`simplify`):** keeps the companies in `company_keywords`, plus every job in `include_categories`. `category_exclude` and `category_roles` narrow only those category jobs, by title word. Longer names such as "Software Engineering" count as their usual category. A name the pipeline doesn't know keeps jobs whose title matches a role word, and is printed in the log so it can be added to `SIMPLIFY_CATEGORY_NAMES`.
 - **vanshb03 and Jobright:** keep every listing that passes the filters. Jobright reads the repositories in `repos`.
 - **HackedRico (`hackedrico`):** the internships in [HackedRico/2027-cyber-jobs](https://github.com/HackedRico/2027-cyber-jobs), a cybersecurity list (MIT). It has no season field, so a season comes from the title. Its closed rows usually have no link, so those jobs close after 24 hours of absence.
 - **USAJOBS (`usajobs`):** searches for `intern`, `internship` and `student trainee` once an hour. It keeps internships whose titles match the role words for broad boards or whose trainee series is IT (2299), engineering and architecture (0899), or mathematics and statistics (1599). It skips high school programs and office automation, which is clerical work, and infers seasons from titles. It reads up to two 500-result pages per search. The source is enabled by default and runs only when both `USAJOBS_API_KEY` and `USAJOBS_EMAIL` are set in the environment. Set them as secrets in the GitHub `production` environment for scheduled runs.

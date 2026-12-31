@@ -125,7 +125,7 @@ def main(argv=None):
     validate_config(cfg)
     import watcher  # reuse the exact title filter
     include, exclude = cfg.get("include_keywords", ["intern"]), cfg.get("exclude_keywords", [])
-    matcher = lambda title: watcher.matches(title, include, exclude)
+    matcher = lambda title: watcher.matches(title, include, exclude) and not watcher.internship_excluded(title, cfg)
     tracked = {(c["ats"], company_board(c).lower()) for c in cfg["companies"]}
     tracked_names = {c["name"].lower() for c in cfg["companies"]}
 

@@ -63,6 +63,9 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Fixed
 
+- Technical internships are no longer dropped because the title also says something like "supply chain", "recruiting" or "human resources". Student researcher, student worker and technical summer analyst jobs are kept without the word "intern", and broad employers keep cloud, systems administration, compiler, networking, chip and power engineering roles.
+- SimplifyJobs listings filed under a longer category name, such as "Software Engineering", are read again. A category name the pipeline doesn't know no longer hides jobs with a technical title.
+- Internships only open to graduate students are no longer collected, and the ones already listed close.
 - A job link with an encoded null character in its Greenhouse ID can no longer stop a whole run from saving.
 - Job alerts check every copy of a posting for a match, send it once, and use its earliest sighting for the opt-in cutoff.
 - Failed Discord DM opens follow retry delays. Discord buttons apply each signed action once. Turn off, Stop, and Pause take precedence over earlier enable requests.
