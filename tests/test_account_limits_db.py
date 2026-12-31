@@ -7,6 +7,7 @@ import time
 import unittest
 
 import psycopg
+from psycopg import sql
 
 TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,13 +50,19 @@ class AccountLimitTests(unittest.TestCase):
             conn.commit()
             yield conn
 
-    def count(self, table, user=A):
-        with psycopg.connect(TEST_URL) as conn:
-            return conn.execute(f"select count(*) from public.{table} where user_id = %s", (user,)).fetchone()[0]
+    def scalar(self, conn, query, params=()):
+        row = conn.execute(query, params).fetchone()
+        assert row
+        return row[0]
 
-    def refused(self, conn, sql, params=()):
+    def count(self, table, user=A):
+        query = sql.SQL("select count(*) from {} where user_id = %s").format(sql.Identifier("public", table))
+        with psycopg.connect(TEST_URL) as conn:
+            return self.scalar(conn, query, (user,))
+
+    def refused(self, conn, statement, params=()):
         with self.assertRaises(psycopg.errors.ProgramLimitExceeded):
-            conn.execute(sql, params)
+            conn.execute(statement, params)
         conn.rollback()
 
     def test_hidden_roles_stop_at_the_limit_and_undo_makes_room(self):
@@ -81,20 +88,20 @@ class AccountLimitTests(unittest.TestCase):
             with self.assertRaises(psycopg.errors.CheckViolation):
                 conn.execute(insert, ("y" * 601,))
 
-    def parallel(self, sql, first, second):
+    def parallel(self, statement, first, second):
         """Hold the first change open while a second connection tries the next one."""
         errors = []
 
         def late():
             try:
                 with self.signed_in(A) as conn:
-                    conn.execute(sql, second)
+                    conn.execute(statement, second)
                     conn.commit()
             except psycopg.Error as exc:
                 errors.append(type(exc))
 
         with self.signed_in(A) as conn:
-            conn.execute(sql, first)
+            conn.execute(statement, first)
             thread = Thread(target=late)
             thread.start()
             time.sleep(0.4)
@@ -159,8 +166,8 @@ class AccountLimitTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("""insert into auth.users (id, raw_user_meta_data) values
                 ('00000000-0000-0000-0000-00000000000c', jsonb_build_object('full_name', repeat('n', 5000)))""")
-            self.assertEqual(conn.execute("""select length(display_name) from public.profiles
-                where user_id = '00000000-0000-0000-0000-00000000000c'""").fetchone()[0], 200)
+            self.assertEqual(self.scalar(conn, """select length(display_name) from public.profiles
+                where user_id = '00000000-0000-0000-0000-00000000000c'"""), 200)
 
     def test_a_single_edit_stays_fast_at_the_limits(self):
         with self.signed_in(A) as conn:
