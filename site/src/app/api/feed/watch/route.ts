@@ -9,6 +9,7 @@ import { createClient, createViewerClient } from "@/lib/supabase/server";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
 import { readBounded } from "@/lib/read-bounded";
 import { lateWatchFrom, lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
+import { postingKind } from "@/lib/job-kind";
 import { roleId } from "@/lib/feed-groups";
 import { identityFilters } from "@/lib/feed-tracking";
 import { cleanListing } from "@/lib/listing-text";
@@ -50,7 +51,7 @@ export async function POST(request: NextRequest) {
       for (const filter of identityFilters([...wanted])) {
         const { data, error } = await db.from("jobs").select("id,company,title").filter("id", "in", `(${filter})`);
         if (error) throw error;
-        for (const job of data) aliases.push([job.id, roleId(cleanListing({ ...job, terms: null }))]);
+        for (const job of data) aliases.push([job.id, roleId(cleanListing({ ...job, terms: null, kind: postingKind(job.id) }))]);
       }
     }
     return Response.json(aliases, { headers });

@@ -43,11 +43,11 @@ export function parseFilters(params: Params | URLSearchParams): FeedFilters {
     pay: one(params, "pay") === "1",
     sponsor: sponsor === "mentioned" || sponsor === "welcome" ? sponsor : "",
     q: sanitizeSearch(one(params, "q")).slice(0, 120),
-    level: level === "grad" || level === "new" ? level : "bs",
+    level: level === "new" ? level : "bs",
     cats: [...new Set(all(params, "cat").join(",").split(",").map((value) => value.trim()).filter(isCategory))],
     posted: Object.hasOwn(POSTED, posted) ? (posted as Posted) : "45d",
-    term: TERM_OPTIONS.includes(term) ? term : "",
-    listedTerm: TERM_OPTIONS.includes(term) && one(params, "listed") === "1",
+    term: level !== "new" && TERM_OPTIONS.includes(term) ? term : "",
+    listedTerm: level !== "new" && TERM_OPTIONS.includes(term) && one(params, "listed") === "1",
     loc: cleanText(one(params, "loc")).slice(0, 80),
     remote: one(params, "remote") === "1",
     top: one(params, "top") === "1",
@@ -65,8 +65,10 @@ export function feedHref(filters: FeedFilters, patch: Partial<FeedFilters> = {})
   if (f.level !== "bs") params.set("level", f.level);
   if (f.cats.length) params.set("cat", CATEGORIES.filter((c) => f.cats.includes(c)).join(","));
   if (f.posted !== "45d") params.set("posted", f.posted);
-  if (f.term) params.set("term", f.term);
-  if (f.term && f.listedTerm) params.set("listed", "1");
+  if (f.level !== "new" && f.term) {
+    params.set("term", f.term);
+    if (f.listedTerm) params.set("listed", "1");
+  }
   if (f.loc) params.set("loc", f.loc);
   if (f.remote) params.set("remote", "1");
   if (f.top) params.set("top", "1");
@@ -76,7 +78,7 @@ export function feedHref(filters: FeedFilters, patch: Partial<FeedFilters> = {})
 }
 
 export function hasActiveFilters(f: FeedFilters) {
-  return Boolean(f.pay || f.sponsor || f.q || f.cats.length || f.posted !== "45d" || f.term || f.loc || f.remote || f.top || f.company);
+  return Boolean(f.pay || f.sponsor || f.q || f.cats.length || f.posted !== "45d" || (f.level !== "new" && f.term) || f.loc || f.remote || f.top || f.company);
 }
 
 // ---------- Search parsing ----------

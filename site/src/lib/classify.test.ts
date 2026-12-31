@@ -1,26 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ageLabel, inferCategory, inferLevel, isBothLevels, initials, timeGroup, workMode } from "./classify.ts";
+import { ageLabel, inferCategory, graduateOnly, initials, timeGroup, workMode } from "./classify.ts";
 
-test("inferLevel spots graduate-only titles", () => {
-  assert.equal(inferLevel("PhD Research Intern, Robotics"), "grad");
-  assert.equal(inferLevel("Ph.D. Machine Learning Intern"), "grad");
-  assert.equal(inferLevel("Software Engineer Intern (Master's)"), "grad");
-  assert.equal(inferLevel("MS Intern - Hardware"), "grad");
-  assert.equal(inferLevel("MBA Product Intern"), "grad");
-  assert.equal(inferLevel("Graduate Student Intern"), "grad");
-  assert.equal(inferLevel("Software Engineering Intern"), "bs");
-  assert.equal(inferLevel("Systems Engineering Intern"), "bs");
-  assert.equal(inferLevel("New Graduate Software Engineer"), "bs");
-  assert.equal(inferLevel("Software Engineering Intern (Graduate)"), "grad");
-  assert.equal(inferLevel("Graduate Data Science Internship"), "grad");
-  assert.equal(inferLevel("Undergraduate Research Intern"), "bs");
-  assert.equal(inferLevel("Master Data Management Intern"), "bs");
-});
-
-test("isBothLevels spots titles open to undergraduates and graduates", () => {
-  for (const title of ["Quant Research Intern (BS/MS)", "Bachelor's or Master's Intern", "Undergraduate/Graduate Intern"]) assert.equal(isBothLevels(title), true, title);
-  for (const title of ["Software Intern", "Software Intern (BS)", "MS Intern", "Undergraduate Intern"]) assert.equal(isBothLevels(title), false, title);
+test("graduateOnly spots titles that undergraduates can't apply to", () => {
+  for (const title of ["PhD Research Intern, Robotics", "Ph.D. Machine Learning Intern", "Software Engineer Intern (Master's)",
+    "MS Intern - Hardware", "Application Engineer Intern, MS - Summer 2027", "MBA Product Intern", "Graduate Student Intern",
+    "Software Engineering Intern (Graduate)", "Graduate Data Science Internship"]) assert.equal(graduateOnly(title), true, title);
+  for (const title of ["Software Engineering Intern", "Systems Engineering Intern", "New Graduate Software Engineer",
+    "Undergraduate Research Intern", "Master Data Management Intern", "Quant Research Intern (BS/MS)", "Bachelor's or Master's Intern",
+    "Undergraduate/Graduate Intern", "Systems Engineer Intern - Summer 2027 - Canton, MS", "IT Intern (Ocean Springs, MS)"]) {
+    assert.equal(graduateOnly(title), false, title);
+  }
 });
 
 test("inferCategory prefers the title, then the source column", () => {

@@ -36,5 +36,5 @@ test("deleting clears this account's saved search and the visit cookies, nothing
     }
   }
   assert.deepEqual([...store.keys()], ["intrn:watch:v1:anon", "theme"]);
-  assert.deepEqual(cookies, ["intrn_lv", "intrn_lv_s", "intrn_tz"].map((name) => `${name}=; path=/; max-age=0; samesite=lax`));
+  assert.deepEqual(cookies, ["intrn_lv", "intrn_lv_s", "intrn_lv_new", "intrn_lv_new_s", "intrn_tz"].map((name) => `${name}=; path=/; max-age=0; samesite=lax`));
 });

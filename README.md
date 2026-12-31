@@ -145,7 +145,7 @@ Postman has no direct board. Its jobs come through the lists below.
 
 The `new_grad` block defaults to `{"enabled": false, "max_age_days": 14}`. When enabled, the pipeline reads the SimplifyJobs New-Grad-Positions and vanshb03 New-Grad-2027 lists. It also checks the Greenhouse, Lever and Ashby responses it already downloads for titles such as “new graduate,” “early career,” “entry level” or “class of 2027.”
 
-New grad jobs use the shared title and location exclusions and skip internship, co-op, senior, staff, principal, lead, manager, PhD and MBA titles. SimplifyJobs keeps Hardware, Quant, Software, AI/ML/Data and Product listings whose listed degrees include a bachelor's degree. Listings with no degree specified can qualify.
+New grad jobs use the shared title and location exclusions and skip internship, co-op, senior, staff, principal, lead, manager, director, mid-level, PhD and MBA titles, and levels above 1 such as “Engineer 2” unless the title also names level 1. Associate product manager roles stay. SimplifyJobs keeps Hardware, Quant, Software, AI/ML/Data and Product listings whose listed degrees include a bachelor's degree. Listings with no degree specified can qualify.
 
 A first sighting needs a posting date within `new_grad.max_age_days`. Some boards omit a posting date, so their undated jobs qualify only if the pipeline already knows that listing ID. A known listing can stay open or reopen at any age. New grad jobs have their own closure checkpoints and never qualify for job alerts. The public feed shows the internship when both kinds share a posting identity.
 

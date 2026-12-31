@@ -53,7 +53,8 @@ After the migration and a successful run of the updated pipeline, enable the van
 - Text, buttons and rows are larger across the site, and pages use more of a wide screen.
 - Picking a term in the feed keeps roles that list no term, which is most of them. Untick "Include roles with no listed term" to leave them out. A season typed in the search box still matches exactly.
 - Your companies starts empty and holds only what you add; the default list still drives the signed-out feed. An existing account keeps the companies it added, not the defaults. The presets are gone, and For you covers every company until you limit it.
-- Titles that say "Graduate" are under the Grad tab, and BS/MS roles are under both tabs. A New grad tab says those roles are coming soon.
+- The Grad tab is gone. Internships only for Master's or PhD students no longer show or send alerts, and BS/MS ones stay under Undergrad.
+- New grad shows full-time new grad roles when the feed has them, with counts, watched searches, For you and tracker actions. Season filters and preferred seasons apply to internships.
 - The pipeline downloads far less from Supabase, to stay within the free plan's 5 GB a month: an estimated 1.5 GB, down from about 7.9. The laptop's results and the short link cache are stored compressed, and list and board jobs are compared inside the database.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.

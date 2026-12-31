@@ -1,4 +1,4 @@
-import { inferCategory } from "./classify.ts";
+import { graduateOnly, inferCategory } from "./classify.ts";
 import { PLACEHOLDER_TERM } from "./listing-text.ts";
 import { placeMatcher } from "./places.ts";
 
@@ -52,6 +52,7 @@ export function alertMatcher(prefs: AlertPrefs): (job: AlertJob) => boolean {
   const terms = new Set(clean(prefs.terms).map(value => value.toLowerCase()));
   return job => {
     const title = job.title ?? "";
+    if (graduateOnly(title)) return false;
     if (excluded.some(pattern => pattern.test(title))) return false;
     if (roles.length || categories.size) {
       const category = inferCategory(title, job.category);

@@ -93,3 +93,10 @@ test("database error codes become plain sentences", () => {
   assert.match(alertErrorMessage({ message: "alert_device_conflict" }), /another account/);
   assert.equal(alertErrorMessage(new Error("boom")), "That didn’t work. Check your connection and try again.");
 });
+
+test("a new grad listing is absent from the Discord and phone estimate", () => {
+  const now = Date.parse("2026-12-30T12:00:00Z");
+  const job = { company: "Acme", title: "Engineer", location: "Remote", terms: [], category: null,
+    first_seen: new Date(now - 1000).toISOString(), kind: "new_grad" as const };
+  assert.deepEqual(countRecentMatches([job], () => true, ["Acme"], false, now), { matches: 0, top: 0 });
+});

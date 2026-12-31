@@ -235,3 +235,18 @@ test("only-my-companies is ignored until the list has a company", () => {
   assert.equal(rankRecommendations(jobs, profile({ preferences: prefs, topCompanies: [] }), at).length, 1);
   assert.equal(rankRecommendations(jobs, profile({ preferences: prefs, topCompanies: ["Elsewhere"] }), at).length, 0);
 });
+
+test("New grad For you keeps role preferences, ignores seasons and excludes internships", () => {
+  const grad = candidate({ id: "grad", kind: "new_grad", terms: ["Fall 2027"] });
+  const gradOther = candidate({ id: "other", kind: "new_grad", title: "Graphic Designer", terms: ["Summer 2027"], category: null });
+  const intern = candidate({ id: "intern", terms: ["Summer 2027"] });
+  const p = profile({ preferences: preferences({ roles: ["software"], terms: ["Summer 2027"] }) });
+  for (const [level, expected] of [["bs", "intern"], ["new", "grad"]] as const) {
+    const { jobs } = selectFeed([grad, gradOther, intern], { ...DEFAULT_FILTERS, forYou: true, level },
+      { now, topCompanies: [], lastVisit: null });
+    const groups = new Map(jobs.map(group => [group.roleId, group]));
+    const ranked = rankRecommendations(jobs.flatMap(group => group.openings), p, now, groups);
+    assert.deepEqual(ranked.map(({ job }) => job.id), [expected]);
+    if (level === "new") assert.deepEqual(ranked[0].reasons, ["Matches “software”"]);
+  }
+});

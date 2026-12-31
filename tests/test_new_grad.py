@@ -116,6 +116,18 @@ class NewGradDiscoveryTests(unittest.TestCase):
         self.assertEqual({j["id"] for j in jobs},
                          {f"simplify_new_grad:{id_}" for id_ in ("bachelors", "unlisted", "missing")})
 
+    def test_titles_above_entry_level_are_left_out(self):
+        above = ("Software Engineer 2", "Software Engineer II", "Engineer 2 – Systems", "Electrical Engineer Level 2",
+                 "Printed Circuit Board Designer 3", "Process Engineer 4 - Technology", "Data Scientist, III",
+                 "Associate Director – Digital/Data", "Mid-Level Software Engineer", "Product Manager",
+                 "Senior Associate Product Manager", "Associate Product Marketing Manager")
+        entry = ("Software Engineer 1", "Software Engineer I", "Software Engineer 1/2 - Radar", "Data Scientist 1, 2, Or 3",
+                 "Software Engineer I/II", "Software Engineer - Team 2", "New Grad 2027: Software Engineer", "Web3 Engineer",
+                 "Software Engineer, 24/7 Operations", "Engineer, Class of 2027",
+                 "Associate Product Manager", "Associate Technical Product Manager", "Product Manager, New Grad")
+        jobs, _, _ = self.scan(CFG, {SIMPLIFY: [listing(title, title=title) for title in (*above, *entry)], VANSH: []})
+        self.assertEqual({j["title"] for j in jobs}, set(entry))
+
     def test_board_markers_use_only_supported_boards_and_existing_responses(self):
         companies = [{"name": ats, "ats": ats, "board": "acme"}
                      for ats in ("greenhouse", "lever", "ashby", "smartrecruiters", "oracle")]

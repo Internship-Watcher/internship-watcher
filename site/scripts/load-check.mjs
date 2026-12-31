@@ -52,9 +52,11 @@ const companies = Object.keys(domains);
 const titles = ["Software Engineering", "Design", "Data Science", "Mechanical Engineering", "Product", "Robotics"];
 const jobs = Array.from({ length: 22_750 }, (_, row) => {
   const i = (row * 7919) % 22_750;
-  const id = `ashby:fixture-${i % 173}:${i.toString(36)}-${(i * 71237).toString(36)}`;
+  // One in eight is a new grad job.
+  const kind = i % 8 ? "internship" : "new_grad";
+  const id = `${i % 8 ? "" : "new_grad:"}ashby:fixture-${i % 173}:${i.toString(36)}-${(i * 71237).toString(36)}`;
   return {
-    id, identity: id, member_identities: [id], company: companies[i % companies.length],
+    id, kind, identity: id, member_identities: [id], company: companies[i % companies.length],
     title: `${titles[i % titles.length]} Intern – Team ${i}`, location: ["Seattle, WA", "Austin, TX", "Remote", "New York, NY"][i % 4],
     url: `https://jobs.example.test/positions/${id}`, source: "ashby", category: null,
     terms: i % 7 ? [] : ["Summer 2027"], first_seen: new Date(now - (i < 10 ? i + 1 : i + 60) * MIN).toISOString(),

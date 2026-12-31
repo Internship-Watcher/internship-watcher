@@ -1,5 +1,6 @@
 import { FeedBrowser } from "@/components/feed/feed-browser";
-import { feedPage, visitTime } from "@/lib/feed-server";
+import { feedPage } from "@/lib/feed-server";
+import { lastFeedVisit } from "@/lib/feed-visit";
 import { feedHref, parseFilters } from "@/lib/feed";
 import "@/styles/recommendations.css";
 import "@/styles/feed-controls.css";
@@ -23,13 +24,12 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   const filters = parseFilters(params);
   const jar = await cookies();
   const tz = validTimeZone(jar.get("intrn_tz")?.value) ?? "UTC";
-  const visitCookie = jar.get("intrn_lv_s")?.value ?? jar.get("intrn_lv")?.value;
   const [db, { viewer, error }] = await Promise.all([createPageClient(), getPageViewer()]);
   const sessionError = error && error.name !== "AuthSessionMissingError";
-  const initial = sessionError ? null : await feedPage(db, filters, viewer?.id ?? null, visitTime(visitCookie)).catch(() => null);
+  const initial = sessionError ? null : await feedPage(db, filters, viewer?.id ?? null, lastFeedVisit(filters.level, jar)).catch(() => null);
   return <div className="container page feed-page">
     <header className="feed-mast">
-      <h1>Internship feed<span>.</span></h1>
+      <h1>Job feed<span>.</span></h1>
       <Horizon />
     </header>
     {initial ? <FeedBrowser key={initial.now} initial={initial} tz={tz} openSearch={params.search === "1"} />

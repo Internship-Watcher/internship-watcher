@@ -51,7 +51,14 @@ NEW_GRAD_TITLE = re.compile(
     r"|entry[\s‐‑–—-]+level|class\s+of\s+20\d{2})\b", re.I)
 NEW_GRAD_EXCLUDED_TITLE = re.compile(
     r"\b(?:intern|internship|co[\s‐‑–—-]?op|co[\s‐‑–—-]?operative|senior|sr|staff|principal|lead|manager"
-    r"|p\.?h\.?d|m\.?b\.?a)s?\b", re.I)
+    r"|director|mid[\s‐‑–—-]?level|p\.?h\.?d|m\.?b\.?a)s?\b", re.I)
+# "Engineer 2" needs experience. "Engineer 1/2" is open to new grads, so a title that also names level 1 stays.
+ABOVE_ENTRY_LEVEL = re.compile(
+    r"\b(?:engineer|engineering|developer|scientist|analyst|designer|technician|programmer|administrator|architect"
+    r"|specialist|consultant|researcher|associate|level),?\s+(?:level\s+)?(?:[2-9]|ii|iii|iv|v)\b", re.I)
+ENTRY_LEVEL_NUMBER = re.compile(r"\b(?:1|i)\b", re.I)
+# Associate product manager is a new grad role, not a management one.
+PRODUCT_MANAGER = re.compile(r"\b(associate\s+)?(?:technical\s+)?product\s+managers?\b", re.I)
 
 HACKEDRICO_URL = "https://raw.githubusercontent.com/HackedRico/2027-cyber-jobs/main/listings.json"
 
@@ -533,8 +540,15 @@ def title_excluded(title, cfg):
                for pattern in cfg.get("title_exclude", []))
 
 
+def new_grad_title_excluded(title):
+    if any(match[1] for match in PRODUCT_MANAGER.finditer(title)) or NEW_GRAD_TITLE.search(title):
+        title = PRODUCT_MANAGER.sub(" ", title)
+    return bool(NEW_GRAD_EXCLUDED_TITLE.search(title)
+                or (ABOVE_ENTRY_LEVEL.search(title) and not ENTRY_LEVEL_NUMBER.search(title)))
+
+
 def new_grad_board_title(title):
-    return bool(NEW_GRAD_TITLE.search(title or "") and not NEW_GRAD_EXCLUDED_TITLE.search(title or ""))
+    return bool(NEW_GRAD_TITLE.search(title or "") and not new_grad_title_excluded(title))
 
 
 def listing_matches(job, cfg):
@@ -544,7 +558,7 @@ def listing_matches(job, cfg):
     exclude = cfg.get("exclude_keywords", [])
     if job.get("kind") == "new_grad":
         blocked = _keyword_regex(tuple(exclude))
-        return (bool(title and title != "Untitled") and not NEW_GRAD_EXCLUDED_TITLE.search(title)
+        return (bool(title and title != "Untitled") and not new_grad_title_excluded(title)
                 and not (blocked and blocked.search(title.lower())))
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
     include = cfg.get("include_keywords", ["intern"])
