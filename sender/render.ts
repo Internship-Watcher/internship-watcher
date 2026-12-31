@@ -1,0 +1,54 @@
+import type { DiscordPayload, Job, Kind, PhonePayload } from "./types.ts";
+
+const MAX_ROLES = 10;
+
+function cleanText(value: string | null): string {
+  return (value ?? "").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+function clip(value: string, length: number): string {
+  if (value.length <= length) return value;
+  return value.slice(0, length - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
+}
+
+function escapeDiscord(value: string): string {
+  return value.replace(/[\\`*_{}\[\]()<>#+\-.!|~]/g, "\\$&")
+    .replace(/@/g, "@\u200b").replace(/:/g, ":\u200b");
+}
+
+function roleLines(jobs: Job[], limit: number, escape = (value: string) => value): string[] {
+  const lines = jobs.slice(0, MAX_ROLES).map(({ title, company }) =>
+    clip(escape(cleanText(company)), Math.floor(limit / 3)) + " · " + clip(escape(cleanText(title)), Math.floor(limit * 2 / 3)));
+  if (jobs.length > MAX_ROLES) lines.push(`and ${jobs.length - MAX_ROLES} more`);
+  return lines;
+}
+
+function intro(kind: Kind, count: number): string {
+  if (kind === "confirm") return "INTRN alerts are on. You’ll get new roles that match your settings.";
+  if (kind === "test") return "This is a test from INTRN. Your alerts are working.";
+  return count === 1 ? "1 new role matches your settings" : `${count} new roles match your settings`;
+}
+
+export function renderDiscord(kind: Kind, jobs: Job[], site: string, buttons: boolean): DiscordPayload {
+  const settings = site + "/settings#alerts";
+  const footer = kind === "jobs" ? `<${site}/> · <${settings}>` : `<${settings}>`;
+  const heading = intro(kind, jobs.length);
+  const limit = Math.min(175, Math.floor((2_000 - heading.length - footer.length - 48) / MAX_ROLES));
+  const content = [heading, ...roleLines(jobs, limit, escapeDiscord), footer].join("\n");
+  const payload: DiscordPayload = { content, allowed_mentions: { parse: [] }, flags: 4 };
+  if (buttons) payload.components = [{ type: 1, components: [
+    { type: 2, style: 2, label: "Pause for a week", custom_id: "alerts:pause_week" },
+    { type: 2, style: 2, label: "Stop alerts", custom_id: "alerts:stop" },
+    { type: 2, style: 5, label: "Alert settings", url: settings },
+  ] }];
+  return payload;
+}
+
+export function renderPhone(kind: Kind, jobs: Job[]): PhonePayload {
+  return {
+    title: kind === "jobs" ? intro(kind, jobs.length) : "INTRN alerts",
+    body: kind === "jobs" ? roleLines(jobs, 73).join("\n") : intro(kind, jobs.length),
+    url: kind === "jobs" ? "/" : "/settings#alerts",
+    tag: "intrn-alerts",
+  };
+}

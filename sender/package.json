@@ -1,0 +1,17 @@
+{
+  "name": "internship-watcher-sender",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON run.ts",
+    "test": "node --test *.test.ts ../site/src/lib/alert-match.test.ts"
+  },
+  "dependencies": {
+    "postgres": "3.4.7",
+    "web-push": "3.6.7"
+  }
+}

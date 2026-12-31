@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { applicationServerKey, deviceLabel, endpointHash, forgetThisDevice, phonePlatform, registerDevice, syncDevice, type PushEnv } from "./push.ts";
+
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
+const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
+const ENDPOINT = "https://fcm.googleapis.com/fcm/send/abc";
+
+function fakes(options: { subscribed?: string; devices?: { id: string; endpointHash: string }[]; failRpc?: string; permission?: NotificationPermission } = {}) {
+  const calls: [string, unknown][] = [];
+  const store = new Map<string, string>();
+  let subscription: ReturnType<typeof make> | null = options.subscribed ? make(options.subscribed) : null;
+  function make(endpoint: string) {
+    return {
+      endpoint,
+      toJSON: () => ({ endpoint, keys: { p256dh: "p", auth: "a" } }),
+      unsubscribe: async () => { calls.push(["unsubscribe", endpoint]); subscription = null; return true; },
+    };
+  }
+  const env: PushEnv = {
+    registration: async () => ({ pushManager: {
+      getSubscription: async () => subscription,
+      subscribe: async () => (subscription = make(ENDPOINT)),
+    } }),
+    permission: () => options.permission ?? "granted",
+    requestPermission: async () => { calls.push(["ask", null]); return options.permission ?? "granted"; },
+    storage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value); }, removeItem: key => { store.delete(key); } },
+    userAgent: ANDROID,
+  };
+  const db = { rpc: async (name: string, args?: unknown) => {
+    calls.push([name, args]);
+    if (name === options.failRpc) return { data: null, error: { message: "boom" } };
+    return { data: name === "get_alert_settings" ? { discordLinked: false, channels: [], devices: options.devices ?? [] } : "new-id", error: null };
+  } };
+  return { env, db, calls, store, current: () => subscription?.endpoint ?? null };
+}
+
+test("iPhone, Android and everything else are told apart", () => {
+  assert.equal(phonePlatform(IPHONE, 5), "ios");
+  assert.equal(phonePlatform(ANDROID, 5), "android");
+  assert.equal(phonePlatform(MAC, 5), "ios", "an iPad asking for the desktop site");
+  assert.equal(phonePlatform(MAC, 0), "other");
+  assert.equal(deviceLabel(IPHONE), "iPhone");
+  assert.equal(deviceLabel(ANDROID), "Android (Chrome)");
+});
+
+test("endpoint hashes match the database's lowercase hex sha256", async () => {
+  assert.equal(await endpointHash(ENDPOINT), createHash("sha256").update(ENDPOINT).digest("hex"));
+});
+
+test("the public key is decoded from URL-safe base64", () => {
+  assert.deepEqual([...applicationServerKey("-_8A")], [251, 255, 0]);
+});
+
+test("adding a phone asks first, then saves the subscription", async () => {
+  const { env, db, calls, store } = fakes();
+  assert.equal(await registerDevice(db, env, "user-1", "-_8A"), "added");
+  assert.deepEqual(calls.map(call => call[0]), ["ask", "add_alert_device"]);
+  assert.deepEqual(calls[1][1], { p_endpoint: ENDPOINT, p_p256dh: "p", p_auth: "a", p_label: "Android (Chrome)" });
+  assert.equal(JSON.parse(store.get("intrn:push:v1")!).userId, "user-1");
+});
+
+test("a refused permission saves nothing", async () => {
+  const { env, db, calls } = fakes({ permission: "denied" });
+  assert.equal(await registerDevice(db, env, "user-1", "-_8A"), "denied");
+  assert.deepEqual(calls.map(call => call[0]), ["ask"]);
+});
+
+test("signing out unsubscribes this browser and removes only this device", async () => {
+  const hash = await endpointHash(ENDPOINT);
+  const { env, db, calls, current } = fakes({ subscribed: ENDPOINT, devices: [{ id: "other", endpointHash: "0" }, { id: "mine", endpointHash: hash }] });
+  await forgetThisDevice(db, env);
+  assert.equal(current(), null);
+  assert.deepEqual(calls.filter(call => call[0] === "remove_alert_device"), [["remove_alert_device", { p_id: "mine" }]]);
+});
+
+test("this browser is still unsubscribed when the database cannot be reached", async () => {
+  const { env, db, current } = fakes({ subscribed: ENDPOINT, failRpc: "get_alert_settings" });
+  await forgetThisDevice(db, env);
+  assert.equal(current(), null);
+});
+
+test("a changed subscription replaces the saved one, adding before removing", async () => {
+  const oldHash = await endpointHash("https://fcm.googleapis.com/fcm/send/old");
+  const { env, db, calls, store } = fakes({ subscribed: ENDPOINT, devices: [{ id: "old", endpointHash: oldHash }] });
+  store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: oldHash }));
+  await syncDevice(db, env, "user-1");
+  assert.deepEqual(calls.map(call => call[0]), ["get_alert_settings", "add_alert_device", "remove_alert_device"]);
+});
+
+test("a phone removed elsewhere is not added back, and another account drops the subscription", async () => {
+  const hash = await endpointHash(ENDPOINT);
+  const same = fakes({ subscribed: ENDPOINT });
+  same.store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: hash }));
+  await syncDevice(same.db, same.env, "user-1");
+  assert.deepEqual(same.calls, []);
+
+  const other = fakes({ subscribed: ENDPOINT });
+  other.store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: hash }));
+  await syncDevice(other.db, other.env, "user-2");
+  assert.equal(other.current(), null);
+  assert.equal(other.store.size, 0);
+});

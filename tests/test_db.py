@@ -461,6 +461,9 @@ class JobsDatabaseTests(unittest.TestCase):
             for name in ("20261126000000_init.sql", "20261129000000_workday_results.sql",
                          "20270101000500_workday_link_candidates.sql"):
                 conn.execute((root / "supabase/migrations" / name).read_bytes())
+            # The alerts migration needs the whole schema; these tests need only its columns.
+            conn.execute("""alter table public.jobs add column posted_at timestamptz,
+                            add column alert_suppressed boolean not null default false""")
 
     @staticmethod
     def job(**changes):

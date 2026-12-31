@@ -631,3 +631,55 @@ do $$ declare summary jsonb; product jsonb; begin
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;
+
+-- Alert preferences and targets are accessible only through caller-scoped RPCs.
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000aa'),
+  ('00000000-0000-0000-0000-0000000000bb');
+insert into auth.identities (user_id, provider, provider_id)
+  values ('00000000-0000-0000-0000-0000000000aa', 'discord', '1003');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000aa', false);
+select public.add_alert_device('https://fcm.googleapis.com/fcm/send/rls-a', 'key', 'auth', 'A phone');
+do $$ begin
+  assert jsonb_array_length(public.get_alert_settings()->'channels') = 2;
+  assert jsonb_array_length(public.get_alert_settings()->'devices') = 1;
+  begin
+    perform public.add_alert_device('https://fcm.googleapis.com.evil.example/test', 'k', 'a', 'bad');
+    raise exception 'FAIL: accepted bad push host';
+  exception when invalid_parameter_value then null; end;
+end $$;
+reset role;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000bb', false);
+do $$ begin
+  assert public.get_alert_settings()->'devices' = '[]'::jsonb, 'B sees none of A phones';
+  begin
+    perform 1 from public.alert_devices;
+    raise exception 'FAIL: browser read another account target';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.alert_settings set status = 'off';
+    raise exception 'FAIL: browser modified settings directly';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.alert_discord_action('1003', 'stop');
+    raise exception 'FAIL: browser invoked Discord service RPC';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
+set role alert_sender;
+do $$ declare rel record; begin
+  for rel in select oid, relname from pg_class
+    where relnamespace = 'public'::regnamespace and relkind in ('r', 'p', 'v', 'm', 'f')
+  loop
+    assert not has_table_privilege(current_user, rel.oid, 'SELECT'), rel.relname;
+    assert not has_any_column_privilege(current_user, rel.oid, 'SELECT'), rel.relname;
+  end loop;
+  begin
+    perform public.get_alert_settings();
+    raise exception 'FAIL: sender called site RPC';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;

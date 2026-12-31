@@ -14,7 +14,9 @@ export async function middleware(request: NextRequest) {
   // The minute-by-minute watch poll is public unless it asks for personal top companies,
   // in which case the route resolves the session itself. Skip the per-request auth round trip.
   // Account deletion must verify the session only after checking origin and confirmation.
-  if (["/api/feed/watch", "/api/collect", "/api/account/delete"].includes(request.nextUrl.pathname)) return NextResponse.next({ request });
+  // Discord's clicks carry no session, and the alert worker and manifest are public files.
+  if (["/api/feed/watch", "/api/collect", "/api/account/delete", "/api/discord/interactions", "/sw.js", "/manifest.webmanifest"]
+    .includes(request.nextUrl.pathname)) return NextResponse.next({ request });
   let response = NextResponse.next({ request });
   const { url: supabaseUrl, key: supabaseKey } = getSupabaseEnv();
   const supabase = createServerClient<Database>(supabaseUrl, supabaseKey, {

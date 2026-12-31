@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { handleInteraction, type InteractionDeps } from "./discord-interactions.ts";
+
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const KEY = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
+const now = Date.parse("2026-12-30T12:00:00Z");
+
+function request(body: unknown, { at = now, tamper = false, signature }: { at?: number; tamper?: boolean; signature?: string } = {}) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  const timestamp = String(Math.floor(at / 1000));
+  return new Request("https://intrn.test/api/discord/interactions", {
+    method: "POST",
+    headers: {
+      "x-signature-ed25519": signature ?? sign(null, Buffer.from(timestamp + text), privateKey).toString("hex"),
+      "x-signature-timestamp": timestamp,
+    },
+    body: tamper ? text + " " : text,
+  });
+}
+
+function deps(status = "paused") {
+  const actions: [string, string][] = [];
+  const value: InteractionDeps = { now: () => now, act: async (id, action) => { actions.push([id, action]); return status; } };
+  return { value, actions };
+}
+
+const click = (custom_id: string, extra: object = { user: { id: "123456789012345678" } }) => ({ type: 3, data: { custom_id }, ...extra });
+
+test("Discord's ping is answered", async () => {
+  const response = await handleInteraction(request({ type: 1 }), KEY, deps().value);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { type: 1 });
+});
+
+test("a missing key turns the route off", async () => {
+  assert.equal((await handleInteraction(request({ type: 1 }), undefined, deps().value)).status, 503);
+});
+
+test("bad signatures, changed bodies and old timestamps are refused before anything runs", async () => {
+  const { value, actions } = deps();
+  for (const bad of [
+    request(click("alerts:stop"), { tamper: true }),
+    request(click("alerts:stop"), { signature: "00".repeat(64) }),
+    request(click("alerts:stop"), { signature: "nonsense" }),
+    request(click("alerts:stop"), { at: now - 6 * 60_000 }),
+    request(click("alerts:stop"), { at: now + 6 * 60_000 }),
+  ]) assert.equal((await handleInteraction(bad, KEY, value)).status, 401);
+  assert.deepEqual(actions, []);
+});
+
+test("an oversized body is refused", async () => {
+  assert.equal((await handleInteraction(request(" ".repeat(70_000)), KEY, deps().value)).status, 413);
+});
+
+test("the two buttons act on the signed user and reply only to them", async () => {
+  const { value, actions } = deps();
+  for (const body of [click("alerts:pause_week"), click("alerts:stop", { member: { user: { id: "987654321098765432" } } })]) {
+    const reply = await (await handleInteraction(request(body), KEY, value)).json() as { type: number; data: { flags: number; content: string } };
+    assert.equal(reply.type, 4);
+    assert.equal(reply.data.flags, 64);
+    assert.ok(reply.data.content);
+  }
+  assert.deepEqual(actions, [["123456789012345678", "pause_week"], ["987654321098765432", "stop"]]);
+});
+
+test("unknown buttons, unknown people and database failures get a private reply", async () => {
+  const content = async (body: unknown, value: InteractionDeps) => {
+    const reply = await (await handleInteraction(request(body), KEY, value)).json() as { data: { flags: number; content: string } };
+    assert.equal(reply.data.flags, 64);
+    return reply.data.content;
+  };
+  const { value, actions } = deps("unknown_user");
+  assert.match(await content(click("alerts:delete_everything"), value), /settings/i);
+  assert.match(await content(click("alerts:stop", {}), value), /settings/i);
+  assert.deepEqual(actions, []);
+  assert.match(await content(click("alerts:stop"), value), /couldn’t find/i);
+  assert.match(await content(click("alerts:stop"), { now: () => now, act: async () => { throw new Error("down"); } }), /didn’t work/i);
+});

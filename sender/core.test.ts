@@ -1,0 +1,266 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { runTick } from "./core.ts";
+import { makeDiscord } from "./discord.ts";
+import type { Claim, Database, Delivery, Detail, Job, Outcome } from "./types.ts";
+
+const job: Job = {
+  identity: "private-identity", company: "Example", title: "Software Engineer", location: "Texas",
+  terms: [], category: "SWE", firstSeen: "2027-08-01T00:00:00Z", url: "https://example.com/private-url",
+};
+const claim: Claim = {
+  userId: "private-user-id", channel: "discord", kind: "jobs", discordUserId: "123456789",
+  dmChannelId: "987654321", devices: [],
+  prefs: { roles: ["engineer"], locations: [], terms: [], categories: [], excludeRoles: [], keepUnknownTerms: true },
+  through: "2027-08-01T00:10:00Z", candidates: [{ job: 0, top: false }],
+};
+type Row = Delivery & { state: "queued" | "sending" | Outcome; started: number; due: number };
+class FakeDatabase implements Database {
+  enabled = true;
+  limit = 10_000;
+  pending: Claim[] = [{ ...claim }];
+  jobs: Job[] = [job];
+  rows: Row[] = [];
+  ledgers: string[][] = [];
+  clock = 0;
+  tickCalls = 0;
+  claimBytes = 0;
+  projectedBytes = 0;
+  pauseReason: string | undefined;
+  crash = false;
+  leases = new Map<Claim, number>();
+  async alert_tick_begin() {
+    this.tickCalls++;
+    for (const row of this.rows) if (row.state === "sending" && this.clock - row.started >= 90_000) row.state = "unknown";
+    return { sendsEnabled: this.enabled, maxSends: this.limit, allowlist: null };
+  }
+  async alert_claim(_worker: string, limit: number) {
+    const claims = this.pending.filter(item => (this.leases.get(item) ?? 0) <= this.clock).slice(0, limit);
+    for (const item of claims) this.leases.set(item, this.clock + 120_000);
+    const result = { jobs: claims.length ? this.jobs : [], claims };
+    this.claimBytes += Buffer.byteLength(JSON.stringify(result));
+    const packed = claims.map(({ candidates, ...item }) => {
+      const bytes = Buffer.alloc(candidates.length * 4);
+      for (const [position, { job, top }] of candidates.entries()) {
+        bytes.writeInt32BE(job * 2 + Number(top), position * 4);
+      }
+      // Match PostgreSQL encode(..., 'base64') line wrapping in the wire estimate.
+      const packedCandidates = bytes.toString("base64").match(/.{1,76}/g)?.join("\n") ?? "";
+      return { ...item, packedCandidates };
+    });
+    this.projectedBytes += Buffer.byteLength(JSON.stringify({ jobs: result.jobs, claims: packed }));
+    return result;
+  }
+  async alert_create_batch(...[, userId, channel, kind, identities, , deliveries]: Parameters<Database["alert_create_batch"]>) {
+    this.pending = this.pending.filter(item => item.userId !== userId || item.channel !== channel);
+    const item = channel === "phone" ? { ...claim, devices: phoneDevices } : claim;
+    if (kind === "jobs" && identities.length) this.ledgers.push(identities);
+    return deliveries.map(({ target, payload }) => {
+      const deliveryId = String(this.rows.length + 1);
+      const nonce = "nonce-" + deliveryId;
+      this.rows.push({ deliveryId, target, nonce, userId, channel, payload,
+        dmChannelId: item.dmChannelId,
+        device: item.devices.find(device => device.id === target) ?? null, state: "queued", started: 0, due: 0 });
+      return { deliveryId, target, nonce };
+    });
+  }
+  async alert_retries(_worker: string, limit: number) {
+    return this.rows.filter(row => (row.state === "retry" || row.state === "queued") && row.due <= this.clock).slice(0, limit);
+  }
+  async alert_begin_send(_worker: string, deliveryId: string | number) {
+    const row = this.rows.find(row => row.deliveryId === deliveryId);
+    if (!this.enabled || !row || !["queued", "retry", "sending"].includes(row.state)) return false;
+    if (row.state !== "sending") row.started = this.clock;
+    row.state = "sending";
+    return true;
+  }
+  async alert_finish(_worker: string, id: string | number, outcome: Outcome, detail: Detail) {
+    if (this.crash) throw new Error("private raw database failure");
+    const row = this.rows.find(row => row.deliveryId === id);
+    if (!row) return;
+    row.state = outcome;
+    row.due = this.clock + (detail.retryAfterSeconds ?? 0) * 1000;
+    if (outcome === "channel_gone") {
+      row.state = "retry";
+      row.dmChannelId = null;
+    }
+  }
+  async alert_set_dm_channel(_worker: string, user: string, id: string) {
+    for (const row of this.rows) if (row.userId === user) row.dmChannelId = id;
+  }
+  async alert_global_pause(_worker: string, reason: string) { this.pauseReason = reason; this.enabled = false; }
+  async alert_tick_end() {}
+}
+
+const phoneDevices = [{ id: "device", endpoint: "https://fcm.googleapis.com/private-path", p256dh: "private-key", auth: "private-auth" }];
+
+function setup(db: FakeDatabase, fetch: typeof globalThis.fetch, options = {}) {
+  const logs: unknown[] = [];
+  const now = () => db.clock;
+  const discord = makeDiscord("private-token", { now, sleep: async ms => { db.clock += ms; }, fetch });
+  const tick = () => runTick({ db, now, discord, worker: "private-worker", site: "https://internships.example",
+    log: summary => logs.push(summary), ...options });
+  return { tick, logs };
+}
+
+test("dry run calls none of the mutating SQL functions", async () => {
+  const db = new FakeDatabase();
+  const { tick } = setup(db, async () => assert.fail("HTTP in dry run"), { dryRun: true });
+  await tick();
+  assert.equal(db.tickCalls, 0);
+  assert.equal(db.claimBytes, 0);
+  assert.equal(db.rows.length, 0);
+});
+
+test("crash after acceptance keeps the ledger and the next tick settles unknown", async () => {
+  const db = new FakeDatabase();
+  let posts = 0;
+  const { tick, logs } = setup(db, async () => { posts++; return new Response(); });
+  db.crash = true;
+  await assert.rejects(tick(), /^Error: tick_failed$/);
+  assert.equal(db.rows[0].state, "sending");
+  assert.deepEqual(db.ledgers, [[job.identity]]);
+  db.clock += 120_000;
+  db.crash = false;
+  await tick();
+  assert.equal(posts, 1);
+  assert.equal(db.rows[0].state, "unknown");
+  assert.doesNotMatch(JSON.stringify(logs), /private|123456789|987654321|internships.example/);
+});
+
+test("Discord timeout after accepting retries within 90 seconds with identical nonce and body", async () => {
+  for (const elapsed of [10_000, 90_000]) {
+    const db = new FakeDatabase();
+    const accepted = new Map();
+    const bodies: string[] = [];
+    const { tick } = setup(db, async (_url, init) => {
+      const body = String(init?.body);
+      const parsed = JSON.parse(body);
+      assert.equal(parsed.enforce_nonce, true);
+      assert.ok(parsed.nonce.length <= 25);
+      bodies.push(body);
+      if (accepted.has(parsed.nonce)) return new Response();
+      accepted.set(parsed.nonce, parsed.content);
+      db.clock += elapsed;
+      throw new Error("private token in synthetic timeout");
+    });
+    await tick();
+    assert.equal(bodies.length, elapsed < 90_000 ? 2 : 1);
+    if (bodies.length === 2) assert.equal(bodies[1], bodies[0]);
+    assert.equal(db.rows[0].state, elapsed < 90_000 ? "sent" : "unknown");
+    assert.equal(accepted.size, 1);
+  }
+});
+
+test("database switch is rechecked after every wait and 401 globally stops both channels", async () => {
+  for (const invalidToken of [false, true]) {
+    const db = new FakeDatabase();
+    db.pending.push({ ...claim, userId: "private-next", channel: "phone", devices: phoneDevices, dmChannelId: null });
+    let posts = 0;
+    const { tick } = setup(db, async () => {
+      posts++;
+      if (invalidToken) return new Response(null, { status: 401 });
+      db.enabled = false;
+      return new Response();
+    }, { push: async (_device: unknown, _payload: unknown, before: () => Promise<boolean>) => {
+      if (!await before()) return null;
+      posts++;
+      return { outcome: "sent" };
+    } });
+    await tick();
+    await tick();
+    assert.equal(posts, 1);
+    assert.equal(db.pauseReason, invalidToken ? "token_invalid" : undefined);
+    if (invalidToken) assert.equal(db.rows[0].state, "retry");
+  }
+});
+
+test("global 429 leaves known-unsent work for the next tick", async () => {
+  const db = new FakeDatabase();
+  db.pending.push({ ...claim, userId: "private-next" });
+  let posts = 0;
+  const fetch: typeof globalThis.fetch = async () => ++posts === 1
+    ? Response.json({ global: true, retry_after: 1 }, { status: 429 }) : new Response();
+  await setup(db, fetch).tick();
+  assert.equal(posts, 1);
+  assert.equal(db.rows[0].state, "retry");
+  db.clock += 120_000;
+  await setup(db, fetch).tick();
+  assert.equal(posts, 3);
+  assert.equal(db.rows.filter(row => row.state === "sent").length, 2);
+});
+
+test("a missing DM channel is reopened on the next tick with the same delivery nonce", async () => {
+  const db = new FakeDatabase();
+  const paths: string[] = [];
+  const bodies: string[] = [];
+  const fetch: typeof globalThis.fetch = async (url, init) => {
+    paths.push(new URL(String(url)).pathname);
+    if (paths.length === 2) return Response.json({ id: "4321" });
+    bodies.push(String(init?.body));
+    return paths.length === 1 ? Response.json({ code: 10003 }, { status: 404 }) : new Response();
+  };
+  await setup(db, fetch).tick();
+  await setup(db, fetch).tick();
+  assert.deepEqual(paths, ["/api/v10/channels/987654321/messages", "/api/v10/users/@me/channels", "/api/v10/channels/4321/messages"]);
+  assert.equal(bodies[0], bodies[1]);
+  assert.equal(db.rows[0].state, "sent");
+});
+
+test("two channels at 50 and 500 people, three 500-job bursts from 22,750 open jobs", async t => {
+  const openJobs = Array.from({ length: 22_750 }, (_, i) => ({ ...job, identity: String(i) }));
+  for (const people of [50, 500]) {
+    const db = new FakeDatabase();
+    let discordPosts = 0;
+    let phonePosts = 0;
+    for (let burst = 0; burst < 3; burst++) {
+      db.jobs = openJobs.slice(burst * 500, (burst + 1) * 500);
+      const candidates = db.jobs.map((_, i) => ({ job: i, top: false }));
+      db.leases.clear();
+      db.pending = Array.from({ length: people }, (_, i) => [
+        { ...claim, userId: "person-" + i, candidates },
+        { ...claim, userId: "person-" + i, candidates, channel: "phone" as const, devices: phoneDevices },
+      ]).flat();
+      await setup(db, async (_url, init) => {
+        assert.match(String(init?.body), /and 490 more/);
+        discordPosts++;
+        return new Response();
+      }, { push: async (_device: unknown, payload: { body: string }, before: () => Promise<boolean>) => {
+        if (!await before()) return null;
+        assert.match(payload.body, /and 490 more/);
+        phonePosts++;
+        return { outcome: "sent" };
+      } }).tick();
+    }
+    assert.equal(discordPosts, people * 3);
+    assert.equal(phonePosts, people * 3);
+    assert.equal(db.rows.filter(row => row.state === "sent").length, people * 6);
+    assert.ok(db.ledgers.every(ids => ids.length === 500));
+    t.diagnostic(`${people} people × three bursts: ${db.claimBytes} raw bytes, ${db.projectedBytes} projected bytes`);
+    // Round up by 15% for PostgreSQL's JSONB formatting and protocol framing.
+    const month = db.projectedBytes * 1.15 * 30;
+    assert.ok(month < (people === 50 ? 0.3e9 : 1e9));
+  }
+});
+
+test("a send budget leaves excess phone devices queued without duplicating the other targets", async () => {
+  const db = new FakeDatabase();
+  const devices = [...phoneDevices, { ...phoneDevices[0], id: "second-device" }];
+  db.pending = [{ ...claim, channel: "phone", devices }];
+  db.limit = 1;
+  const seen: string[] = [];
+  const { tick } = setup(db, async () => assert.fail("Discord request for phone-only claim"), {
+    push: async (device: { id: string }, _payload: unknown, before: () => Promise<boolean>) => {
+      if (!await before()) return null;
+      seen.push(device.id);
+      return { outcome: "sent", code: "push_sent" };
+    },
+  });
+  await tick();
+  assert.deepEqual(seen, ["device"]);
+  // The retry RPC resolves the still-current device on the next tick.
+  db.rows[1].device = devices[1];
+  await tick();
+  assert.deepEqual(seen, ["device", "second-device"]);
+  assert.equal(db.ledgers.length, 1);
+});
