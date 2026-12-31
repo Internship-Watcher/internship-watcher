@@ -63,6 +63,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Fixed
 
+- The laptop checks missing Jobright jobs more slowly (20 a run, three seconds apart) and waits longer each time Jobright shows its security check, which had stopped dead Jobright jobs from closing.
 - A dead Workday link no longer keeps a vanshb03 job closed for 14 days after the list corrects the link or `workday_link_checks` is turned off.
 - More jobs outside the US are dropped when only the city is listed, such as Abu Dhabi, São Paulo, Baku and Toulouse. "Business Developer" and "Visual Display" internships no longer pass as technical.
 - `npm run test:feed` works again with the New grad tab and the signed-in account check.
