@@ -6,7 +6,7 @@ import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, WATCH_ID_BATC
 import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError, watchRetryAt } from "@/lib/watch-poll";
 import { companyRevision, lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
 
-import { matchedWatchGeneration, parseWatchGeneration, watchNeedsCheck, watchPollDelay, WATCH_ACTIVE_MS } from "@/lib/watch-gate";
+import { matchedWatchGeneration, parseWatchGeneration, knownGeneration, watchPollDelay, WATCH_ACTIVE_MS } from "@/lib/watch-gate";
 
 const TIMEOUT = 20_000;
 
@@ -29,10 +29,10 @@ function readPermission(): Permission {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 }
 
-function watchUrl(query: string, since: number | null, account: string | null, generation?: string | null, cursor?: WatchCursor | null, indexAt?: number, lateAfter?: LateCursor) {
+function watchUrl(query: string, since: number | null, account: string | null, known?: string | null, cursor?: WatchCursor | null, indexAt?: number, lateAfter?: LateCursor) {
   const params = new URLSearchParams(query.slice(1));
   if (params.has("top")) params.set("viewer", account ?? "");
-  if (generation) params.set("generation", generation);
+  if (known) params.set("known", known);
   if (since !== null) params.set("since", String(since));
   if (cursor) { params.set("cursorFirstSeen", cursor.firstSeen); params.set("cursorId", cursor.id); }
   if (indexAt !== undefined) params.set("indexAt", String(indexAt));
@@ -48,6 +48,7 @@ async function fetchHits(url: string, signal: AbortSignal) {
   const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
   const failure = checkResponse(response, Date.now());
   if (failure) throw failure;
+  if (response.status === 204) return null;
   const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown; late?: unknown; lateMore?: unknown; indexAt?: unknown; generation?: unknown; generationUntil?: unknown };
   const tip = cleanHits([body.tip])[0];
   return { generation: parseWatchGeneration(body.generation), generationUntil: typeof body.generationUntil === "number" ? body.generationUntil : Infinity, tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), lateMore: body.lateMore === true, indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
@@ -68,34 +69,30 @@ async function resolveLegacyIds(ids: string[], signal: AbortSignal) {
   return aliases;
 }
 
-async function fetchGeneration(signal: AbortSignal) {
-  try {
-    const response = await fetch("/api/feed/generation", { credentials: "omit", signal });
-    return response.ok ? parseWatchGeneration(await response.text()) : null;
-  } catch {
-    signal.throwIfAborted();
-    return null;
-  }
-}
-
 /** One check. Hits are only recorded after a successful response for the still-current watch. */
 async function check(account: string | null, minGap: number, signal: AbortSignal, onFresh: (watch: Watch, fresh: WatchHit[]) => void) {
   const watch = readWatch(account);
   if (!watch || Date.now() - lastPolled(account) < minGap) return "skip" as const;
   markPolled(account, Date.now());
-  const generation = await fetchGeneration(signal);
   const companyAccount = account && watchFilters(watch).top ? account : null;
   const revision = companyAccount ? companyRevision(companyAccount) : undefined;
-  if ((watch.companyRevision ?? "") === (revision ?? "") &&
-      !watchNeedsCheck(watch.generation, generation, watch.generationUntil)) return "ok" as const;
+  // The server skips the search while this version is still current. Changed companies always need one.
+  let known = (watch.companyRevision ?? "") === (revision ?? "") ? knownGeneration(watch.generation, watch.generationUntil) : null;
+  let unchanged = false;
   const pages: (string | null)[] = [];
   let generationUntil = Infinity;
   const batch = await checkWatchBatch(watch, async (cursor, indexAt, lateAfter) => {
-    const result = await fetchHits(watchUrl(watch.query, watch.startedAt, account, generation, cursor, indexAt, lateAfter), signal);
+    const result = await fetchHits(watchUrl(watch.query, watch.startedAt, account, known, cursor, indexAt, lateAfter), signal);
+    known = null;
+    if (!result) {
+      unchanged = true;
+      return { hits: [], more: false };
+    }
     pages.push(result.generation);
     generationUntil = Math.min(generationUntil, result.generationUntil);
     return result;
   }, ids => resolveLegacyIds(ids, signal));
+  if (unchanged) return "ok" as const;
   // Re-read: another tab may have recorded these hits, or the watch may have been stopped or replaced.
   const latest = readWatch(account);
   if (signal.aborted || (companyAccount && companyRevision(companyAccount) !== revision) || !latest || !sameWatch(watch, latest) ||
@@ -220,8 +217,10 @@ export function SearchWatch({ account, viewerSignal, filters, pageNow, showToggl
     const revision = account && filters.top ? companyRevision(account) : undefined;
     try {
       const signal = AbortSignal.any([viewerSignal, AbortSignal.timeout(TIMEOUT)]);
-      const { since, hits, more, tip, indexAt, generation, generationUntil } = await fetchHits(watchUrl(query, null, account), signal);
+      const first = await fetchHits(watchUrl(query, null, account), signal);
       signal.throwIfAborted();
+      if (!first) throw new Error("Missing watch baseline");
+      const { since, hits, more, tip, indexAt, generation, generationUntil } = first;
       if (!Number.isFinite(since) || since <= 0) throw new Error("Invalid watch baseline");
       // Desktop alerts carry over to a replacement watch only while the browser still allows them.
       const notify = Boolean(previous?.notify) && readPermission() === "granted";

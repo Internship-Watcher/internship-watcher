@@ -62,7 +62,16 @@ export async function loadPostingHead() {
   return data as PostingHead | null;
 }
 
+type Heads = Promise<readonly [FeedHead | null, PostingHead | null]>;
+let recent: { slot: number; heads: Heads } | undefined;
+
+/** The published versions. Every open tab asks, so each server reads them once per slot. */
 export async function readPublicationHeads(now: number) {
   if (process.env.POSTING_INDEX_SOURCE !== "supabase") return [null, null] as const;
-  return Promise.all([feedHeadAt(readSharedPublic, now, loadFeedHead), postingHeadAt(readSharedPublic, now, loadPostingHead)]);
+  const slot = cacheSlot(now, PUBLIC_CHECK_MS);
+  if (recent?.slot === slot) return recent.heads;
+  const heads: Heads = Promise.all([feedHeadAt(readSharedPublic, now, loadFeedHead), postingHeadAt(readSharedPublic, now, loadPostingHead)]);
+  recent = { slot, heads };
+  heads.catch(() => { if (recent?.heads === heads) recent = undefined; });
+  return heads;
 }
