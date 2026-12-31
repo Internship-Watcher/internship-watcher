@@ -1,6 +1,8 @@
 import type { DiscordPayload, Job, Kind, PhonePayload } from "./types.ts";
 
 const MAX_ROLES = 10;
+const MAX_CONTENT = 2_000;
+const MAX_LINK = 512;
 
 function cleanText(value: string | null): string {
   return (value ?? "").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
@@ -16,10 +18,39 @@ function escapeDiscord(value: string): string {
     .replace(/@/g, "@\u200b").replace(/:/g, ":\u200b");
 }
 
-function roleLines(jobs: Job[], limit: number, escape = (value: string) => value): string[] {
+function roleLines(jobs: Job[], limit: number): string[] {
   const lines = jobs.slice(0, MAX_ROLES).map(({ title, company }) =>
-    clip(escape(cleanText(company)), Math.floor(limit / 3)) + " · " + clip(escape(cleanText(title)), Math.floor(limit * 2 / 3)));
+    clip(cleanText(company), Math.floor(limit / 3)) + " · " + clip(cleanText(title), Math.floor(limit * 2 / 3)));
   if (jobs.length > MAX_ROLES) lines.push(`and ${jobs.length - MAX_ROLES} more`);
+  return lines;
+}
+
+function applyLink(value: string): string | null {
+  try {
+    const url = new URL(value);
+    // Parsing percent-encodes spaces and angle brackets, so the link cannot end early.
+    if ((url.protocol === "https:" || url.protocol === "http:") && !/[<>\s]/.test(url.href)) return url.href;
+  } catch { /* Not a link: show the title alone. */ }
+  return null;
+}
+
+/** Up to ten roles whose titles link to the posting. Whatever does not fit in `room` is counted at the end. */
+function linkedRoles(jobs: Job[], room: number): string[] {
+  const lines: string[] = [];
+  const more = (shown: number) => `and ${jobs.length - shown} more`;
+  let used = 0;
+  for (const { company, title, url } of jobs.slice(0, MAX_ROLES)) {
+    const label = clip(escapeDiscord(cleanText(title)), 100) || "Untitled role";
+    const link = applyLink(url);
+    const role = link && link.length <= MAX_LINK ? `[${label}](<${link}>)` : label;
+    const line = clip(escapeDiscord(cleanText(company)), 50) + " · " + role;
+    // Keep room for the closing count unless this is the last role.
+    const reserve = lines.length + 1 < jobs.length ? more(0).length + 1 : 0;
+    if (used + line.length + 1 + reserve > room) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  if (jobs.length > lines.length) lines.push(more(lines.length));
   return lines;
 }
 
@@ -33,8 +64,8 @@ export function renderDiscord(kind: Kind, jobs: Job[], site: string, buttons: bo
   const settings = site + "/settings#alerts";
   const footer = kind === "jobs" ? `<${site}/> · <${settings}>` : `<${settings}>`;
   const heading = intro(kind, jobs.length);
-  const limit = Math.min(175, Math.floor((2_000 - heading.length - footer.length - 48) / MAX_ROLES));
-  const content = [heading, ...roleLines(jobs, limit, escapeDiscord), footer].join("\n");
+  const roles = linkedRoles(jobs, MAX_CONTENT - heading.length - footer.length - 2);
+  const content = [heading, ...roles, footer].join("\n");
   const payload: DiscordPayload = { content, allowed_mentions: { parse: [] }, flags: 4 };
   if (buttons) payload.components = [{ type: 1, components: [
     { type: 2, style: 2, label: "Pause for a week", custom_id: "alerts:pause_week" },
