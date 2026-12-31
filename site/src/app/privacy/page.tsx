@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { ContactLinks } from "@/components/shell/contact-links";
 import { BRAND } from "@/lib/brand";
+import { CONTACT_EMAIL } from "@/lib/contact";
 
 export const metadata: Metadata = { title: `Privacy · ${BRAND}`, description: `What ${BRAND} stores, why, and how to delete it.` };
 
@@ -36,6 +37,9 @@ export default function Privacy() {
       </ul>
       <p>There are no advertising or third-party tracking cookies.</p>
 
+      <h2>Do Not Track</h2>
+      <p>We don’t follow you across other sites, so {BRAND} works the same whether or not your browser sends a Do Not Track signal.</p>
+
       <h2>Visits</h2>
       <p>We don’t count or record page views. The server uses your IP address to block floods of requests. It holds it in memory for this and doesn’t save it to the database.</p>
 
@@ -59,8 +63,8 @@ export default function Privacy() {
       <p><Link href="/settings?section=delete-account">Delete account in Settings</Link> permanently removes your account, profile, preferences, companies, hidden roles, tracker, notes, history, alert settings and saved phones.</p>
 
       <h2>Changes and contact</h2>
-      <p>If this policy changes, the date above changes with it.</p>
-      <p>To ask about your data or report a problem, open a GitHub issue. Issues are public, so don’t post personal details.</p>
+      <p>If this policy changes, the date above changes with it. If a change is important, we’ll show a notice on the site first.</p>
+      <p>To ask about your data, email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. You can also report a problem as a GitHub issue. Issues are public, so don’t post personal details.</p>
       <div className="doc-contact"><ContactLinks /></div>
     </article>
   </div>;

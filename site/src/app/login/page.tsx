@@ -39,10 +39,10 @@ export default async function Login({
             </p>
           )}
 
-          <OAuthButtons next={next} providers={await getProviders()} />
           <p className="legal-note">
-            What we store and how to delete it: <Link href="/privacy">Privacy Policy</Link>.
+            By continuing, you agree to our <Link href="/terms">Terms</Link> and <Link href="/privacy">Privacy Policy</Link>, and confirm you’re at least 13.
           </p>
+          <OAuthButtons next={next} providers={await getProviders()} />
         </section>
       </div>
     </div>
