@@ -80,6 +80,16 @@ class FeedChangesTests(unittest.TestCase):
         self.refresh()
         self.assertEqual([row["id"] for row in self.changes(removed)["jobs"]], [JOB])
 
+    def test_kind_is_published_and_changes_the_fingerprint(self):
+        self.insert()
+        self.refresh()
+        version = self.version()
+        self.assertEqual(next(row for row in self.changes(None)["jobs"] if row["id"] == JOB)["kind"], "internship")
+        self.execute("update public.jobs set kind = 'new_grad' where id = %s", (JOB,))
+        self.refresh()
+        self.assertGreater(self.version(), version)
+        self.assertEqual([(row["id"], row["kind"]) for row in self.changes(version)["jobs"]], [(JOB, "new_grad")])
+
     def test_window_and_reopen_boundaries(self):
         self.insert()
         self.execute("update public.jobs set last_seen = now() - interval '46 days' where id = %s", (JOB,))
@@ -132,7 +142,7 @@ class FeedChangesTests(unittest.TestCase):
                 row = next(row for row in result["jobs"] if row["id"] == JOB)
                 self.assertEqual(set(row), {
                     "id", "identity", "company", "title", "location", "url", "source", "terms",
-                    "category", "first_seen", "last_seen", "member_identities", "member_role_labels",
+                    "category", "first_seen", "last_seen", "member_identities", "member_role_labels", "kind",
                 })
                 for sql in ("select * from public.feed_change_rows", "select * from public.feed_change_state",
                             "select public.refresh_feed_snapshot()", "select public.record_feed_changes()"):

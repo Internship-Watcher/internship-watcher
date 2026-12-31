@@ -1,5 +1,6 @@
 {
   "delete_old_jobs": false,
+  "new_grad": {"enabled": false, "max_age_days": 14},
   "include_keywords": [
     "intern",
     "internship",

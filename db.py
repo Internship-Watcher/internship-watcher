@@ -10,10 +10,10 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from alert_suppression import posted_at, release_new_jobs
+from alert_suppression import release_new_jobs
 from compressed_json import storable_text
-from job_utils import job_identity
-from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, default_top_names
+from job_utils import job_identity, posted_at
+from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, NEW_GRAD_FEED_SOURCES, default_top_names
 from source_health import JOB_SOURCE_GROUPS, source_job_counts
 
 
@@ -91,16 +91,18 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
             job.get("category"),
             now,
             now,
+            job.get("kind", "internship"),
             posted_at(job),
         )
     rows = list(rows_by_id.values())
     if not rows:
         return set()
 
+    write_kind = any(row[-2] != "internship" for row in rows)
     batch_size = 1000
     statement = sql.SQL("""with written as (
         insert into public.jobs
-        (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen{alert_columns})
+        (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen{kind_column}{alert_columns})
         values {values}
         on conflict (id) do update set
           identity = excluded.identity,
@@ -116,6 +118,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
           closed_at = null
         where (public.jobs.closed_at is null or public.jobs.closed_at <=
                coalesce(case when excluded.source = 'workday' then %s::timestamptz end, excluded.last_seen))
+          {check_kind}
           and (excluded.source <> 'vanshb03' or public.jobs.workday_link_removed_at is null
                or public.jobs.workday_link_removed_at <= excluded.last_seen - interval '14 days')
           and (public.jobs.identity is distinct from excluded.identity
@@ -161,6 +164,8 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
         check_posted_at = sql.SQL(
             "or (excluded.posted_at is not null and public.jobs.posted_at is distinct from excluded.posted_at)" if alerts else ""
         )
+        if not write_kind:
+            rows = [(*row[:-2], row[-1]) for row in rows]
         if not alerts:
             rows = [row[:-1] for row in rows]
         row_placeholders = sql.SQL("({}{})").format(
@@ -170,15 +175,19 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
             query = statement.format(values=values_sql, alert_columns=alert_columns,
+                                     kind_column=sql.SQL(", kind" if write_kind else ""),
+                                     check_kind=sql.SQL("and public.jobs.kind = excluded.kind" if write_kind else ""),
                                      update_posted_at=update_posted_at, check_posted_at=check_posted_at)
             params = [value for row in batch for value in row]
             params.append(_timestamp(workday_checked_at))
             returned = conn.execute(query, params).fetchall()
             inserted_ids.update(job_id for (job_id,) in returned)
-        if alerts and inserted_ids:
+        alert_ids = {job_id: rows_by_id[job_id][-1] for job_id in inserted_ids
+                     if rows_by_id[job_id][-2] == "internship"}
+        if alerts and alert_ids:
             try:
                 with conn.transaction():
-                    release_new_jobs(conn, {job_id: rows_by_id[job_id][-1] for job_id in inserted_ids}, now)
+                    release_new_jobs(conn, alert_ids, now)
             except psycopg.Error as exc:
                 if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
                     raise
@@ -238,7 +247,7 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
 
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
-FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "hackedrico", "jobright", "usajobs"})
+FEEDS_SUPPORTING_CLOSURE = NEW_GRAD_FEED_SOURCES | {"simplify", "vanshb03", "hackedrico", "jobright", "usajobs"}
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60
@@ -284,7 +293,8 @@ _CLOSE_FEED_SQL = """
         select %(source)s::text as source, %(key)s::text as key,
                %(now)s::timestamptz as observed_at,
                %(stamp)s::numeric as stamp, %(grace)s::double precision as grace,
-               %(checked_at)s::numeric as checked_at
+               %(checked_at)s::numeric as checked_at,
+               %(raw_snapshot_size)s::bigint as raw_snapshot_size
     ), scan as materialized (
         select * from unnest(%(ids)s::text[], %(retained)s::boolean[], %(present)s::boolean[],
                              %(refresh)s::boolean[], %(inactive)s::boolean[], %(live)s::boolean[])
@@ -293,12 +303,16 @@ _CLOSE_FEED_SQL = """
         select job.id, job.last_seen, scan.retained, scan.present,
                coalesce(scan.inactive, false) as inactive, coalesce(scan.live, false) as live
         from public.jobs as job left join scan on scan.id = job.id
-        where job.source = %(source)s and job.closed_at is null and job.id like %(prefix)s
+        where job.source = %(source)s and job.closed_at is null and starts_with(job.id, %(prefix)s)
     ), eligible as materialized (
-        select %(source)s = 'jobright' or (
+        select (%(source)s = 'jobright' or (
             select count(*) filter (where retained) >= count(*) * %(min_retained)s::double precision
             from open_jobs
-        ) as ok
+        )) and (settings.raw_snapshot_size is null or settings.raw_snapshot_size >= coalesce(
+            (select (state.value->>'raw_snapshot_size')::double precision * %(min_retained)s::double precision
+             from public.state_docs state where state.name = settings.key), 0
+        )) as ok
+        from settings
     ), prior as materialized (
         -- A malformed time counts as no timer, so the job's absence starts over.
         select old.id, case when jsonb_typeof(old.since) = 'number'
@@ -339,7 +353,9 @@ _CLOSE_FEED_SQL = """
     )
     update public.state_docs as state
     set value = jsonb_build_object('checked_at', settings.stamp, 'missing', coalesce(
-            (select jsonb_object_agg(id, since) from decisions where not should_close), '{}'::jsonb)),
+            (select jsonb_object_agg(id, since) from decisions where not should_close), '{}'::jsonb))
+        || case when settings.raw_snapshot_size is not null then jsonb_build_object('raw_snapshot_size', settings.raw_snapshot_size)
+                else '{}'::jsonb end,
         updated_at = now()
     from settings
     where state.name = settings.key and (select ok from eligible)
@@ -423,9 +439,10 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             # Keep exact decimal representations in JSON and use float arithmetic
             # for the same epoch comparisons as datetime.timestamp() in Python.
             conn.execute(_CLOSE_FEED_SQL, {
-                "source": source, "prefix": source + ":%", "key": key, "now": now,
+                "source": source, "prefix": source + ":", "key": key, "now": now,
                 "stamp": str(stamp),
                 "min_retained": MIN_FEED_RETAINED_FRACTION,
+                "raw_snapshot_size": len(ids) if source in NEW_GRAD_FEED_SOURCES else None,
                 "grace": (jobright_missing_grace_days * 86400 if source == "jobright"
                           else MISSING_GRACE_SECONDS),
                 "checked_at": str(live_stamp) if live else None,
@@ -494,33 +511,36 @@ def read_data_summary(now):
     return summary
 
 
-def load_unresolved_vansh_jobs(now):
+def load_unresolved_vansh_jobs(now, *, include_new_grad=False, include_internships=True):
     """Include the website's existing 45-day window, not just new feed entries.
 
     Closed copies participate too: resolving them must retain board-authoritative
     visibility and merged terms, without reopening or re-dating any row.
     """
+    sources = [source for source, include in (("vanshb03", include_internships),
+                                               ("vanshb03_new_grad", include_new_grad)) if include]
     with connect() as conn:
         rows = conn.execute(
             """select id, url from public.jobs
-               where source = 'vanshb03' and id like 'vanshb03:%%'
+               where source = any(%s::text[]) and split_part(id, ':', 1) = source
                  and url ~* '^https?://go[.]vansh[.]nyc/'
                  and case when closed_at is null then last_seen else first_seen end >= %s - interval '45 days'
-               order by case when closed_at is null then last_seen else first_seen end desc, id""", (_timestamp(now),),
+               order by case when closed_at is null then last_seen else first_seen end desc, id""", (sources, _timestamp(now)),
         ).fetchall()
     return [{'id': job_id, 'url': url} for job_id, url in rows]
 
 
 def update_resolved_job_urls(jobs, original_urls) -> int:
     """Backfill identity/URL only and return the number of guarded updates."""
-    rows = [(job['url'], job_identity(job), job['id'], original_urls[job['id']])
-            for job in jobs if job['url'] != original_urls[job['id']]]
+    rows = [(job['url'], job_identity(job), job['id'], original_urls[job['id']], job['id'].split(":", 1)[0])
+            for job in jobs if job['id'].startswith(("vanshb03:", "vanshb03_new_grad:"))
+            and job['url'] != original_urls[job['id']]]
     if not rows:
         return 0
     with connect() as conn:
         with conn.cursor() as cur:
             cur.executemany(
                 """update public.jobs set url = %s, identity = %s
-                   where id = %s and url = %s and source = 'vanshb03'""", rows,
+                   where id = %s and url = %s and source = %s""", rows,
             )
             return cur.rowcount

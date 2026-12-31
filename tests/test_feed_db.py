@@ -9,6 +9,7 @@ from io import StringIO
 import json
 import os
 import re
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -98,6 +99,123 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
+
+    def test_cross_kind_exact_match_prefers_internship_without_merging_metadata(self):
+        grad = {**self.board_copy, "id": "new_grad:greenhouse:acme:123", "source": "greenhouse",
+                "kind": "new_grad", "terms": ["Fall 2027"], "title": "New Grad Software Engineer"}
+        db.upsert_jobs([grad], self.board_seen)
+        query = "select id, kind, terms, member_identities from public.feed_jobs where identity = %s"
+        params = (job_identity(grad),)
+        self.assertEqual(self.anon_rows(query, params),
+                         [(self.board_copy["id"], "internship", ["Summer 2027"], [job_identity(grad)])])
+        with db.connect() as conn:
+            conn.execute("update public.jobs set closed_at = now() where identity = %s and kind = 'internship'", params)
+        self.assertEqual(self.anon_rows(query, params),
+                         [(grad["id"], "new_grad", ["Fall 2027"], [job_identity(grad)])])
+
+    def test_tracker_deduplicates_saved_copies_within_kind_only(self):
+        grad = {**self.board_copy, "id": "new_grad:greenhouse:acme:123", "source": "greenhouse",
+                "kind": "new_grad"}
+        db.upsert_jobs([grad], self.board_seen)
+        db.refresh_feed_snapshot()
+        viewer = "00000000-0000-4000-8000-000000000313"
+        with db.connect() as conn:
+            conn.execute("insert into auth.users (id) values (%s)", (viewer,))
+            conn.execute("set local role authenticated")
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (viewer,))
+            for copy, expected in ((self.board_copy, self.board_copy), (grad, grad), (self.feed_copy, self.board_copy)):
+                self.assertEqual(conn.execute("select job_id from public.save_job(%s, 'saved')",
+                                              (copy["id"],)).fetchone(), (expected["id"],))
+            self.assertCountEqual(conn.execute("select job_id from public.user_jobs").fetchall(),
+                                  [(self.board_copy["id"],), (grad["id"],)])
+
+    def test_fuzzy_vansh_and_jobright_matches_stay_within_kind(self):
+        shared = {"company": "Acme", "title": "Software Engineer", "location": "Seattle, WA"}
+        grad = {**shared, "id": "vanshb03_new_grad:fuzzy", "kind": "new_grad",
+                "url": "https://go.vansh.nyc/fuzzy"}
+        board = {**shared, "id": "ashby:acme:fuzzy", "url": "https://jobs.ashbyhq.com/acme/fuzzy"}
+        jobright = {**shared, "id": "jobright:fuzzy", "url": "https://jobright.ai/jobs/info/fuzzy"}
+        db.upsert_jobs([grad, board, jobright], self.board_seen)
+        rows = self.anon_rows("select id, kind, member_identities from public.feed_jobs where title = 'Software Engineer'")
+        self.assertCountEqual(rows, [(grad["id"], "new_grad", [job_identity(grad)]),
+                                    (board["id"], "internship", sorted([job_identity(board), job_identity(jobright)]))])
+        db.upsert_jobs([{**board, "id": "new_grad:" + board["id"], "source": "ashby", "kind": "new_grad",
+                         "url": "https://jobs.ashbyhq.com/acme/new-grad"}], self.board_seen)
+        rows = self.anon_rows("select kind, member_identities from public.feed_jobs where title = 'Software Engineer'")
+        self.assertCountEqual(rows, [("new_grad", sorted([job_identity(grad), "ashby:acme:new-grad"])),
+                                    ("internship", sorted([job_identity(board), job_identity(jobright)]))])
+
+    def test_new_grad_feed_closes_and_reopens_without_touching_internships(self):
+        grad = {"id": "simplify_new_grad:closed", "kind": "new_grad", "title": "Software Engineer",
+                "url": "https://example.test/new-grad"}
+        grad_id = grad["id"]
+        source = "simplify_new_grad"
+        db.upsert_jobs([grad], self.board_seen)
+        db.close_missing_feed_jobs({source: {grad_id}}, self.board_seen + timedelta(minutes=1),
+                                   {source: {self.board_copy["id"]}})
+        self.assertEqual(self.anon_rows("select closed_at from public.jobs where id = %s", (grad_id,)), [(None,)])
+        db.close_missing_feed_jobs({source: set()}, self.board_seen + timedelta(minutes=2), {source: {grad_id}})
+        self.assertIsNotNone(self.anon_rows("select closed_at from public.jobs where id = %s", (grad_id,))[0][0])
+        self.assertEqual(self.anon_rows("select closed_at from public.jobs where id = %s",
+                                        (self.board_copy["id"],)), [(None,)])
+        db.upsert_jobs([grad], self.board_seen + timedelta(minutes=3))
+        self.assertEqual(self.anon_rows("select closed_at, kind from public.jobs where id = %s", (grad_id,)),
+                         [(None, "new_grad")])
+
+    def test_new_grad_board_closes_only_on_its_own_board_observations(self):
+        grad = {**self.board_copy, "id": "new_grad:greenhouse:acme:123", "source": "greenhouse",
+                "kind": "new_grad"}
+        db.upsert_jobs([grad], self.board_seen)
+        intern_board, grad_board = "greenhouse:acme", "new_grad:greenhouse:acme"
+        query = "select closed_at from public.jobs where id = %s"
+        intern_ids = {self.board_copy["id"]}
+        for hours in (1, 25):
+            db.close_missing_jobs({intern_board}, intern_ids, self.board_seen + timedelta(hours=hours))
+        self.assertEqual(self.anon_rows(query, (grad["id"],)), [(None,)])
+        for hours in (26, 50):
+            db.close_missing_jobs({intern_board, grad_board}, intern_ids, self.board_seen + timedelta(hours=hours))
+        self.assertIsNotNone(self.anon_rows(query, (grad["id"],))[0][0])
+        self.assertEqual(self.anon_rows(query, (self.board_copy["id"],)), [(None,)])
+
+    def test_short_new_grad_snapshot_cannot_close_even_a_reported_inactive_job(self):
+        grad_id = "simplify_new_grad:short-test"
+        source = "simplify_new_grad"
+        db.upsert_jobs([{"id": grad_id, "kind": "new_grad", "title": "Software Engineer",
+                         "url": "https://example.test/short-test"}], self.board_seen)
+        complete = {grad_id, *(f"{source}:other-{n}" for n in range(99))}
+        db.close_missing_feed_jobs({source: complete}, self.board_seen + timedelta(minutes=1))
+        db.close_missing_feed_jobs({source: set()}, self.board_seen + timedelta(minutes=2), {source: {grad_id}})
+        self.assertEqual(self.anon_rows("select closed_at from public.jobs where id = %s", (grad_id,)), [(None,)])
+        db.close_missing_feed_jobs({source: complete - {grad_id}}, self.board_seen + timedelta(minutes=3),
+                                   {source: {grad_id}})
+        self.assertIsNotNone(self.anon_rows("select closed_at from public.jobs where id = %s", (grad_id,))[0][0])
+
+    def test_mixed_peak_batch_publishes_all_job_kinds_through_the_change_feed(self):
+        with db.connect() as conn:
+            conn.execute("""
+                insert into public.jobs (id, identity, url, source, company, title, first_seen, last_seen)
+                select source || ':peak-' || n, source || ':peak:' || n, 'https://example.test/' || source || '/' || n,
+                       source, 'Company ' || n %% 900, 'Software Intern ' || n, %s, %s
+                from (values ('simplify', 21247), ('jobright', 1500)) as sources (source, jobs),
+                     generate_series(1, jobs) as n
+            """, (self.feed_seen, self.feed_seen))
+            conn.execute("analyze public.jobs")
+        started = time.monotonic()
+        db.refresh_feed_snapshot()
+        with db.connect() as conn:
+            version = conn.execute("select (public.feed_change_head()->>'version')::bigint").fetchone()[0]
+        jobs = [{"id": f"{'simplify' if n < 800 else 'simplify_new_grad'}:new-{n}",
+                 "kind": "internship" if n < 800 else "new_grad", "company": "Acme", "title": f"Engineer {n}",
+                 "url": f"https://example.test/new/{n}"} for n in range(1100)]
+        self.assertEqual(db.upsert_jobs(jobs, self.board_seen), {job["id"] for job in jobs})
+        db.refresh_feed_snapshot()
+        # Each refresh takes about two seconds. Comparing every pair of jobs takes about a minute.
+        self.assertLess(time.monotonic() - started, 25)
+        self.assertEqual(self.anon_rows("""
+            select job->>'kind', count(*)
+            from jsonb_array_elements(public.read_feed_changes(%s)->'jobs') as changes(job)
+            group by job->>'kind' order by job->>'kind'
+        """, (version,)), [("internship", 800), ("new_grad", 300)])
 
     def test_oracle_board_outranks_and_hides_simplify_copy(self):
         link = "https://edbz.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/25010550"
