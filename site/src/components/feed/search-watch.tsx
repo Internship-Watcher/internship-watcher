@@ -3,16 +3,13 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type FeedFilters } from "@/lib/feed";
 import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, WATCH_ID_BATCH_SIZE, type LateCursor, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
-import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError } from "@/lib/watch-poll";
+import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError, WATCH_INTERVAL_MS, watchRetryAt } from "@/lib/watch-poll";
 import { lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
 
-const INTERVAL = 60_000;
 const JITTER = 5_000;
-const SHARED_GAP = 50_000; // scheduled checks skip when another tab checked this recently
-const WAKE_GAP = 15_000; // focus, visibility and reconnect checks
 const TIMEOUT = 20_000;
 
-// Set when the server answers 429; no check starts before it, so a limited client stops hammering.
+// Apply the same delay after failed checks, including on focus or reconnect.
 let backoffUntil = 0;
 
 type Permission = NotificationPermission | "unsupported";
@@ -133,23 +130,25 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
   const openRef = useRef(openWatched);
   useEffect(() => { openRef.current = openWatched; });
 
-  // Poll about once a minute and on focus/visibility/network recovery; never overlap requests.
+  // Poll about every five minutes and on focus/visibility/network recovery; never overlap requests.
   useEffect(() => {
     if (!identity) return;
     let stopped = false;
     let timer = 0;
     let inFlight: AbortController | null = null;
-    const run = async (minGap: number) => {
+    const run = async () => {
       if (inFlight || stopped || Date.now() < backoffUntil) return;
       const controller = new AbortController();
       inFlight = controller;
       const timeout = window.setTimeout(() => controller.abort(), TIMEOUT);
       try {
-        const result = await lockedCheck(account, minGap, controller.signal, (next, fresh) => desktopAlert(next, fresh, () => openRef.current()));
+        const result = await lockedCheck(account, WATCH_INTERVAL_MS, controller.signal, (next, fresh) => desktopAlert(next, fresh, () => openRef.current()));
         if (!stopped && result === "ok") setFailedFor(null);
       } catch (error) {
-        if (error instanceof RateLimitedError) backoffUntil = error.retryAt;
-        else if (!stopped) setFailedFor(identity);
+        if (!stopped) {
+          backoffUntil = watchRetryAt(error, Date.now());
+          if (!(error instanceof RateLimitedError)) setFailedFor(identity);
+        }
       } finally {
         window.clearTimeout(timeout);
         inFlight = null;
@@ -157,12 +156,12 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
     };
     const schedule = () => {
       timer = window.setTimeout(async () => {
-        await run(SHARED_GAP);
+        await run();
         if (!stopped) schedule();
-      }, INTERVAL + Math.random() * JITTER);
+      }, WATCH_INTERVAL_MS + Math.random() * JITTER);
     };
-    const wake = () => { if (document.visibilityState === "visible") void run(WAKE_GAP); };
-    void run(WAKE_GAP);
+    const wake = () => { if (document.visibilityState === "visible") void run(); };
+    void run();
     schedule();
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("focus", wake);
@@ -243,7 +242,7 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
         : perm === "denied" ? <span className="muted">Desktop alerts are blocked in browser settings.</span>
         : <button type="button" className="link-btn" aria-pressed={alertsOn} onClick={() => void toggleDesktop()}>
           {alertsOn ? "Desktop alerts on" : "Enable desktop alerts"}</button>)}
-      {current && <span className="muted">Checks about once a minute while an INTRN feed tab stays open. Closed tabs don’t get alerts.</span>}
+      {current && <span className="muted">Checks about every five minutes while an INTRN feed tab stays open. Closed tabs don’t get alerts.</span>}
       {startFailed && <span className="watch-error" role="alert">Couldn’t start the watch. Try again.</span>}
       {current && failedFor === identity && <span className="watch-error" role="status">Couldn’t check for new roles. Retrying.</span>}
     </div>}

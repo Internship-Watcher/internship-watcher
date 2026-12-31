@@ -20,7 +20,7 @@ const BASELINE_MS = 15 * 60_000;
 const headers = { "Cache-Control": "private, no-store" };
 // A full batch of WATCH_ID_BATCH_SIZE ids at 512 ASCII characters each is under 260 KB.
 const MAX_BODY_BYTES = 512 * 1024;
-// The poll runs about once a minute per open tab; this leaves room for several tabs.
+// The poll runs about every five minutes across open tabs; this leaves room for several tabs.
 const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 
 // Resolve browser-local v1.1.0 watch state before requesting grouped results.
@@ -117,7 +117,7 @@ export async function GET(request: NextRequest) {
     const updated = signals ? feedIndex?.index?.updated ?? null : null;
     // A rebuilt index can add matches behind the continuation, so start that recheck over.
     const after = lateFirstSeen && lateId && Number(lateIndex) === updated ? { firstSeen: lateFirstSeen, id: lateId } : null;
-    const { late, lateMore } = updated === null ? { late: [], lateMore: false } : lateWatchHits(all, since, cursor, indexAt, updated, after);
+    const { late, lateMore } = updated === null ? { late: [], lateMore: false } : lateWatchHits(all, since, cursor, indexAt, updated, after, feedIndex?.index?.fullUpdated);
     return Response.json({ now, since, hits, more, tip, late, lateMore, indexAt: updated }, { headers });
   } catch {
     return new Response(null, { status: 503, headers });

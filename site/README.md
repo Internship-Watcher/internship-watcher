@@ -2,7 +2,7 @@
 
 The Internship Watcher website: a Next.js app that shows the jobs the pipeline saves in Supabase. People sign in with Discord or Google to track applications.
 
-**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Feed filters and Your companies](#feed-filters-and-your-companies) · [Tracker](#tracker) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Status page and analytics](#status-page-and-analytics) · [Company icons](#company-icons)
+**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Feed filters and Your companies](#feed-filters-and-your-companies) · [Tracker](#tracker) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Public pages](#public-pages) · [Status page and analytics](#status-page-and-analytics) · [Company icons](#company-icons)
 
 ## Run it locally
 
@@ -29,6 +29,7 @@ To use your own Supabase project instead, apply every migration in `supabase/mig
 | `STATUS_JSON_URL` | No | The alert Worker's `/status.json`, if it isn't at the default address |
 | `ANALYTICS_SALT` | For analytics | Random **private** value that makes visitor IDs anonymous |
 | `SUPABASE_SERVICE_ROLE_KEY` | For analytics and deleting accounts | **Private** Supabase key with full access |
+| `NEXT_PUBLIC_SITE_URL` | No | The site's public address, used in link previews. Without it, Vercel's production address is used, then `localhost` |
 
 The two public values are safe in a browser, because database rules control what each account can reach. The two analytics values are not. Set them only on the server, never with a `NEXT_PUBLIC_` prefix, and never commit them. Leave both empty to turn analytics off. Git ignores `.env.local`.
 
@@ -82,14 +83,14 @@ GitHub runs the same checks on pull requests (`.github/workflows/website.yml`), 
 
 ## How the feed loads
 
-Each server process keeps one copy of the jobs seen in the last 45 days, plus the default companies. Everyone shares that copy. Personal results are worked out per request and are never cached.
+Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
 
-- **Under a minute old:** used as is.
-- **One to five minutes old:** used right away while a new copy loads in the background.
-- **Over five minutes old:** the next request waits for a new copy.
-- **If loading fails, or comes back empty:** the site keeps showing the last good copy, however old, and tries again after 10 seconds. Only a server that has never loaded any jobs shows an error.
+The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed. Watched searches check about every five minutes while a feed tab is open, including after an error.
+A server starting after midnight UTC can recover from yesterday's shared checkpoint during an outage.
 
-On a serverless host every instance has its own copy, so expect slower first loads and watch how much data Supabase sends.
+The database snapshot keeps the other source's posting when it and a Jobright listing uniquely match each other. The match uses the same title words (ignoring intern and internship variants), equivalent company names, a shared city, and compatible seasons. It recognizes select longer company names and common standalone cities. Ambiguous listings stay separate. A matched company board's closure wins. If a matched aggregate listing closes and Jobright still lists the job, the feed can show the Jobright link. Either copy keeps its saved or hidden history in the merged opening.
+
+Before migration `20270101000300_feed_changes.sql` is applied, the site uses an hourly full reload. Apply the migration between pipeline runs, then deploy the site.
 
 The first page and `GET /api/feed` use the same filters and order. Changing a filter cancels the older request. **Load more** sends the IDs already on screen, and switches to a fixed-size cursor after 10,000 roles.
 
@@ -134,24 +135,27 @@ It reads the ID and link of every job seen in the last 45 days, reads each linke
 
 **What the data means**
 
-- The pay filter needs a real amount of money in the text.
-- Sponsorship "mentioned" includes refusals. The narrower option looks for clearly welcoming wording.
+- The pay filter needs a wage or compensation amount. It ignores application fees.
+- Sponsorship "mentioned" includes refusals. A refusal for interns or this role overrides a general welcome.
 - Both are text matches and miss some jobs, so check the original posting.
 - The status files hide a role only when its list marks that exact ID inactive, and an active copy wins. They change what the site shows, never the database or anyone's tracker.
 
-**When it gets old:** data expires after **48 hours**. The filters then disappear, and links that use them offer to remove them. The rest of the feed keeps working. A failed scan keeps the previous files.
+**When it gets old:** each scan expires after **48 hours**. When no fresh posting data remains, the filters disappear and links that use them offer to remove them. A failed local scan keeps the previous files.
 
 ### On a hosted site
 
-A host like Vercel can't keep local files, so the site reads a shared copy from the `posting_snapshot` table. Anyone can read that table; only the workflow can write to it.
+On Vercel the site checks one public version marker every five minutes. Servers share the compressed full snapshot and new-job signals, each cached by its own version. A failed read retries after 30 seconds and keeps the last usable data.
 
-- `.github/workflows/postings.yml` collects and publishes the data twice a day (03:23 and 15:23 UTC, best effort). The alert Worker also starts it every 12 hours. Only the publish step has the database secret. Never put that secret in the site's settings.
+After saving new jobs, `pipeline.yml` checks up to 300 linked Greenhouse, Lever, and Ashby listings with up to four requests at a time and a 30-second scan budget. It groups jobs that share a board, and early results appear in filters and watched searches after the site's next cache check. The coverage note shows the counts from the last full scan. The incremental table holds up to 1,000 recent results.
+
+- The optional scan runs only if the pipeline has time left. It can scan committed jobs even when the feed change log fails.
+- The scan timestamps results when boards respond. It rejects invalid rows individually and logs how many eligible jobs went unchecked. The full scan picks those up and removes older incremental results for the jobs it checked.
+
+- `.github/workflows/postings.yml` collects and publishes the full scan twice a day (03:23 and 15:23 UTC, best effort). The alert Worker also starts it every 12 hours. Keep the database secret in the workflows.
 - Set `POSTING_INDEX_SOURCE=supabase` on the host and redeploy once. Then open `/?pay=1` and check that results and the coverage note appear.
 - To refresh by hand, run **Actions → Refresh website postings → Run workflow** on `main`.
 
 `npm run verify:postings` checks the shared copy and prints when the first part expires. Exit code 2 means less than 12 hours are left, and 1 means the check failed. The workflow runs it last; if only that step fails, the new data was still published.
-
-Each server keeps the shared copy for five minutes and retries a failed read after 30 seconds.
 
 ### On a Mac
 
@@ -164,6 +168,10 @@ For a site served from this Mac, a small background job keeps the local files fr
 
 It runs at login and at 17 minutes past each hour, only while you are signed in. It does nothing while all the files are under 24 hours old, and a failed refresh is tried again at the next check. The log is `~/Library/Logs/local.intrn.refresh-postings.log`.
 
+## Public pages
+
+`/privacy` and `/terms` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder for now. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
+
 ## Status page and analytics
 
 **Status page:** `/status` is only for accounts listed in `public.site_owners`, and nothing links to it. It reads the alert Worker's `/status.json`, which anyone with that address can open. Open tabs ask again every minute, and a check over 30 minutes old shows as Unknown. Before relying on it, confirm the address returns a recent `last_check_at` and some `components`.
@@ -174,6 +182,8 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 2. Set `ANALYTICS_SALT` and `SUPABASE_SERVICE_ROLE_KEY` on the server, for the same Supabase project.
 3. Visit the site, then check that the visit shows on the dashboard. The collector answers 204 even when it saves nothing, so also look for write warnings in the server log.
 4. Check that an account that isn't an owner can't open `/analytics` or `/status`.
+
+The pipeline purges page views older than 13 months in daily batches.
 
 Daily visitors are estimates, not unique people across days. A session ends after 30 minutes without activity, or at midnight UTC. Open jobs are counted without duplicates, while discovery volume counts every source's copy.
 

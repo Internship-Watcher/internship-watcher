@@ -1,7 +1,7 @@
 """Resolve only Vansh shortlinks; never request the external posting itself.
 
 Successful IDs are immutable cache entries. Failed attempts back off for a day;
-rate limits pause the whole resolver. The caller persists the cache in state_docs.
+rate limits pause the whole resolver. The caller persists the cache.
 """
 import re
 import time
@@ -20,6 +20,7 @@ MAX_SECONDS = 60
 REQUEST_INTERVAL = 0.5
 TIMEOUT = (3, 5)
 FAILURE_BACKOFF = 86400
+MAX_HOPS = 3
 HEADERS = {'User-Agent': 'internship-watcher/1.0 (shortlink identity resolver)'}
 SHORTLINK = re.compile(r'https?://go\.vansh\.nyc/([A-Za-z0-9_-]+)(?:\?[^\s#]*)?(?:#[^\s]*)?', re.I)
 REDIRECTS = {301, 302, 303, 307, 308}
@@ -56,7 +57,25 @@ def _retry_delay(value, now):
     return min(FAILURE_BACKOFF, max(3600, seconds))
 
 
-def resolve_jobs(jobs, cache):
+def cached_target(key, links, load_hop=None):
+    """Follow stored redirects without requesting any URLs."""
+    visited = set()
+    for _ in range(MAX_HOPS):
+        if key in visited:
+            break
+        visited.add(key)
+        if load_hop is not None and key not in links:
+            load_hop(key)
+        target = links.get(key, {}).get('url')
+        if not target:
+            break
+        key = shortlink_id(target)
+        if key is None:
+            return target
+    return None
+
+
+def resolve_jobs(jobs, cache, *, load_hop=None):
     """Replace URLs in-place, retaining IDs and discovery/closure metadata.
 
     At most 40 HEAD/GET requests, paced at <=2/s, starting within 60 seconds
@@ -93,10 +112,11 @@ def resolve_jobs(jobs, cache):
         key = shortlink_id(job.get('url'))
         if not key:
             continue
-        entry = links.get(key, {})
-        if entry.get('url'):
-            job['url'] = entry['url']
+        target = cached_target(key, links, load_hop)
+        if target:
+            job['url'] = target
             continue
+        entry = links.get(key, {})
         now = time.time()
         if (now < max(entry.get('retry_at', 0), cache.get('retry_at', 0))
                 or requests_left <= 0 or time.monotonic() - started >= MAX_SECONDS):
@@ -106,17 +126,25 @@ def resolve_jobs(jobs, cache):
         attempted = False
         deferred = False
         visited = set()
-        try:
-            for _ in range(3):
-                if url in visited:
-                    break
-                visited.add(url)
-                hop = links.get(shortlink_id(url), {})
-                if hop.get('url'):
-                    target = hop['url']
-                    break
-                if now < hop.get('retry_at', 0):
-                    break
+        for _ in range(MAX_HOPS):
+            if url in visited:
+                break
+            visited.add(url)
+            hop_key = shortlink_id(url)
+            if load_hop is not None and hop_key not in links:
+                load_hop(hop_key)
+            hop = links.get(hop_key, {})
+            if hop.get('url'):
+                destination = hop['url']
+                next_key = shortlink_id(destination)
+                if next_key:
+                    url = 'https://go.vansh.nyc/' + next_key
+                    continue
+                target = destination
+                break
+            if now < max(hop.get('retry_at', 0), cache.get('retry_at', 0)):
+                break
+            try:
                 result = request('HEAD', url)
                 if result is None:
                     deferred = True
@@ -149,8 +177,9 @@ def resolve_jobs(jobs, cache):
                     break
                 target = _target_url(destination)
                 break
-        except (requests.RequestException, ValueError):
-            attempted = True
+            except (requests.RequestException, ValueError):
+                attempted = True
+                break
         if target:
             for hop_url in visited:
                 links[shortlink_id(hop_url)] = {'url': target}

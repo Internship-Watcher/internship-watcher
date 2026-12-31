@@ -6,7 +6,7 @@ from pathlib import Path
 
 import psycopg
 
-from publish_postings import publish, read_snapshot
+from publish_postings import publish, read_coverage, read_snapshot
 
 
 class SnapshotTests(unittest.TestCase):
@@ -40,6 +40,18 @@ class SnapshotTests(unittest.TestCase):
         self.write('posting-index', checked=1, total=1, failed=0, jobs={'simplify:1': {'notes': 'private'}})
         with self.assertRaises(ValueError):
             read_snapshot(self.folder, self.now)
+
+    def test_coverage_is_from_this_publication_and_exact(self):
+        path = self.folder / '.posting-index.json.coverage'
+        rows = [f'simplify:{i}' for i in range(5)]
+        data = {'updated': self.now, 'started': self.now - 1, 'checked': rows}
+        posting = read_snapshot(self.folder, self.now)['posting']
+        path.write_text(json.dumps(data))
+        self.assertEqual(read_coverage(self.folder, posting), (self.now - 1, rows))
+        for change in ({'updated': 1}, {'started': self.now + 1}, {'checked': rows[:4] + rows[:1]}):
+            path.write_text(json.dumps(data | change))
+            with self.assertRaises(ValueError):
+                read_coverage(self.folder, posting)
 
     @unittest.skipUnless(os.getenv('TEST_DATABASE_URL'), 'requires disposable PostgreSQL')
     def test_publish_and_public_read_only(self):

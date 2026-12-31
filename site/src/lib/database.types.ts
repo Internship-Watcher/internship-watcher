@@ -47,9 +47,13 @@ export type Database = {
     };
     Views: {
       user_top_companies: { Row: { user_id: string; company: string }; Relationships: [] };
-      feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; member_identities: string[] }; Relationships: [] };
+      feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; member_identities: string[]; member_role_labels?: { company: string; title: string }[] | null }; Relationships: [] };
     };
     Functions: {
+      posting_index_head: { Args: Record<PropertyKey, never>; Returns: Json };
+      read_posting_signals: { Args: { revision: number }; Returns: Json };
+      feed_change_head: { Args: Record<PropertyKey, never>; Returns: Json };
+      read_feed_changes: { Args: { since_version: number | null }; Returns: Json };
       is_site_owner: {
         Args: Record<PropertyKey, never>;
         Returns: boolean;

@@ -43,9 +43,11 @@ def open_jobs_history(previous, open_jobs, now):
     return [[h, buckets[h]] for h in sorted(buckets)]
 
 
-def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs):
+def build_health(sources, previous_sources, *, now, matching_jobs, new_jobs, unchanged_sources=()):
     sources = {url: dict(record) for url, record in sources.items()}
     for url, source in sources.items():
+        if url in unchanged_sources:
+            continue  # Already computed for this observation, including its timers.
         previous = previous_sources.get(url, {})
         unavailable_since = source.get("laptop_unavailable_since")
         if unavailable_since is not None:

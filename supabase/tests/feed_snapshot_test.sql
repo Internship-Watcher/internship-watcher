@@ -220,4 +220,91 @@ do $$ declare metrics jsonb := public.product_metrics(); begin
 end $$;
 reset role;
 
+-- Jobright candidates are counted after exact URL and vanshb03 grouping.
+create temporary table jobright_match_cases on commit drop as
+select * from (values
+    ('normalized', 'Woven by Toyota LLC', 'Woven, Inc.', 'Research Software Intern', 'Software (RESEARCH) internships!',
+      'Los Altos, CA; Seattle, Washington', 'Austin, TX / Seattle, WA', array['Summer 2027'], array['N/A'], true),
+    ('legal', 'Rivian Automotive Corp.', 'Rivian Automotive L.L.C.', 'Data Intern', 'Data Internship',
+      'Irvine, CA', 'Irvine, California', '{}', '{}', true),
+    ('palantir', 'Palantir Technologies', 'Palantir', 'Infrastructure Intern', 'Internship: Infrastructure',
+      'Denver, CO', 'Denver', array['Autumn 2027'], array['fall 2027'], true),
+    ('known-company', 'Anduril Industries LLC', 'Anduril', 'Infrastructure Intern', 'Infrastructure Internship',
+      'Boston, MA', 'Boston, MA', '{}', '{}', true),
+    ('workday-location', 'Comma Fixture', 'Comma Fixture', 'Platform Intern', 'Platform Intern',
+      'USA - CA - Santa Clara', 'Santa Clara, California', '{}', '{}', true),
+    ('word-boundary', 'Latticework', 'Lattice', 'Platform Intern', 'Platform Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('prefix-short', 'Box Technologies', 'Box', 'Platform Intern', 'Platform Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('prefix-generic', 'United Technologies', 'United', 'Platform Intern', 'Platform Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('prefix-unrelated', 'Sierra Nevada', 'Sierra', 'Platform Intern', 'Platform Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('prefix-unverified', 'Sierra Technologies', 'Sierra', 'Platform Intern', 'Platform Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('remote', 'Remote Fixture', 'Remote Fixture', 'Platform Intern', 'Platform Intern',
+      'Remote', 'Remote, United States', '{}', '{}', false),
+    ('state', 'State Fixture', 'State Fixture', 'Platform Intern', 'Platform Intern',
+      'California', 'California', '{}', '{}', false),
+    ('repeated-state', 'State Fixture Two', 'State Fixture Two', 'Platform Intern', 'Platform Intern',
+      'Texas, TX', 'Texas, TX', '{}', '{}', false),
+    ('country', 'Country Fixture', 'Country Fixture', 'Platform Intern', 'Platform Intern',
+      'Vietnam', 'Vietnam', '{}', '{}', false),
+    ('placeholder', 'Placeholder Fixture', 'Placeholder Fixture', 'Platform Intern', 'Platform Intern',
+      '2 Locations', '2 Locations', '{}', '{}', false),
+    ('empty', 'Empty Fixture', 'Empty Fixture', 'Platform Intern', 'Platform Intern',
+      '', '', '{}', '{}', false),
+    ('no-city-overlap', 'City Fixture', 'City Fixture', 'Platform Intern', 'Platform Intern',
+      'San Mateo, CA', 'San Jose, CA', '{}', '{}', false),
+    ('different-regions', 'Region Fixture', 'Region Fixture', 'Platform Intern', 'Platform Intern',
+      'Portland, ME', 'Portland, OR', '{}', '{}', false),
+    ('conflict', 'Term Fixture', 'Term Fixture', 'Platform Intern', 'Platform Intern',
+      'Seattle, WA', 'Seattle, WA', array['Fall 2027'], array['Summer 2027'], false),
+    ('season-only', 'Bare Term Fixture', 'Bare Term Fixture', 'Platform Intern', 'Platform Intern',
+      'Seattle, WA', 'Seattle, WA', array['Fall'], array['Summer'], false),
+    ('spring-framework', 'Framework Fixture', 'Framework Fixture', 'Java Spring Intern', 'Java Spring Internship',
+      'Seattle, WA', 'Seattle, WA', array['Fall 2027'], array['Summer 2027'], false),
+    ('title-term-order', 'Season Fixture', 'Season Fixture', 'Spring 2027 Fall 2026 Software Intern',
+      'Spring 2026 Fall 2027 Software Intern', 'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('different-title', 'Title Fixture', 'Title Fixture', 'Platform Intern', 'Privacy Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('cpp-csharp', 'Language Fixture', 'Language Fixture', 'C++ Developer Intern', 'C# Developer Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false),
+    ('cpp-same', 'Same Language Fixture', 'Same Language Fixture', 'C++ Developer Intern', 'Developer Internship, C++',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', true),
+    ('empty-title-key', 'No Title Fixture', 'No Title Fixture', 'Internship', 'Intern',
+      'Seattle, WA', 'Seattle, WA', '{}', '{}', false)
+) as cases (name, board_company, jr_company, board_title, jr_title, board_location, jr_location, board_terms, jr_terms, merges);
+
+with copies as (
+  select name, 'greenhouse' as source, board_company as company, board_title as title,
+         board_location as location, board_terms as terms from jobright_match_cases
+  union all
+  select name, 'jobright', jr_company, jr_title, jr_location, jr_terms from jobright_match_cases
+)
+insert into public.jobs (id, identity, company, title, location, url, terms, source, first_seen, last_seen)
+select source || ':jr-' || name, source || ':jr-' || name, company, title, location,
+       'https://' || source || '.example/jr-' || name, terms, source,
+       case when source = 'jobright' then now() - interval '2 days' else now() - interval '1 day' end, now()
+  from copies;
+-- The board copy was last seen an hour before its Jobright copy.
+update public.jobs set last_seen = now() - interval '1 hour' where id = 'greenhouse:jr-normalized';
+
+select public.refresh_feed_snapshot();
+
+do $$ declare failures text; begin
+  select string_agg(c.name, ', ' order by c.name) into failures
+    from jobright_match_cases c
+   where (exists (select from public.feed_jobs f where f.id = 'jobright:jr-' || c.name)) = c.merges;
+  assert failures is null, 'unexpected Jobright visibility: ' || failures;
+  assert (select id = 'greenhouse:jr-normalized'
+                 and member_identities @> array['greenhouse:jr-normalized', 'jobright:jr-normalized']
+                 and first_seen = now() - interval '2 days'
+                 and last_seen = now() - interval '1 hour'
+                 and member_role_labels @> '[{"company":"Woven, Inc.","title":"Software (RESEARCH) internships!"}]'
+            from public.feed_jobs where identity = 'greenhouse:jr-normalized'),
+    'the board keeps its card and inherits the earlier Jobright date and identity, but not a later Jobright sighting';
+end $$;
+
 rollback;

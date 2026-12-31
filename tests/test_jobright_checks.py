@@ -29,6 +29,10 @@ class JobrightProbeTests(unittest.TestCase):
         cases = [(page(True), 'removed'), (page(False), 'live'), (page('true'), 'unknown'),
                  (page(True, job_id='bad'), 'unknown'), (page(True, code=307), 'unknown'),
                  (page(True, code=404), 'unknown'),
+                 (page(True, code=303, headers={'Location': '/login?return=/_jr/security/challenge'}), 'unknown'),
+                 (page(True, code=303, headers={'Location': '/_jr/security/challenge-preview'}), 'unknown'),
+                 (page(True, code=303, headers={'Location': 'https://other.test/_jr/security/challenge'}), 'unknown'),
+                 (page(True, code=302, headers={'Location': '/_jr/security/challenge'}), 'unknown'),
                  (Mock(status_code=200, headers={}, text='bad JSON'), 'unknown')]
         for response, status in cases:
             with self.subTest(status=status, response=response), \
@@ -39,7 +43,9 @@ class JobrightProbeTests(unittest.TestCase):
 
     def test_challenges_stop_before_next_request_and_leave_workday_payload(self):
         for response in (page(True, code=429, headers={'Retry-After': '3600'}),
-                         page(True, headers={'cf-mitigated': 'challenge'})):
+                         page(True, headers={'cf-mitigated': 'challenge'}),
+                         page(True, code=303, headers={'Location': '/_jr/security/challenge?return=%2Fjobs%2Finfo%2Fab12'}),
+                         page(True, code=303, headers={'Location': 'https://jobright.ai/_jr/security/challenge'})):
             state = {'retry_at': 0, 'checked': []}
             with self.subTest(response=response), \
                  patch.object(workday_fetch, 'read_jobright_check_candidates_db', return_value=[ID, 'jobright:cd']), \
