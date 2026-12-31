@@ -8,7 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. Apply `20270101001000_drop_analytics.sql` once this release is on `main`. It deletes the analytics tables and functions. Apply `20270101001100_new_grad.sql` after it and before enabling new grad collection. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
+Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. Apply `20270101001000_drop_analytics.sql` once this release is on `main`. It deletes the analytics tables and functions. Apply `20270101001100_new_grad.sql` after it and before enabling new grad collection. Apply `20270101001300_account_limits.sql` last. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
 
 After the migration and a successful run of the updated pipeline, enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The switch defaults to off, so the laptop omits `link_checks` until the reader is ready. The old pipeline rejects results that contain the new key.
 
@@ -43,6 +43,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Changed
 
+- An account can hold up to 3,000 tracked jobs, 5,000 hidden roles, 5 MB of notes and its 10,000 newest status changes. One request can change up to 10 tracked jobs or hidden roles. Display names can be up to 200 characters.
 - Tracker and Settings offer a retry when Supabase can't be reached to check your session, instead of asking you to sign in again.
 - PostgreSQL updates company-board closing checkpoints in place, and the pipeline compresses per-source health before saving it, reducing downloads on each run.
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.

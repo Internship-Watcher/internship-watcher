@@ -383,6 +383,7 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
               id="st-display-name"
               type="text"
               className="input"
+              maxLength={200}
               value={profile.display_name ?? ""}
               onChange={(e) => updateProfile({ display_name: e.target.value })}
               placeholder="Your name"
