@@ -1,46 +1,54 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/lib/database.types";
-
-function getSupabaseEnv() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url) throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL environment variable.");
-  if (!key) throw new Error("Missing NEXT_PUBLIC_SUPABASE_ANON_KEY environment variable.");
-  return { url, key };
-}
+import { hasSessionCookie, sessionCookieName } from "./lib/supabase/viewer.ts";
 
 export async function middleware(request: NextRequest) {
-  // The minute-by-minute watch poll is public unless it asks for personal top companies,
-  // in which case the route resolves the session itself. Skip the per-request auth round trip.
-  // Account deletion must verify the session only after checking origin and confirmation.
-  // Discord's clicks carry no session, and the alert worker and manifest are public files.
-  if (["/api/feed/watch", "/api/collect", "/api/account/delete", "/api/discord/interactions", "/sw.js", "/manifest.webmanifest"]
-    .includes(request.nextUrl.pathname)) return NextResponse.next({ request });
-  let response = NextResponse.next({ request });
-  const { url: supabaseUrl, key: supabaseKey } = getSupabaseEnv();
-  const supabase = createServerClient<Database>(supabaseUrl, supabaseKey, {
+  const pathname = request.nextUrl.pathname;
+  const protectedPage = ["/tracker", "/settings"].some(path => pathname === path || pathname.startsWith(path + "/"));
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+  const hasCookie = hasSessionCookie(request.cookies.getAll(), sessionCookieName(url));
+  if (!hasCookie && !protectedPage) return NextResponse.next({ request });
+
+  const pending = new Map<string, { name: string; value: string; options: CookieOptions }>();
+  const supabase = createServerClient<Database>(url, key, {
     cookies: {
       getAll: () => request.cookies.getAll(),
-      setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
-        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request });
-        cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+      setAll(cookiesToSet) {
+        for (const cookie of cookiesToSet) {
+          request.cookies.set(cookie.name, cookie.value);
+          pending.set(cookie.name, cookie);
+        }
       },
     },
   });
-  const { data: { user } } = await supabase.auth.getUser();
-  const pathname = request.nextUrl.pathname;
-  if (!user && ["/tracker", "/settings"].some((path) => pathname === path || pathname.startsWith(`${path}/`))) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.search = "";
-    url.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
-    const redirect = NextResponse.redirect(url);
-    response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
-    return redirect;
+  let response;
+  if (hasCookie) {
+    // This only refreshes an expired session. The page verifies whose it is.
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session && protectedPage) response = loginRedirect(request);
+  } else {
+    // Supabase returns AuthSessionMissingError without an Auth HTTP request.
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) response = loginRedirect(request);
   }
+
+  // Built after the refresh, so the page reads the new cookies.
+  response ??= NextResponse.next({ request });
+  for (const { name, value, options } of pending.values()) response.cookies.set(name, value, options);
+  if (pending.size) response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
 
-export const config = { matcher: ["/((?!_next/static|_next/image|companies/|favicon.ico).*)"] };
+function loginRedirect(request: NextRequest) {
+  const url = request.nextUrl.clone();
+  url.pathname = "/login";
+  url.search = "";
+  url.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+  return NextResponse.redirect(url);
+}
+
+export const config = {
+  matcher: ["/((?!api/|auth/|_next/|companies/|company-icons/|icons/|favicon.ico|icon.svg|apple-icon|sw.js|manifest.webmanifest|opengraph-image).*)"],
+};

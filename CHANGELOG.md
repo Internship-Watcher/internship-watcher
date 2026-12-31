@@ -32,7 +32,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 - PostgreSQL updates company-board closing checkpoints in place, and the pipeline compresses per-source health before saving it, reducing downloads on each run.
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
-- The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
+- The website shares the job list across servers and downloads only the jobs that changed. Watched searches check a small public version first, poll less often in background tabs, and check as soon as the tab is visible. Company icons use versioned URLs that browsers can cache for a year. Feed pages and searches reuse session verification.
 - The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
 - The pipeline runs [retention](README.md#job-retention) at most once per day, between 09:00 and 12:00 UTC. It counts jobs that have been closed for 30 days and can delete them (`delete_old_jobs`, off by default). Page views are deleted after 13 months.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.

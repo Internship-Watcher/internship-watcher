@@ -1,8 +1,10 @@
-import { cacheSlot, PUBLIC_CHECK_MS, type SharedRead } from "./shared-public-cache.ts";
+import { type SharedRead } from "./shared-public-cache.ts";
+import { postingHeadAt, type PostingHead } from "./publication-heads.ts";
 import { createSnapshotCache } from "./snapshot-cache.ts";
 
+export type { PostingHead } from "./publication-heads.ts";
+
 export type PostingPublication = { published: number; fullPublished: number };
-export type PostingHead = PostingPublication & { snapshot: number; signals: number };
 type PostingSource<T, S> = {
   shared: SharedRead;
   now?: () => number;
@@ -25,18 +27,12 @@ export function createPostingLoader<T, S>({ shared, now = Date.now, head, readSn
   const snapshot = versionedPayload(shared, "posting-payload", readSnapshot);
   const signals = versionedPayload(shared, "posting-signals", readSignals);
   return createSnapshotCache(async () => {
-    const version = await shared(`posting-index-head:${cacheSlot(now(), PUBLIC_CHECK_MS)}`, async () => {
-      const marker = await head();
-      if (!marker || ![marker.snapshot, marker.signals, marker.published, marker.fullPublished].every(n => Number.isSafeInteger(n) && n >= 0)) {
-        throw new Error("Invalid posting index generation");
-      }
-      return marker;
-    });
+    const version = await postingHeadAt(shared, now(), head);
     const [full, incremental] = await Promise.all([
       version.snapshot ? snapshot(version.snapshot) : null,
       version.signals ? signals(version.signals) : [],
     ]);
     return { snapshot: full, signals: incremental,
-      publication: { published: version.published, fullPublished: version.fullPublished } };
+      publication: { published: version.published, fullPublished: version.fullPublished }, generation: version };
   }, now);
 }

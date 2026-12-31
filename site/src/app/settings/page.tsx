@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createPageClient } from "@/lib/supabase/server";
 import { SettingsPage } from "@/components/settings/settings-page";
 import { uniqueCompanies } from "@/lib/companies";
 import { loadDismissals } from "@/lib/dismissals";
@@ -31,7 +31,7 @@ async function loadKnownCompanies() {
 }
 
 export default async function Settings() {
-  const supabase = await createClient();
+  const supabase = await createPageClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

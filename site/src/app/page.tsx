@@ -5,7 +5,7 @@ import "@/styles/recommendations.css";
 import "@/styles/feed-controls.css";
 import { Horizon } from "@/components/shell/horizon";
 import { cookies } from "next/headers";
-import { createClient } from "@/lib/supabase/server";
+import { createPageClient, getPageViewer } from "@/lib/supabase/server";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -24,10 +24,9 @@ export default async function Home({ searchParams }: { searchParams: SearchParam
   const jar = await cookies();
   const tz = validTimeZone(jar.get("intrn_tz")?.value) ?? "UTC";
   const visitCookie = jar.get("intrn_lv_s")?.value ?? jar.get("intrn_lv")?.value;
-  const db = await createClient();
-  const { data: { user }, error } = await db.auth.getUser();
+  const [db, { viewer, error }] = await Promise.all([createPageClient(), getPageViewer()]);
   const sessionError = error && error.name !== "AuthSessionMissingError";
-  const initial = sessionError ? null : await feedPage(db, filters, user?.id ?? null, visitTime(visitCookie)).catch(() => null);
+  const initial = sessionError ? null : await feedPage(db, filters, viewer?.id ?? null, visitTime(visitCookie)).catch(() => null);
   return <div className="container page feed-page">
     <header className="feed-mast">
       <h1>Internship feed<span>.</span></h1>

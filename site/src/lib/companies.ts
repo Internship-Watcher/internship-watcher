@@ -1,3 +1,5 @@
+import { dedupeCompanies } from "./feed.ts";
+import { markCompanyChange } from "./watch-store.ts";
 // The personal "Your companies" list. It holds only what the person added.
 import type { DB } from "./feed.ts";
 import { companyKey } from "./listing-text.ts";
@@ -28,6 +30,7 @@ export async function addCompany(db: DB, userId: string, company: string) {
   const { error } = await db.from("user_top_company_overrides")
     .upsert({ user_id: userId, company, action: "add" }, { onConflict: "user_id,company" });
   if (error) throw error;
+  markCompanyChange(userId);
 }
 
 /** Drops every spelling of the company, since the feed treats them as one. */
@@ -39,4 +42,11 @@ export async function removeCompany(db: DB, userId: string, company: string) {
   if (!names.length) return;
   const removed = await db.from("user_top_company_overrides").delete().eq("user_id", userId).in("company", names);
   if (removed.error) throw removed.error;
+  markCompanyChange(userId);
+}
+
+export async function userCompanies(db: DB, userId: string) {
+  const { data, error } = await db.from("user_top_company_overrides").select("company").eq("user_id", userId).eq("action", "add").limit(1000);
+  if (error) throw error;
+  return dedupeCompanies(data.map(row => row.company));
 }

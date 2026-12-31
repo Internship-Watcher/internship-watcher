@@ -39,6 +39,7 @@ export function cleanListingTitle(title: string) {
 export function cleanListing<T extends { title: string; terms: string[] | null }>(job: T): T {
   const title = cleanListingTitle(job.title);
   const seasons = titleSeasons(title);
+  if (title === job.title && !seasons.length) return job;
   return { ...job, title, terms: seasons.length ? [...new Set([...(job.terms ?? []), ...seasons])] : job.terms };
 }
 

@@ -46,6 +46,8 @@ In **Supabase Dashboard → Authentication → URL Configuration**, set the Site
 
 For Discord and Google, set each provider's OAuth callback/redirect URI to the Supabase callback URL shown in that provider's Supabase configuration panel. In Supabase Auth provider settings, enable **Allow manual linking** so an existing signed-in account can connect Discord from Settings.
 
+Feed pages and searches share one verified account lookup per request. A signed-out feed visit or watch check makes no session lookup. The server uses Supabase Auth to verify the session. Middleware refreshes an expired one before a page renders, because pages cannot save the new cookies. Account deletion and owner pages still use `getUser()` for their authorization checks.
+
 ### If sign-in fails
 
 The login page checks the public Supabase Auth settings on each request. A disabled Google or Discord provider returns HTTP 400 before the browser reaches the provider. Enable the provider in Supabase Authentication and reload the login page.
@@ -83,16 +85,31 @@ GitHub runs the same checks on pull requests (`.github/workflows/website.yml`), 
 
 `npm run test:feed` tests the feed in a real browser. It needs Chrome and a running production build (`npm run build`, then `npm run start`) at `http://127.0.0.1:3000`. Set `FEED_ORIGIN` for another address or `CHROME_PATH` for another browser.
 
+### Free-plan load check
+
+Build with fixture settings, then run the estimate from `site/`.
+
+```sh
+NEXT_PUBLIC_SUPABASE_URL=https://load-check.invalid NEXT_PUBLIC_SUPABASE_ANON_KEY=fixture POSTING_INDEX_SOURCE=supabase npm run build
+node scripts/load-check.mjs --people 100
+```
+
+The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, watched searches, the public generation check, and analytics. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--cdn-misses`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before the public generation route was added.
+
+The default estimate allows 1,000 first-page-equivalent cold starts and 43,200 CDN misses per month. These are planning assumptions. The shared Supabase payload budget is estimated separately at 436 MB per month. It includes 30 daily feed checkpoints, 60 posting snapshots, 4,300 warm deltas, 2,500 distinct cold catch-ups, and 17,280 metadata reads. The model adds the measured private response bytes and prints the cold-start headroom at the measured request costs.
+
 ## How the feed loads
 
 Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
 
-The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed. Watched searches check about every five minutes while a feed tab is open, including after an error.
+The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed.
+
+A watched search checks every eight minutes while visible and every nine minutes while hidden. Returning to the tab checks immediately. The browser asks `/api/feed/generation` first, without cookies. The CDN can serve that public feed and posting version for one minute. The browser runs the saved search when the underlying data changes, when it has more matches to read, or when it cannot get a usable version. Changes to **Your companies** made in this browser also invalidate that watch. A running tab normally alerts within 15 minutes of publication. The browser can pause background tabs, and closing the tab stops checks.
 A server starting after midnight UTC can recover from yesterday's shared checkpoint during an outage.
 
 The database snapshot keeps the other source's posting when it and a Jobright listing uniquely match each other. The match uses the same title words (ignoring intern and internship variants), equivalent company names, a shared city, and compatible seasons. It recognizes select longer company names and common standalone cities. Ambiguous listings stay separate. A matched company board's closure wins. If a matched aggregate listing closes and Jobright still lists the job, the feed can show the Jobright link. Either copy keeps its saved or hidden history in the merged opening.
 
-Before migration `20270101000300_feed_changes.sql` is applied, the site uses an hourly full reload. Apply the migration between pipeline runs, then deploy the site.
+Before migration `20270101000300_feed_changes.sql` is applied, the site uses an hourly full reload. Apply that migration and `20270101000400_posting_signals.sql` between pipeline runs, then deploy with `POSTING_INDEX_SOURCE=supabase` to enable the public version check.
 
 The first page and `GET /api/feed` use the same filters and order. Changing a filter cancels the older request. **Load more** sends the IDs already on screen, and switches to a fixed-size cursor after 10,000 roles.
 
@@ -200,4 +217,4 @@ Daily visitors are estimates, not unique people across days. A session ends afte
 
 The feed, tracker and company settings use the same local icons. Match the employer name in `src/lib/company-domains.json` to a verified company domain. Avoid guessing from recruiting links because multiple employers use the same job boards. Unknown names and image errors fall back to initials.
 
-From `site/`, run `node scripts/company-icons.mjs` to download missing PNGs from Google's favicon service. The script uses Sharp from the Next.js installation. Use `--refresh` to update existing assets. Inspect new icons for placeholders and contrast, then run `npm test` and include the PNGs in `public/companies/` with the mapping. No external icon requests are made by users' browsers.
+From `site/`, run `node scripts/company-icons.mjs` to download missing PNGs from Google's favicon service. The script uses Sharp from the Next.js installation. Use `--refresh` to update existing assets. Inspect new icons for placeholders and contrast, then run `npm test` and include the PNGs in `public/companies/` with the mapping. The build fingerprints the PNGs, so replacing an icon and rebuilding gives browsers a new URL. Company icons and Next.js's hashed JS, CSS, and fonts are cacheable for a year. The browser loads company icons from the site.

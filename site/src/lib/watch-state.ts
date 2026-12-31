@@ -1,3 +1,5 @@
+import { parseWatchGeneration } from "./watch-gate.ts";
+
 // Pure state for the opt-in saved search watch. No I/O: storage and polling live in the client component.
 
 export type WatchCursor = { firstSeen: string; id: string };
@@ -18,6 +20,9 @@ export type Watch = {
   /** `updated` of the posting index the watch last checked against (pay and sponsorship filters). */
   indexAt?: number | null;
   lateAfter?: LateCursor;
+  generation?: string;
+  generationUntil?: number;
+  companyRevision?: string;
 };
 
 const UNREAD_LIMIT = 100;
@@ -95,7 +100,10 @@ export function parseWatch(raw: string | null, normalize: (query: string) => str
     const late = value.lateAfter as Record<string, unknown> | null | undefined;
     const lateAfter = late && typeof late.id === "string" && late.id.length <= 512 && typeof late.firstSeen === "string" && Number.isFinite(Date.parse(late.firstSeen))
       && typeof late.index === "number" && Number.isSafeInteger(late.index) ? { lateAfter: { id: late.id, firstSeen: late.firstSeen, index: late.index } } : {};
-    return { ...lateAfter, query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true, indexAt: typeof value.indexAt === "number" && Number.isFinite(value.indexAt) ? value.indexAt : null };
+    const generation = parseWatchGeneration(value.generation);
+    const generationUntil = Number.isSafeInteger(value.generationUntil) ? value.generationUntil as number : undefined;
+    const companyRevision = typeof value.companyRevision === "string" ? value.companyRevision.slice(0, 64) : undefined;
+    return { ...lateAfter, ...(generation ? { generation, generationUntil } : {}), ...(companyRevision ? { companyRevision } : {}), query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true, indexAt: typeof value.indexAt === "number" && Number.isFinite(value.indexAt) ? value.indexAt : null };
   } catch {
     return null;
   }
