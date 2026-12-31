@@ -57,8 +57,9 @@ Each run:
 | Workday board, not read in full | The laptop opens the posting and Workday says it is gone |
 | SimplifyJobs, vanshb03, HackedRico | The list marks it inactive, or it is missing for 24 hours |
 | Jobright | Missing for 30 days (`jobright.missing_grace_days`), or for 24 hours if the laptop confirms the page was taken down |
+| USAJOBS | The application deadline has passed, or the job is missing for 24 hours. Both require a complete read of every search |
 
-A failed or incomplete read never closes jobs. That includes a SimplifyJobs, vanshb03 or HackedRico list that suddenly loses more than half of its open jobs. Every Jobright list needs a table header, at least 20 valid rows with no duplicates, and a `TABLE_END` comment after the last row. A Jobright job the laptop finds still live stays open.
+A failed or incomplete read never closes jobs. Closures pause if a SimplifyJobs, vanshb03, HackedRico, or USAJOBS snapshot loses more than half its open jobs. Every Jobright list needs a table header, at least 20 valid rows with no duplicates, and a `TABLE_END` comment after the last row. A Jobright job the laptop finds still live stays open.
 
 ### Short links
 
@@ -136,7 +137,9 @@ Postman has no direct board. Its jobs come through the lists below.
 - **SimplifyJobs (`simplify`):** keeps the companies in `company_keywords`, plus every job in `include_categories`. `category_exclude` and `category_roles` narrow only those category jobs, by title word.
 - **vanshb03 and Jobright:** keep every listing that passes the filters. Jobright reads the repositories in `repos`.
 - **HackedRico (`hackedrico`):** the internships in [HackedRico/2027-cyber-jobs](https://github.com/HackedRico/2027-cyber-jobs), a cybersecurity list (MIT). It has no season field, so a season comes from the title. Its closed rows usually have no link, so those jobs close after 24 hours of absence.
-- **All four:** `max_age_days` limits how old a new listing can be. A job we already know can reopen at any age.
+- **USAJOBS (`usajobs`):** searches for `intern`, `internship` and `student trainee` once an hour. It keeps internships whose titles match the role words for broad boards or whose trainee series is IT (2299), engineering and architecture (0899), or mathematics and statistics (1599). It skips high school programs and office automation, which is clerical work, and infers seasons from titles. It reads up to two 500-result pages per search. The source is enabled by default and runs only when both `USAJOBS_API_KEY` and `USAJOBS_EMAIL` are set in the environment. Set them as secrets in the GitHub `production` environment for scheduled runs.
+
+`max_age_days` limits how old a new listing can be on SimplifyJobs, vanshb03, HackedRico, and Jobright. A job we already know can reopen at any age.
 
 ### Finding new boards
 

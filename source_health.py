@@ -12,7 +12,7 @@ BROAD_OUTAGE_FRACTION = 0.10  # stale share of sources that counts as an outage
 OPEN_JOBS_BASELINE_SECONDS = 24 * 3600
 JOB_SOURCE_GROUPS = ("greenhouse", "ashby", "lever", "smartrecruiters", "oracle", "workday",
                      "simplify", "vanshb03", "hackedrico",
-                     "jobright")
+                     "jobright", "usajobs")
 
 
 def source_job_counts(value):

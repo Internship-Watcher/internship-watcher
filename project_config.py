@@ -109,6 +109,11 @@ def validate_config(cfg):
         if "url" in feed and not isinstance(feed["url"], str):
             raise ValueError(name + ".url must be a string")
 
+    usajobs = cfg.get("usajobs", {})
+    if not isinstance(usajobs, dict):
+        raise ValueError("usajobs must be an object")
+    _booleans(usajobs, ("enabled",), "usajobs.")
+
     grace = cfg.get("jobright", {}).get("missing_grace_days", DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS)
     if type(grace) is not int or grace < 1:
         raise ValueError("jobright.missing_grace_days must be a positive integer")

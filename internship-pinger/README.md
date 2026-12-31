@@ -33,7 +33,7 @@ After each run, `pipeline.py` sends source names, status, counts and times to `P
 - a source has been failing for **5 hours**, even if the pipeline run succeeded;
 - the laptop's Workday results are over **3 hours** old. This is one alert, not one per board, and it doesn't prove the laptop is off;
 - the last completed scan is over **30 minutes** old, or the report is missing;
-- a source that used to return postings has been empty for **72 hours** (company board) or **5 hours** (SimplifyJobs, vanshb03, HackedRico). The pipeline closes an empty board's jobs at 96 hours, so the alert comes first.
+- a source that used to return postings has been empty for **72 hours** (company board) or **5 hours** (SimplifyJobs, vanshb03, HackedRico, USAJOBS). The pipeline closes an empty board's jobs at 96 hours, so the alert comes first.
 
 Empty is measured before our job filters. Unchanged (HTTP 304), failed, skipped and stale scans neither start nor clear that clock. For Workday it uses the time the laptop looked.
 

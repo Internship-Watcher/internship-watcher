@@ -1307,6 +1307,29 @@ class JobsDatabaseTests(unittest.TestCase):
             closed = {row[0] for row in conn.execute("select id from public.jobs where closed_at is not null")}
         self.assertEqual(closed, {"simplify:2", "simplify:3"})
 
+    def test_usajobs_expirations_and_missing_jobs_share_the_drop_guard(self):
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        ids = [f"usajobs:{i}" for i in range(5)]
+        db.upsert_jobs([self.job(id=job_id, source="usajobs") for job_id in ids], now)
+
+        def closed():
+            with psycopg.connect(TEST_URL) as conn:
+                return dict(conn.execute("select id, closed_at from public.jobs where closed_at is not null"))
+
+        inactive = {"usajobs": {ids[1]}}
+        db.close_missing_feed_jobs({"usajobs": {ids[0]}}, now, inactive)
+        self.assertEqual(closed(), {})
+        db.close_missing_feed_jobs({}, now + timedelta(minutes=30), inactive)
+        self.assertEqual(closed(), {})
+
+        retained = {"usajobs": {ids[0], ids[2]}}
+        first_complete = now + timedelta(hours=1)
+        db.close_missing_feed_jobs(retained, first_complete, inactive)
+        self.assertEqual(closed(), {ids[1]: first_complete})
+        confirmed = first_complete + timedelta(hours=24)
+        db.close_missing_feed_jobs(retained, confirmed, inactive)
+        self.assertEqual(closed(), {ids[1]: first_complete, ids[3]: confirmed, ids[4]: confirmed})
+
     def test_reappearance_resets_grace_and_failed_fetch_cannot_confirm(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)
         ids = {"vanshb03:1", "vanshb03:2"}
