@@ -8,7 +8,7 @@ The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` 
 
 ## Architecture facts
 
-- `pipeline.py` is the scheduled entrypoint. `watcher.discover()` fetches configured Greenhouse, Lever, Ashby, SmartRecruiters, Oracle, and Workday boards and the enabled aggregate feeds; `db.py` syncs jobs and defaults to Supabase.
+- `pipeline.py` is the scheduled entrypoint. `watcher.discover()` fetches configured Greenhouse, Lever, Ashby, Oracle, and Workday boards and the enabled aggregate feeds; `db.py` syncs jobs and defaults to Supabase.
 - `job_feeds.py` defines shared board endpoints and feed validation used by discovery and the verifier. `project_config.py` owns configuration validation and shared defaults. `source_health.py` builds health reports without I/O; `pipeline.py` stores a compact summary in Supabase.
 - Wayve uses Ashby (`wayve`). Postman moved to Workday and is covered through the aggregate feeds, including an explicit SimplifyJobs company keyword; do not restore its dead Greenhouse entry or claim direct Workday coverage.
 - Top-level `terms` is the season filter for every internship source; `simplify.terms` is only a backward-compatible fallback when top-level `terms` is absent. Unknown season terms are retained by default and can be controlled with `keep_unknown_terms`.
@@ -39,6 +39,7 @@ The branch rules are in `README.md` under Branches. The ones that matter most he
 - The verifier checks `config.json` by default; `--company NAME` selects an existing company and `--candidate ATS BOARD` checks a new slug without editing configuration. It exits nonzero on an HTTP or schema failure.
 - Never commit runtime state files here. The old Discord bot keeps its own state in its own repository.
 - Pipeline job data and its compact health summary live in Supabase. The workflow stages public IDs and links for the [new-job posting scan](site/README.md#pay-and-sponsorship-filters) in runner-local scratch. Do not add private state files or artifacts to the pipeline workflow.
+- Do not add SmartRecruiters boards or request its API, including for job descriptions: its `robots.txt` disallows bots like ours. Its jobs can still arrive through the feeds. The unused fetcher stays in `watcher.py` in case they give permission.
 - Do not add a new feed merely because it sounds useful. Check for duplication with SimplifyJobs, vanshb03, HackedRico, Jobright, and USAJOBS. vanshb03 was added after measuring that most of its recent postings were absent from SimplifyJobs. See [Short links](README.md#short-links) for publication and cache behavior.
 - When behavior changes, update the matching guide in the same PR: `README.md`, `site/`, `laptop/` or `internship-pinger/`. Say each thing in one place and link to it.
 - Record user-visible changes (new sources, config keys, behavior changes, fixes) in `CHANGELOG.md` under Unreleased; follow semver as described there. Do not tag or bump a version without the owner.

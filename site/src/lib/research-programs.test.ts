@@ -24,6 +24,14 @@ test("every program has a real deadline, an https link and no repeats", () => {
   assert.equal(new Set(RESEARCH_PROGRAMS.map(program => program.url)).size, RESEARCH_PROGRAMS.length);
 });
 
+test("a listed closing time matches when the program drops off", () => {
+  for (const { name, closes, time } of RESEARCH_PROGRAMS) {
+    if (!time) continue;
+    const [, hour, minute = "00", half] = time.match(/^(\d+)(?::(\d\d))? (AM|PM)/)!;
+    assert.equal(closes.slice(11, 16), `${String(Number(hour) % 12 + (half === "PM" ? 12 : 0)).padStart(2, "0")}:${minute}`, name);
+  }
+});
+
 test("open programs come soonest first and closed ones drop off", () => {
   const open = openPrograms(at);
   assert.ok(!open.some(program => /SULI|CCI/.test(program.name)), "closed January 6");
