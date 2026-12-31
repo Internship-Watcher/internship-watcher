@@ -8,7 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, and `20270101000500_workday_link_candidates.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, and `20270101000700_board_closing.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 After the migration and a successful run of the updated pipeline, enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The switch defaults to off, so the laptop omits `link_checks` until the reader is ready. The old pipeline rejects results that contain the new key.
 
@@ -27,6 +27,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Changed
 
+- PostgreSQL updates company-board closing checkpoints in place, and the pipeline compresses per-source health before saving it, reducing downloads on each run.
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
 - The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
 - The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
