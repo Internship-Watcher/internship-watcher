@@ -117,6 +117,8 @@ For each deletion batch, the database builds a fresh copy of the public feed, de
 
 Each entry in `companies` has a `name`, an `ats` and a `board`. Check a new board with `verify_boards.py` before adding it, because a wrong name can fail quietly.
 
+**Oracle** entries use `"ats": "oracle"` and `"board": "HOST/SITE"`, with an `.oraclecloud.com` host. Each scan makes up to three keyword requests for internships and co-ops. Failed or incomplete searches cannot close jobs by absence.
+
 **Workday** entries use `tenant`, `site` and `host` (such as `wd5`) instead of `board`:
 
 - Workday returns 20 results per page, sorted by relevance. `max_pages` (1 to 20) sets how many pages to read for each search; the laptop's default is 5.
@@ -143,6 +145,7 @@ Postman has no direct board. Its jobs come through the lists below.
 python verify_boards.py                              # every configured board
 python verify_boards.py --company Wayve              # one configured company
 python verify_boards.py --candidate ashby wayve      # a new board
+python verify_boards.py --candidate oracle edbz.fa.us2.oraclecloud.com/CX
 python verify_boards.py --candidate workday nvidia/NVIDIAExternalCareerSite/wd5
 ```
 

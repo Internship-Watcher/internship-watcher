@@ -18,8 +18,9 @@ from urllib.parse import quote, urlparse
 
 import requests
 
-from job_utils import canonical_url, clean_job, clean_text, term_matches
+import oracle_boards
 from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
+from job_utils import canonical_url, clean_job, clean_text, term_matches
 from project_config import workday_link_checks_enabled
 from workday_results import UnchangedResults, parse_fetched_at
 
@@ -322,6 +323,19 @@ def fetch_smartrecruiters(company_id: str):
     return list(jobs.values())
 
 
+def fetch_oracle(board: str):
+    url = board_url("oracle", board)
+    result = oracle_boards.scan(board)
+    if result.error:
+        SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
+                              "alert_only": True, "error": result.error}
+        print(f"  [warn] {url} -> {result.error}")
+    else:
+        SOURCE_HEALTH[url] = {"ok": True, "last_success": time.time(),
+                              "raw_postings": len(result.jobs), "truncated": not result.complete}
+    return result.jobs
+
+
 WORKDAY_PAGE_SIZE = 20
 WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
@@ -458,6 +472,7 @@ ATS_FETCHERS = {
     "lever": fetch_lever,
     "ashby": fetch_ashby,
     "smartrecruiters": fetch_smartrecruiters,
+    "oracle": fetch_oracle,
 }
 
 

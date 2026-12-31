@@ -19,6 +19,7 @@ class SuppressionTests(unittest.TestCase):
         import alert_suppression as alerts
 
         self.assertEqual(alerts.source_prefix("workday:acme:/job/1"), "workday:acme:")
+        self.assertEqual(alerts.source_prefix("oracle:acme.example/CX_1:42"), "oracle:acme.example/CX_1:")
         self.assertEqual(alerts.source_prefix("jobright:abc"), "jobright:")
         self.assertEqual(alerts.posted_at({"date_posted": NOW.timestamp()}), NOW)
         self.assertEqual(alerts.posted_at({"posted_date": "2027-01-05"}), NOW.replace(hour=0))

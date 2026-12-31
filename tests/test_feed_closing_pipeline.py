@@ -107,8 +107,6 @@ class FeedClosingPipelineTests(unittest.TestCase):
                             ("jobright:bb", title, location, terms), (wd_bad, title, location, terms)])
                     if "from public.state_docs where name = %s for update" in sql:
                         return MagicMock(fetchone=lambda: (True,))
-                    if "select name, value from public.state_docs" in sql:
-                        return [(params[0][0], {"missing": dict.fromkeys(workday, 0)})]
                     if "set last_seen" in sql:
                         return [(job_id,) for job_id in params[2]]
                     return MagicMock()
@@ -125,13 +123,14 @@ class FeedClosingPipelineTests(unittest.TestCase):
                     self.assertEqual(pipeline.main(), 0)
                 queries = conn.execute.call_args_list
                 refreshed = {job_id for c in queries if "set last_seen" in c.args[0] for job_id in c.args[1][2]}
-                self.assertEqual(refreshed, {"jobright:aa", wd_good})
+                board, = [c for c in queries if "call public.close_missing_board_jobs" in c.args[0]]
+                self.assertEqual(refreshed | set(board.args[1][5]), {"jobright:aa", wd_good})
                 lookup, = [c for c in queries if "select id, title, location, terms" in c.args[0]]
                 self.assertEqual(set(lookup.args[1][0]), jobright | workday)
-                feed, board = [c for c in queries if "set value =" in c.args[0]]
+                feed, = [c for c in queries if "set value =" in c.args[0]]
                 timers = feed.args[1]
                 self.assertEqual((set(timers["ids"]), timers["checked_at"]), (jobright, str(now.timestamp())))
-                self.assertEqual(board.args[1][0].obj[0]["value"]["missing"], {})
+                self.assertEqual(set(board.args[1][4]), workday)
 
     def test_successful_feed_snapshots_are_passed_for_closing(self):
         jobs = [

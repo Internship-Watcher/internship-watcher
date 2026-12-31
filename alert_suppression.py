@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import Connection
 
-BOARD_SOURCES = {"ashby", "greenhouse", "lever", "smartrecruiters", "workday"}
+BOARD_SOURCES = {"ashby", "greenhouse", "lever", "oracle", "smartrecruiters", "workday"}
 
 
 def source_prefix(job_id: str) -> str:
