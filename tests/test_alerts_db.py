@@ -756,6 +756,7 @@ class AlertsDatabaseTests(unittest.TestCase):
                 elapsed = perf_counter() - tick_started
                 daily_bytes = downloaded
                 self.assertEqual(alerts, 2 * people)
+                self.assertLess(elapsed, 150, "the sender stops itself after 235 seconds")
 
                 downloaded = 0
                 idle_started = perf_counter()

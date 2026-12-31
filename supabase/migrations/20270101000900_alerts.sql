@@ -785,7 +785,9 @@ $$;
 
 create function public.alert_create_batch(p_worker uuid, p_user uuid, p_channel text, p_kind text,
   p_identities text[], p_through timestamptz, p_deliveries jsonb) returns jsonb
-language plpgsql security definer set search_path = '' as $$
+language plpgsql security definer set search_path = ''
+  -- The plan Postgres reuses after five calls assumes ten jobs, and took seconds for a 1,500-job digest.
+  set plan_cache_mode = force_custom_plan as $$
 declare
   s public.alert_settings;
   ctl public.alert_control;
@@ -852,19 +854,24 @@ begin
       where j.identity = any(p_identities) and j.closed_at is null and not j.alert_suppressed
         and j.first_seen > greatest(s.consented_at, s.cursor_at - interval '1 hour')
         and j.first_seen <= p_through
+    ), grouped as materialized (
+      -- Only jobs with several copies need their group. One pass over those keeps a 1,500-job digest fast;
+      -- a lookup per job, or an array overlap with every job, took several times longer.
+      select distinct on (p.identity) p.identity, f.id, f.member_identities
+      from public.feed_jobs_snapshot f cross join lateral unnest(f.member_identities) member(identity)
+      join picked p on p.identity = member.identity
+      where cardinality(f.member_identities) > 1
+      order by p.identity, f.id
+    ), members as materialized (
+      select p.identity, coalesce(f.id, 'identity:' || p.identity) as group_id, member.identity as member_identity
+      from picked p left join grouped f on f.identity = p.identity
+      cross join lateral unnest(coalesce(f.member_identities, array[p.identity])) member(identity)
     ), posting as materialized (
-      select j.identity, coalesce(f.id, 'identity:' || j.identity) as group_id, aliases.keys
-      from picked j
-      left join lateral (
-        select snapshot.id, snapshot.member_identities from public.feed_jobs_snapshot snapshot
-        where snapshot.member_identities @> array[j.identity]
-        order by snapshot.id limit 1
-      ) f on true
-      join lateral (
-        select min(copy.first_seen) as first_seen, array_agg(k.fingerprint) as keys
-        from public.jobs copy cross join lateral unnest(public.alert_job_keys(copy)) k(fingerprint)
-        where copy.identity = any(coalesce(f.member_identities, array[j.identity]))
-      ) aliases on aliases.first_seen > greatest(s.consented_at, s.cursor_at - interval '1 hour')
+      select m.identity, m.group_id, array_agg(k.fingerprint) as keys
+      from members m join public.jobs copy on copy.identity = m.member_identity
+      cross join lateral unnest(public.alert_job_keys(copy)) k(fingerprint)
+      group by m.identity, m.group_id
+      having min(copy.first_seen) > greatest(s.consented_at, s.cursor_at - interval '1 hour')
     ), matched as materialized (
       select j.group_id, j.keys from posting j
       where not exists (
