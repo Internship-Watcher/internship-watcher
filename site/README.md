@@ -194,7 +194,7 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 
 ## Public pages
 
-`/privacy`, `/terms` and `/phone-alerts` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder for now. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
+`/privacy` and `/phone-alerts` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder that nothing links to yet. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
 
 ## Company icons
 
