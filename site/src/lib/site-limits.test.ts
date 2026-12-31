@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { watchPollDelay, watchNeedsCheck, matchedWatchGeneration } from "./watch-gate.ts";
+import { watchPollDelay, knownGeneration, matchedWatchGeneration } from "./watch-gate.ts";
 import { verifyViewer, sessionCookieName, hasSessionCookie, sessionUnavailable } from "./supabase/viewer.ts";
 import { companyAssetRevision } from "../../scripts/company-assets.mjs";
 import { prepareFeed } from "./feed-selection.ts";
@@ -16,14 +16,11 @@ test("icon URLs change with the bytes and the published URLs get long cache head
   assert.match(await readFile(new URL("../components/feed/company-mark.tsx", import.meta.url), "utf8"), /company-icons.*NEXT_PUBLIC_COMPANY_ICON_REV/);
 });
 
-test("an unchanged public generation skips a private check, except for a missing marker or unfinished work", () => {
-  assert.equal(watchNeedsCheck("27:2:3", "27:2:3"), false);
-  assert.equal(watchNeedsCheck("27:2:3", "27:2:3", 100, 100), true);
-  assert.equal(watchNeedsCheck("27:2:3", "28:2:3"), true);
-  assert.equal(watchNeedsCheck("27:2:3", "27:3:3"), true);
-  assert.equal(watchNeedsCheck("27:2:3", "27:2:4"), true);
-  assert.equal(watchNeedsCheck(undefined, "27:2:3"), true);
-  assert.equal(watchNeedsCheck("27:2:3", null), true);
+test("a check says which version it last saw, unless that version has expired or left work unfinished", () => {
+  assert.equal(knownGeneration("27:2:3"), "27:2:3");
+  assert.equal(knownGeneration("27:2:3", 100, 99), "27:2:3");
+  assert.equal(knownGeneration("27:2:3", 100, 100), null);
+  assert.equal(knownGeneration(undefined), null);
   assert.equal(matchedWatchGeneration(["27:2:3", "27:2:3"], false), "27:2:3");
   assert.equal(matchedWatchGeneration(["26:2:3", "27:2:3"], false), undefined);
   assert.equal(matchedWatchGeneration(["27:2:3"], true), undefined);
@@ -71,7 +68,7 @@ test("a forged cookie cannot authenticate as its embedded user", async () => {
 test("a refreshed feed reuses prepared entries for unchanged jobs", () => {
   const job = { id: "a", company: "Acme", title: "Software Engineer Intern", location: "Seattle", category: null,
     first_seen: "2026-12-30T00:00:00Z", last_seen: "2026-12-30T00:00:00Z" } as Candidate;
-  assert.equal(prepareFeed([job])[0], prepareFeed([job])[0]);
+  assert.equal(prepareFeed([job]).entries[0], prepareFeed([job]).entries[0]);
 });
 
 test("watch selection returns the same roles without building page summaries", async () => {

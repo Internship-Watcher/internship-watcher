@@ -1,0 +1,20 @@
+.research-page { max-width: 900px; }
+.research-page h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.02em; }
+.research-intro { margin: 8px 0 20px; color: var(--muted); max-width: 68ch; }
+.research-list { list-style: none; margin: 0; padding: 0; }
+.research-item { padding: 18px 20px; overflow-wrap: anywhere; }
+.research-item + .research-item { border-top: 1px solid var(--border); }
+.research-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; }
+.research-item h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.research-item h2 a:hover { text-decoration: underline; }
+.research-host { margin: 2px 0 0; color: var(--muted); }
+.research-due { margin: 0; font-weight: 600; }
+.research-left { margin-left: 8px; font-weight: 400; color: var(--accent-text); }
+.research-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 12px 0 0; font-size: 14.5px; }
+.research-facts dt { color: var(--muted); }
+.research-facts dd { margin: 0; }
+
+@media (max-width: 719px) {
+  .research-item { padding: 16px; }
+  .research-facts { gap: 4px 12px; }
+}
