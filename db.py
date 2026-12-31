@@ -1,7 +1,6 @@
 """Database writes for discovered jobs and the repository default company list."""
 from collections.abc import Set
 from contextlib import nullcontext
-import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -10,7 +9,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from alert_suppression import release_new_jobs
+from alert_suppression import classify_new_jobs
 from compressed_json import storable_text
 from job_utils import job_identity, posted_at
 from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, NEW_GRAD_FEED_SOURCES, default_top_names
@@ -189,16 +188,8 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
             inserted_ids.update(job_id for (job_id,) in returned)
         alert_ids = {job_id: rows_by_id[job_id][-1] for job_id in inserted_ids
                      if rows_by_id[job_id][-2] == "internship"}
-        if alerts and alert_ids:
-            try:
-                with conn.transaction():
-                    release_new_jobs(conn, alert_ids, now)
-            except psycopg.Error as exc:
-                if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
-                    raise
-                logging.getLogger(__name__).warning(
-                    "New jobs remain suppressed after alert classification failed (%s)", type(exc).__name__
-                )
+        if alerts:
+            classify_new_jobs(conn, alert_ids, now)
     return inserted_ids
 
 

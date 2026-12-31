@@ -293,9 +293,9 @@ class WorkdayUpsertUnitTests(unittest.TestCase):
         conn.execute.return_value.fetchone.return_value = (False,)
         conn.execute.return_value.fetchall.return_value = [("greenhouse:acme:1",)]
         jobs = [{"id": f"greenhouse:acme:{i}"} for i in range(1001)]
-        with patch.object(db, "release_new_jobs") as release:
+        with patch.object(db, "classify_new_jobs") as classify:
             self.assertEqual(db.upsert_jobs(jobs, datetime.now(timezone.utc), conn=conn), {"greenhouse:acme:1"})
-        release.assert_not_called()
+        classify.assert_not_called()
         statements = [str(call.args[0]) if isinstance(call.args[0], str) else call.args[0].as_string()
                       for call in conn.execute.call_args_list]
         self.assertEqual(len(statements), 3)
@@ -348,6 +348,8 @@ class WorkdayUpsertUnitTests(unittest.TestCase):
                     return self
                 if "pg_catalog.pg_attribute" in statement:
                     return self
+                if params == ("alert-retry",):
+                    return Mock(fetchone=lambda: None)
                 return super().execute(statement, params)
 
             def fetchone(self):
