@@ -125,6 +125,9 @@ export function perDayText(inSevenDays: number) {
   return `About ${rounded} new ${rounded === 1 ? "role" : "roles"} a day, based on the last 7 days.`;
 }
 
+/** Opens in #general and never expires. Discord only delivers our messages to members. */
+export const DISCORD_INVITE = "https://discord.gg/cTKZeQ34gA";
+
 export function pausedNotice(reason: string | null, pausedUntil: string | null): { why: string; fix: string; canResume: boolean } {
   switch (reason) {
     case "not_in_server":

@@ -14,6 +14,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Added
 
+- Settings links to the INTRN Discord server, which people must join to get Discord alerts.
 - Optional new grad collection from SimplifyJobs, vanshb03, and existing Greenhouse, Lever and Ashby responses. New grad listings have a 14-day intake window and their own feed marker and closure state. The feature defaults to off, and job alerts stay internship-only.
 - Site: a Research tab lists 30 summer 2027 research programs for undergraduates, soonest deadline first, with pay, eligibility and dates.
 - Site: `robots.txt` asks search engines to skip filter links and account pages, and asks a few heavy crawlers to stay away, so crawlers don't use up the hosting plan.
@@ -65,6 +66,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Fixed
 
+- Research tab: SIParCS closes at 5 PM MT, not 11:59 PM. Five programs now link to the page that shows their deadline.
 - The laptop checks missing Jobright jobs more slowly (20 a run, three seconds apart) and waits longer each time Jobright shows its security check, which had stopped dead Jobright jobs from closing.
 - A dead Workday link no longer keeps a vanshb03 job closed for 14 days after the list corrects the link or `workday_link_checks` is turned off.
 - More jobs outside the US are dropped when only the city is listed, such as Abu Dhabi, São Paulo, Baku and Toulouse. "Business Developer" and "Visual Display" internships no longer pass as technical.
@@ -106,6 +108,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Removed
 
+- The 37 SmartRecruiters company boards, and descriptions loaded from SmartRecruiters. Its `robots.txt` asks bots like ours to stay out. Jobs that also come from another list stay, with a link to the posting. Once this is on `main` and a pipeline run has finished, apply `20270101001400_drop_smartrecruiters.sql` to remove the leftover listings.
 - Site: the `/status` page, its footer link and the `STATUS_JSON_URL` setting. Discord `#alerts` already says what broke. The alert Worker still serves `/status.json`.
 - Site: the owner-only `/analytics` page, page-view collection (`/api/collect`) and the `ANALYTICS_SALT` setting. The site no longer records visits, and the privacy page says so.
 - The old Discord and email bot code, its tests and its settings (`python watcher.py`, `site_export.py`, `smtp_host`, `smtp_port`, `max_discord_per_run`, `site_export_days`, `follow_up_days`, `profiles`). The bot runs from its own repository, and the pipeline never used this copy. `alert_channels` stays because its role words filter company boards.

@@ -141,10 +141,9 @@ Clicking a role opens a panel; the arrow beside it opens the original posting. T
 Descriptions load only when someone opens a role. The server first checks that the role is in our feed, then reads it from:
 
 - **Greenhouse, Lever and Ashby:** the public board, found by source ID or a recognized link.
-- **SmartRecruiters:** the single posting.
 - **Jobright:** the public page, only if the page, the feed and the posting all have the same ID.
 
-Oracle listings and other unsupported sources link directly to the original posting. The original link also stays available for postings that are gone. The browser only gets the text of the role that was opened.
+SmartRecruiters, Oracle and other unsupported listings link directly to the original posting. The original link also stays available for postings that are gone. The browser only gets the text of the role that was opened.
 
 The panel highlights pay, work authorization and education by matching sentences, and shows the board's own pay data when it has some. Clicking a highlight jumps to that text. **No match doesn't mean no pay or no restriction.** An opened role's row then shows a short pay note until it leaves the page. "First seen" is when our pipeline found the role.
 
