@@ -54,6 +54,10 @@ export type Database = {
         Args: { p_job_id: string; p_status: string };
         Returns: { job_id: string; updated_at: string; status: string }[];
       };
+      save_job_for_viewer: {
+        Args: { p_job_id: string; p_status: string; p_viewer_id: string };
+        Returns: { job_id: string; updated_at: string; status: string }[];
+      };
       top_jobs: {
         Args: { p_days: number; p_limit: number; p_offset: number; p_query: string | null; p_term: string | null; p_location: string | null; p_source: string | null };
         Returns: { id: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; total_count: number }[];

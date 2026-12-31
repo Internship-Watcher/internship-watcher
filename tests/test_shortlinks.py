@@ -1,8 +1,11 @@
 """Shortlinks must acquire the same exact identity as the original posting."""
 import json
 import unittest
-from unittest.mock import Mock, patch
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
 
+import db
 import pipeline
 import state_db
 import watcher
@@ -12,6 +15,19 @@ from job_utils import job_identity
 SHORT = 'https://go.vansh.nyc/1Im'
 # Public feed and Location header observed on 2026-12-14.
 TARGET = 'https://jobs.nvidia.com/careers/job/893398824101'
+
+
+class ActiveJobWindowTests(unittest.TestCase):
+    def test_pay_index_and_vansh_recovery_use_open_job_last_seen(self):
+        index = (Path(__file__).resolve().parents[1] / "site/scripts/index-postings.mjs").read_text()
+        with self.subTest(target="pay index"):
+            self.assertIn('.gte("last_seen", since)', index)
+        with self.subTest(target="shortlinks"):
+            conn = MagicMock()
+            with patch.object(db, "connect", return_value=conn):
+                db.load_unresolved_vansh_jobs(datetime.now(timezone.utc))
+            query = conn.__enter__.return_value.execute.call_args.args[0]
+            self.assertRegex(query, r"closed_at is null then last_seen else first_seen")
 
 
 class ShortlinkStorageTests(unittest.TestCase):

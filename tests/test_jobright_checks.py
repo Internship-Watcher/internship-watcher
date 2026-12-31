@@ -66,6 +66,54 @@ class JobrightProbeTests(unittest.TestCase):
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[8:])
             self.assertEqual(list(workday_fetch.check_jobright('unused', state)), ids[:8])
 
+    def test_unconsumed_removal_is_checked_again(self):
+        still_open = [ID, 'jobright:cd']
+
+        def candidates(url, checked, removed=()):
+            return [job_id for job_id in still_open if job_id in removed or job_id not in checked]
+
+        state = {'retry_at': 0, 'checked': []}
+        with patch.object(workday_fetch, 'read_jobright_check_candidates_db', side_effect=candidates), \
+             patch.object(workday_fetch, 'probe_jobright', side_effect=[('removed', None), ('live', None),
+                                                                       ('removed', None)]), \
+             patch.object(workday_fetch.time, 'sleep'):
+            self.assertEqual(workday_fetch.check_jobright('unused', state), {ID: 'removed', 'jobright:cd': 'live'})
+            self.assertEqual(state['checked'], ['jobright:cd'])
+            self.assertEqual(workday_fetch.check_jobright('unused', state), {ID: 'removed'})
+
+    def test_forty_jobright_removals_leave_half_the_slots_for_rotation(self):
+        ids = [f'jobright:{i:x}' for i in range(60)]
+        open_ids = ids[:40]
+
+        def candidates(url, checked, removed=()):
+            return [job_id for job_id in removed if job_id in open_ids] + [
+                job_id for job_id in open_ids if job_id not in checked and job_id not in removed][:40]
+
+        state = {'retry_at': 0, 'checked': []}
+        with patch.object(workday_fetch, 'read_jobright_check_candidates_db', side_effect=candidates), \
+             patch.object(workday_fetch, 'probe_jobright', return_value=('removed', None)), \
+             patch.object(workday_fetch.time, 'sleep'):
+            self.assertEqual(set(workday_fetch.check_jobright('unused', state)), set(ids[:40]))
+            open_ids = ids
+            self.assertEqual(set(workday_fetch.check_jobright('unused', state)), set(ids[:20] + ids[40:]))
+
+    def test_waiting_jobright_removal_does_not_block_the_next_pass(self):
+        peer = 'jobright:cd'
+        open_ids = [ID, peer]
+
+        def candidates(url, checked, removed=()):
+            return [job_id for job_id in removed if job_id in open_ids] + [
+                job_id for job_id in open_ids if job_id not in checked and job_id not in removed]
+
+        state = {'retry_at': 0, 'checked': []}
+        with patch.object(workday_fetch, 'read_jobright_check_candidates_db', side_effect=candidates), \
+             patch.object(workday_fetch, 'probe_jobright',
+                          side_effect=lambda job_id: ('removed' if job_id == ID else 'unknown', None)), \
+             patch.object(workday_fetch.time, 'sleep'):
+            runs = [workday_fetch.check_jobright('unused', state) for _ in range(3)]
+        self.assertEqual(runs, [{ID: 'removed', peer: 'unknown'}, {ID: 'removed'},
+                                {ID: 'removed', peer: 'unknown'}])
+
     def test_forty_checks_run_and_the_rest_wait_for_the_next_run(self):
         ids = [f'jobright:{i:x}' for i in range(41)]
         cfg = {'companies': [], 'jobright': {'enabled': True}}
@@ -192,6 +240,7 @@ class JobrightStateTests(unittest.TestCase):
         self.result = {'ok': True, 'error': None, 'jobs': [], 'truncated': False}
         self.enterContext(patch.dict('os.environ', {'WORKDAY_DATABASE_URL': 'unused'}))
         self.enterContext(patch.object(watcher, 'CONFIG_PATH', config_path))
+        self.enterContext(patch.object(workday_fetch, 'CHECK_PATH', root / '.workday_checks.json'))
         self.enterContext(patch.object(workday_fetch, 'JOBRIGHT_CHECK_PATH', self.state))
         self.enterContext(patch.object(workday_fetch, 'collect',
                                        partial(workday_fetch.collect, backoff_path=self.backoff)))

@@ -1,5 +1,5 @@
 import { watchQuery } from './watch-store.ts';
-import { isLegacyWatchId, legacyWatchIds, recordHits, type Watch, type WatchHit, type WatchCursor } from './watch-state.ts';
+import { isLegacyWatchId, legacyWatchIds, recordHits, type LateCursor, type Watch, type WatchHit, type WatchCursor } from './watch-state.ts';
 import type { FeedFilters } from './feed.ts';
 
 const LIMIT = 100;
@@ -29,50 +29,66 @@ function before(hit: WatchHit, cursor: WatchCursor) {
   return time < at || (time === at && hit.id <= cursor.id);
 }
 
-export function lateWatchHits(hits: WatchHit[], since: number, cursor: WatchCursor | null, indexAt: number | null, indexUpdated: number) {
-  if (!cursor || indexAt === null || !(indexUpdated > indexAt)) return [];
+/** One page of late matches, resuming after `after`. */
+export function lateWatchHits(hits: WatchHit[], since: number, cursor: WatchCursor | null, indexAt: number | null, indexUpdated: number,
+  after: WatchCursor | null = null) {
+  if (!cursor || indexAt === null || !(indexUpdated > indexAt)) return { late: [], lateMore: false };
   const from = Math.max(since, indexAt - INDEX_SLACK_MS);
-  return hits.filter(hit => Date.parse(hit.firstSeen) > from && before(hit, cursor))
-    .sort((a, b) => Date.parse(a.firstSeen) - Date.parse(b.firstSeen) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .slice(0, LIMIT);
+  const late = hits.filter(hit => Date.parse(hit.firstSeen) > from && before(hit, cursor) && !(after && before(hit, after)))
+    .sort((a, b) => Date.parse(a.firstSeen) - Date.parse(b.firstSeen) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { late: late.slice(0, LIMIT), lateMore: late.length > LIMIT };
 }
 
-type WatchPage = { hits: WatchHit[]; more: boolean; late?: WatchHit[]; indexAt?: number | null };
+type WatchPage = { hits: WatchHit[]; more: boolean; late?: WatchHit[]; lateMore?: boolean; indexAt?: number | null };
 
-export async function checkWatchBatch(watch: Watch, fetchPage: (cursor: WatchCursor | null, indexAt?: number) => Promise<WatchPage>,
+export async function checkWatchBatch(watch: Watch,
+  fetchPage: (cursor: WatchCursor | null, indexAt?: number, lateAfter?: LateCursor) => Promise<WatchPage>,
   resolveLegacyIds?: (ids: string[]) => Promise<ReadonlyMap<string, string>>) {
   const legacyIds = resolveLegacyIds ? legacyWatchIds(watch) : [];
   const aliases = resolveLegacyIds && legacyIds.length ? await resolveLegacyIds(legacyIds) : undefined;
   let next = recordHits(watch, [], aliases).watch;
   let more = false;
   const fresh: WatchHit[] = [];
+  let lateMore = false;
   for (let page = 0; page < MAX_PAGES; page++) {
-    // Only the first page asks for rechecks, so they are counted once per check.
+    // Rechecks are asked for on the first page, then only until they are drained.
     // The old job order and role ID order disagree within a tie. Replay that
     // timestamp once using a lower bound that sorts before every role ID.
     const cursor = page === 0 && watch.cursor && isLegacyWatchId(watch.cursor.id)
       ? { firstSeen: watch.cursor.firstSeen, id: "!" } : next.cursor ?? null;
-    const result = await fetchPage(cursor, page === 0 ? next.indexAt ?? undefined : undefined);
+    const recheck = page === 0 || lateMore;
+    const result = await fetchPage(cursor, recheck ? next.indexAt ?? undefined : undefined, recheck ? next.lateAfter : undefined);
     more = result.more;
     if (result.late?.length) {
       const late = recordHits(next, result.late);
       fresh.push(...late.fresh);
       next = late.watch;
     }
-    if (typeof result.indexAt === "number") next = { ...next, indexAt: result.indexAt };
+    if (recheck) {
+      const tail = result.late?.at(-1);
+      lateMore = Boolean(result.lateMore && tail && typeof result.indexAt === "number");
+      // The index time stays put until every late match is in; otherwise the rest would be lost.
+      if (lateMore) next = { ...next, lateAfter: { firstSeen: tail!.firstSeen, id: tail!.id, index: result.indexAt! } };
+      else {
+        next = { ...next, lateAfter: undefined };
+        if (typeof result.indexAt === "number") next.indexAt = result.indexAt;
+      }
+    }
     const last = result.hits.at(-1);
     if (more && !last) throw new Error('Invalid watch page');
     const recorded = recordHits(next, result.hits);
     fresh.push(...recorded.fresh);
     next = { ...recorded.watch, cursor: last ? { firstSeen: last.firstSeen, id: last.id } : next.cursor };
-    if (!more) break;
+    if (!more && !lateMore) break;
   }
+  more ||= lateMore;
   if (more || next.unreadOverflow || fresh.length > 100) next = { ...next, unreadOverflow: true };
   return { watch: next, fresh, more, aliases };
 }
 
-export function clearReadOnPage(watch: Watch, filters: FeedFilters, pageNow: number): Watch {
-  if (watchQuery(filters) !== watch.query) return watch;
+/** `loaded` is whether the page is a Latest list that actually rendered. */
+export function clearReadOnPage(watch: Watch, filters: FeedFilters, pageNow: number, loaded = true): Watch {
+  if (!loaded || filters.forYou || watchQuery(filters) !== watch.query) return watch;
   const unread = watch.unread.filter(hit => Date.parse(hit.firstSeen) > pageNow);
   return { ...watch, unread, unreadOverflow: unread.length > 0 && watch.unreadOverflow };
 }

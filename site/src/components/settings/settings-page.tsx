@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CATEGORIES } from "@/lib/classify";
+import { extractDiscordStatus } from "@/lib/discord-status";
 import { COMPANY_TIERS, type CompanyTier } from "@/lib/company-tiers";
 import { createClient } from "@/lib/supabase/client";
 import { ChipInput } from "@/components/settings/chip-input";
@@ -24,7 +25,6 @@ type Profile = {
   display_name: string | null;
   notify_dm: boolean;
   notify_email: boolean;
-  discord_user_id: string | null;
 };
 
 type Override = {
@@ -52,24 +52,7 @@ const emptyProfile: Profile = {
   display_name: "",
   notify_dm: false,
   notify_email: false,
-  discord_user_id: null,
 };
-
-function extractDiscordStatus(
-  identities: Array<{ provider?: string; identity_data?: Record<string, unknown> }> | undefined,
-  discordUserId: string | null,
-): { connected: boolean; label: string } {
-  const discord = identities?.find((id) => id.provider === "discord");
-  if (!discord && !discordUserId) {
-    return { connected: false, label: "" };
-  }
-  const data = discord?.identity_data ?? {};
-  const rawName = data.user_name ?? data.full_name ?? data.name;
-  if (typeof rawName === "string" && rawName.trim()) {
-    return { connected: true, label: `Connected as @${rawName.trim().replace(/^@/, "")}` };
-  }
-  return { connected: true, label: "Connected" };
-}
 
 function clampFollowUpDays(value: number): number {
   if (!Number.isFinite(value)) return 14;
@@ -137,7 +120,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
         const [p, f, d, o, authRes] = await Promise.all([
           supabase
             .from("profiles")
-            .select("display_name,notify_dm,notify_email,discord_user_id")
+            .select("display_name,notify_dm,notify_email")
             .eq("user_id", userId)
             .single(),
           supabase
@@ -157,7 +140,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
         ]);
         if (!active) return;
 
-        const failures = [p.error, f.error, d.error, o.error].filter((item) => item !== null);
+        const failures = [p.error, f.error, d.error, o.error, authRes.error].filter((item) => item !== null);
         if (failures.length) {
           console.error("Failed to load settings", failures);
           setLoadError("Couldn’t load your settings. Check your connection and try again.");
@@ -165,6 +148,11 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
         }
         if (!p.data || !f.data) {
           setLoadError("Your profile or preferences are missing. Refresh the page or sign in again.");
+          return;
+        }
+        if (authRes.data.user?.id !== userId) {
+          router.refresh();
+          setLoadError("Your signed-in account changed. Refresh the page to load your settings.");
           return;
         }
 
@@ -175,9 +163,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
         setFollowUpText(String(clampFollowUpDays(f.data.follow_up_days)));
         setDefaults((d.data ?? []).map((item) => item.name));
         setOverrides(o.data ?? []);
-        setDiscordStatus(
-          extractDiscordStatus(authRes.data.user?.identities, p.data.discord_user_id),
-        );
+        setDiscordStatus(extractDiscordStatus(authRes.data.user));
       } catch (err) {
         if (!active) return;
         console.error("Failed to load settings", err);
@@ -193,7 +179,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
       if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
       if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
     };
-  }, [userId]);
+  }, [router, userId]);
 
   function scheduleProfileSave(nextProfile: Profile) {
     if (loading || loadError) return;

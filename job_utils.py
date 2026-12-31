@@ -103,14 +103,18 @@ def job_identity(job):
 
 
 UNKNOWN_TERMS = {'', 'n/a', 'na', 'none', 'unknown', 'tbd'}
+_SEASON = r'(Fall|Winter|Spring|Summer|Autumn)'
+_YEAR = r'(20\d{2})'
+_SEASON_WITH_YEAR = re.compile(
+    rf'\b{_SEASON}\s*[-/]?\s*{_YEAR}\b|\b{_YEAR}\s*[-/]?\s*{_SEASON}\b', re.I)
 
 
 def job_terms(job):
     explicit = [t for t in (job.get('terms') or []) if str(t).strip().lower() not in UNKNOWN_TERMS]
-    inferred = re.findall(r'\b(Fall|Winter|Spring|Summer|Autumn)\s*[-/]?\s*(20\d{2})\b',
-                          job.get('title', ''), re.I)
+    inferred = _SEASON_WITH_YEAR.findall(job.get('title', ''))
     return sorted({s.lower().replace('autumn', 'fall') for s in explicit}
-                  | {f'{s.lower().replace("autumn", "fall")} {y}' for s, y in inferred})
+                  | {f'{(season or reverse_season).lower().replace("autumn", "fall")} {year or reverse_year}'
+                     for season, year, reverse_year, reverse_season in inferred})
 
 
 def term_matches(job, terms, keep_unknown=True):

@@ -3,6 +3,8 @@
 export type WatchCursor = { firstSeen: string; id: string };
 
 export type WatchHit = { id: string; firstSeen: string; company: string; title: string };
+/** How far a recheck of late matches got, and the posting index it was reading. */
+export type LateCursor = WatchCursor & { index: number };
 
 /** One watch per account on this device. `query` is an internal feed href ("/" or "/?..."). */
 export type Watch = {
@@ -15,6 +17,7 @@ export type Watch = {
   unreadOverflow?: boolean;
   /** `updated` of the posting index the watch last checked against (pay and sponsorship filters). */
   indexAt?: number | null;
+  lateAfter?: LateCursor;
 };
 
 export const UNREAD_LIMIT = 100;
@@ -89,7 +92,10 @@ export function parseWatch(raw: string | null, normalize: (query: string) => str
     const seen = Array.isArray(value.seen) ? value.seen.filter((id): id is string => typeof id === "string") : [];
     const cursorValue = value.cursor as Record<string, unknown> | null;
     const cursor = cursorValue && typeof cursorValue.id === "string" && cursorValue.id.length <= 512 && typeof cursorValue.firstSeen === "string" && Number.isFinite(Date.parse(cursorValue.firstSeen)) ? { id: cursorValue.id, firstSeen: cursorValue.firstSeen } : null;
-    return { query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true, indexAt: typeof value.indexAt === "number" && Number.isFinite(value.indexAt) ? value.indexAt : null };
+    const late = value.lateAfter as Record<string, unknown> | null | undefined;
+    const lateAfter = late && typeof late.id === "string" && late.id.length <= 512 && typeof late.firstSeen === "string" && Number.isFinite(Date.parse(late.firstSeen))
+      && typeof late.index === "number" && Number.isSafeInteger(late.index) ? { lateAfter: { id: late.id, firstSeen: late.firstSeen, index: late.index } } : {};
+    return { ...lateAfter, query, startedAt, seen, unread: cleanHits(value.unread).slice(0, UNREAD_LIMIT), notify: value.notify === true, cursor, unreadOverflow: value.unreadOverflow === true, indexAt: typeof value.indexAt === "number" && Number.isFinite(value.indexAt) ? value.indexAt : null };
   } catch {
     return null;
   }
