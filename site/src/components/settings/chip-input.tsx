@@ -146,9 +146,13 @@ export function ChipInput({ id, label, values, onChange, placeholder, suggestion
             aria-expanded={suggestions?.length ? showDropdown : undefined}
             aria-controls={suggestions?.length ? listboxId : undefined}
             onFocus={() => setOpen(true)}
-            onBlur={() => {
+            onBlur={(e) => {
               setOpen(false);
               setActiveIndex(-1);
+              // Text left in the box looks saved, so save it. Switching windows keeps the focus here: they may still be typing.
+              if (document.activeElement === e.currentTarget) return;
+              addItems([input]);
+              setInput("");
             }}
             onChange={(e) => handleInputChange(e.target.value)}
             onKeyDown={handleKeyDown}

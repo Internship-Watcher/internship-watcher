@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { CATEGORIES } from "@/lib/classify";
 import { addCompany, removeCompany, uniqueCompanies } from "@/lib/companies";
+import { delayedSave } from "@/lib/delayed-save";
 import { companyKey } from "@/lib/listing-text";
 import type { HiddenRole } from "@/lib/hidden-roles-order";
 import { DeleteAccount } from "@/components/settings/delete-account";
@@ -101,8 +102,8 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
 
   const profileRef = useRef<Profile>(emptyProfile);
   const prefsRef = useRef<Preferences>(emptyPrefs);
-  const profileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prefsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [profileSave] = useState(() => delayedSave(800));
+  const [prefsSave] = useState(() => delayedSave(800));
   const profileSeqRef = useRef(0);
   const prefsSeqRef = useRef(0);
 
@@ -171,20 +172,32 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
     void load();
     return () => {
       active = false;
-      if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
-      if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
     };
   }, [router, userId]);
+
+  // An edit made just before leaving is saved on the way out.
+  useEffect(() => {
+    const saveNow = () => {
+      void profileSave.flush();
+      void prefsSave.flush();
+    };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") saveNow();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      saveNow();
+    };
+  }, [profileSave, prefsSave]);
 
   function scheduleProfileSave(nextProfile: Profile) {
     if (loading || loadError) return;
     profileSeqRef.current += 1;
     const seq = profileSeqRef.current;
     setProfileState("saving");
-    if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
 
-    profileTimerRef.current = setTimeout(async () => {
-      profileTimerRef.current = null;
+    profileSave.schedule(async () => {
       try {
         const { data, error } = await createClient()
           .from("profiles")
@@ -205,7 +218,7 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
         console.error("Failed to save profile", err);
         setProfileState("error");
       }
-    }, 800);
+    });
   }
 
   function schedulePrefsSave(nextPrefs: Preferences) {
@@ -213,15 +226,13 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
     prefsSeqRef.current += 1;
     const seq = prefsSeqRef.current;
     setPrefsState("saving");
-    if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
 
     const payload: Preferences = {
       ...nextPrefs,
       follow_up_days: clampFollowUpDays(nextPrefs.follow_up_days),
     };
 
-    prefsTimerRef.current = setTimeout(async () => {
-      prefsTimerRef.current = null;
+    prefsSave.schedule(async () => {
       try {
         const { data, error } = await createClient()
           .from("user_preferences")
@@ -240,7 +251,7 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
         console.error("Failed to save preferences", err);
         setPrefsState("error");
       }
-    }, 800);
+    });
   }
 
   function updateProfile(patch: Partial<Profile>) {
@@ -265,12 +276,8 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
   }
 
   function pauseSaves() {
-    const profilePending = profileTimerRef.current !== null;
-    const prefsPending = prefsTimerRef.current !== null;
-    if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
-    if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
-    profileTimerRef.current = null;
-    prefsTimerRef.current = null;
+    const profilePending = profileSave.cancel();
+    const prefsPending = prefsSave.cancel();
     return () => {
       if (profilePending) scheduleProfileSave(profileRef.current);
       if (prefsPending) schedulePrefsSave(prefsRef.current);
@@ -279,6 +286,7 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
 
   async function signOut() {
     setAccountError("");
+    await Promise.all([profileSave.flush(), prefsSave.flush()]);
     // While still signed in, so this phone stops getting this account's alerts.
     await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
     const { error } = await createClient().auth.signOut();

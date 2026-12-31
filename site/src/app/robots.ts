@@ -10,7 +10,8 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       { userAgent: HEAVY_CRAWLERS, disallow: "/" },
       // Every filter combination is its own address, so a crawler could load thousands of them.
-      { userAgent: "*", allow: "/", disallow: ["/*?", "/api/", "/auth/", "/settings", "/tracker"] },
+      // The preview image's address has a "?" too, and sites that show link previews need to load it.
+      { userAgent: "*", allow: ["/", "/opengraph-image"], disallow: ["/*?", "/api/", "/auth/", "/settings", "/tracker"] },
     ],
   };
 }
