@@ -353,6 +353,7 @@ begin
   assert (select count(*) from public.user_job_events where job_id = 'greenhouse:acme:1') = 2,
     'stale removal keeps both events';
 
+  perform public.save_job('lever:beta:2', 'saved');
   select job_id into strict saved_id from public.save_job('simplify:acme:1', 'saved');
   assert saved_id = 'greenhouse:acme:1', 'saving a feed copy returns the actual tracked job ID';
   assert public.remove_tracked_job(auth.uid(), 'simplify:acme:1', current_version) is false, 'the other copy has no tracker row';
