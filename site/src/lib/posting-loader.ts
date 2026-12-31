@@ -2,7 +2,6 @@ import { type SharedRead } from "./shared-public-cache.ts";
 import { postingHeadAt, type PostingHead } from "./publication-heads.ts";
 import { createSnapshotCache } from "./snapshot-cache.ts";
 
-export type { PostingHead } from "./publication-heads.ts";
 
 export type PostingPublication = { published: number; fullPublished: number };
 type PostingSource<T, S> = {

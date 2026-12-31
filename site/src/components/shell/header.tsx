@@ -1,5 +1,5 @@
 import { SignInLink } from "./sign-in-link";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { BRAND } from "@/lib/brand";
 import { BrandMark, BrandWord } from "./brand-mark";
 import { NavLinks } from "./nav-links";

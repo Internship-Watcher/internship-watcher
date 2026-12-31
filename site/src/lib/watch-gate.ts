@@ -1,7 +1,7 @@
 const MINUTE = 60_000;
 
 export const WATCH_ACTIVE_MS = 8 * MINUTE;
-export const WATCH_HIDDEN_MS = 9 * MINUTE;
+const WATCH_HIDDEN_MS = 9 * MINUTE;
 
 export function watchPollDelay(hidden: boolean, justShown: boolean) {
   return justShown ? 0 : hidden ? WATCH_HIDDEN_MS : WATCH_ACTIVE_MS;

@@ -1,7 +1,7 @@
 "use client";
 
 import { authCallbackUrl } from "@/lib/utils";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 

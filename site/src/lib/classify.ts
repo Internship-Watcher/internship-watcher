@@ -72,8 +72,7 @@ export function ageLabel(firstSeen: string | number, now: number) {
   return `${Math.floor(elapsed / DAY)}d`;
 }
 
-const TIME_GROUPS = ["Last hour", "Earlier today", "Yesterday", "This week", "Older"] as const;
-export type TimeGroup = (typeof TIME_GROUPS)[number];
+export type TimeGroup = "Last hour" | "Earlier today" | "Yesterday" | "This week" | "Older";
 
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 

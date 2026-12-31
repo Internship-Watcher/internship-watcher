@@ -22,7 +22,7 @@ const hooks = registerHooks({
   },
 });
 const { GET } = await import("../app/auth/callback/route.ts");
-const { middleware } = await import("../middleware.ts");
+const { middleware, config } = await import("../middleware.ts");
 const { NextRequest } = await import("next/server");
 const { callbackAuth, middlewareAuth } = await import(clientModule) as {
   callbackAuth: { exchangeCodeForSession: (code: string) => Promise<{ error: Error | null }> };
@@ -143,4 +143,10 @@ test("middleware keeps a visitor on the page when their session couldn't be chec
   const rejected = await visit("AuthApiError");
   assert.equal(new URL(rejected.headers.get("location") ?? "").pathname, "/login");
   assert.match(rejected.headers.get("set-cookie") ?? "", /sb-supabase-auth-token=;/);
+});
+
+test("crawlers reading robots.txt don't start a session check", () => {
+  const pages = new RegExp(`^${config.matcher[0]}$`);
+  assert.ok(!pages.test("/robots.txt"));
+  assert.ok(pages.test("/tracker"));
 });

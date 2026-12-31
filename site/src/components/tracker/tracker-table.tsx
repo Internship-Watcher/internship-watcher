@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { createClient } from "@/lib/supabase/client";
 import { CompanyMark } from "@/components/feed/company-mark";
 import { InlineConfirm } from "@/components/shared/inline-confirm";

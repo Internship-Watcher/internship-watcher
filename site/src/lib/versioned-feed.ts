@@ -4,8 +4,6 @@ import { cacheSlot, type SharedRead } from "./shared-public-cache.ts";
 
 import { feedHeadAt, validateFeedHead, type FeedHead as Head } from "./publication-heads.ts";
 
-export { validateFeedHead } from "./publication-heads.ts";
-
 export type PublicFeedSnapshot = { jobs: Candidate[]; companies: string[]; updatedAt?: number; version?: number };
 export type FeedUpdate = Head & { jobs: Candidate[]; removed: string[]; companies?: string[]; reset?: boolean };
 type FeedState = PublicFeedSnapshot & Head;

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { BRAND } from "@/lib/brand";
 
 export const metadata: Metadata = { title: `Page not found · ${BRAND}` };

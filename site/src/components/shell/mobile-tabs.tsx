@@ -1,7 +1,7 @@
 "use client";
 
 import { SignInLink } from "./sign-in-link";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { usePathname } from "next/navigation";
 import { FeedIcon, SettingsIcon, SignInIcon, TrackerIcon } from "./icons";
 

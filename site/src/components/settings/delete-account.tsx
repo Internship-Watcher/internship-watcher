@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { clearAccountBrowserData, deleteFailureMessage } from "@/lib/account-delete-client";
 import { browserPush, forgetThisDevice, type AlertDb } from "@/lib/push";
 import { createClient } from "@/lib/supabase/client";
