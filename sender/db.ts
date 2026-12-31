@@ -32,7 +32,7 @@ export function makeDatabase(sql: Sql): Database {
     async alert_claim(worker, limit) {
       // Project only the returned JSON. This uses the public RPC signature and no table
       // rights. Four bytes per candidate carry the shared job index and one top bit.
-      const [row] = await sql<{ jobs: Job[]; claims: WireClaim[] }>`
+      const [row] = await sql<{ jobs: Job[]; claims: WireClaim[]; due: number }>`
         with claimed as materialized (select public.alert_claim(${worker}::uuid, ${limit}::int) as value)
         select value->'jobs' as jobs, coalesce((
           select jsonb_agg((c.item - 'candidates') || jsonb_build_object('packedCandidates', coalesce((
@@ -42,10 +42,11 @@ export function makeDatabase(sql: Sql): Database {
             from jsonb_array_elements(c.item->'candidates') with ordinality as j(item, position)
           ), '')) order by c.position)
           from jsonb_array_elements(value->'claims') with ordinality as c(item, position)
-        ), '[]'::jsonb) as claims
+        ), '[]'::jsonb) as claims, (value->>'due')::int as due
         from claimed`;
       return {
         jobs: row.jobs,
+        due: row.due,
         claims: row.claims.map(({ packedCandidates, ...claim }) => ({ ...claim, candidates: unpackCandidates(packedCandidates) })),
       };
     },

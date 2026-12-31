@@ -649,7 +649,7 @@ declare
 begin
   select * into ctl from public.alert_control where id;
   if p_worker is null or coalesce(p_limit, 0) <= 0 or not ctl.sends_enabled then
-    return '{"jobs":[],"claims":[]}'::jsonb;
+    return '{"jobs":[],"claims":[],"due":0}'::jsonb;
   end if;
 
   -- BEGIN CLAIM QUERY (also exercised by the benchmark's nested EXPLAIN)
@@ -776,7 +776,9 @@ begin
         'excludeRoles', l.exclude_roles, 'categories', l.categories, 'keepUnknownTerms', l.keep_unknown_terms),
       'through', tick_at, 'candidates', coalesce(l.candidates, '[]'::jsonb)
     ) order by l.next_due_at, l.user_id, l.channel)
-    from leased l where l.kind <> 'jobs' or l.candidates is not null), '[]'::jsonb)
+    from leased l where l.kind <> 'jobs' or l.candidates is not null), '[]'::jsonb),
+    -- Everyone looked at, including people with nothing new, so the sender knows whether to ask again.
+    'due', (select count(*) from due)
   )
   into claimed;
   return claimed;

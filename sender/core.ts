@@ -183,15 +183,15 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
     while (hasRoom() && visited < MAX_CLAIMS) {
       const claimDeadline = now() + CLAIM_TIME;
       const limit = Math.min(CLAIM_LIMIT, MAX_CLAIMS - visited, budget - attempted);
-      const { jobs, claims } = await db.alert_claim(worker, limit);
-      if (!claims.length) break;
-      visited += claims.length;
-      summary.claims = visited;
+      const { jobs, claims, due } = await db.alert_claim(worker, limit);
+      if (!due) break;
+      visited += due;
+      if (claims.length) summary.claims = (summary.claims ?? 0) + claims.length;
       for (const claim of claims) {
         if (!hasRoom() || now() >= claimDeadline) break;
         await createAndSend(claim, jobs, claimDeadline);
       }
-      if (claims.length < limit) break;
+      if (due < limit) break;
     }
   } catch {
     summary.error = "tick_failed";

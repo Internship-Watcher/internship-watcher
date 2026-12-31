@@ -37,7 +37,7 @@ class FakeDatabase implements Database {
   async alert_claim(_worker: string, limit: number) {
     const claims = this.pending.filter(item => (this.leases.get(item) ?? 0) <= this.clock).slice(0, limit);
     for (const item of claims) this.leases.set(item, this.clock + 120_000);
-    const result = { jobs: claims.length ? this.jobs : [], claims };
+    const result = { jobs: claims.length ? this.jobs : [], claims, due: claims.length };
     this.claimBytes += Buffer.byteLength(JSON.stringify(result));
     const packed = claims.map(({ candidates, ...item }) => {
       const bytes = Buffer.alloc(candidates.length * 4);
@@ -242,6 +242,18 @@ test("two channels at 50 and 500 people, three 500-job bursts from 22,750 open j
     const month = db.projectedBytes * 1.15 * 30;
     assert.ok(month < (people === 50 ? 0.3e9 : 1e9));
   }
+});
+
+test("people with nothing new don't end the run for everyone after them", async () => {
+  const db = new FakeDatabase();
+  const claimDue = db.alert_claim.bind(db);
+  let groups = 0;
+  // The database looks at 100 people a time and returns only those with new jobs.
+  db.alert_claim = async (worker, limit) => ++groups <= 2 ? { jobs: [], claims: [], due: limit } : claimDue(worker, limit);
+  const { tick, logs } = setup(db, async () => Response.json({ id: "1" }));
+  await tick();
+  assert.equal(groups, 3);
+  assert.deepEqual(logs, [{ claims: 1, matched: 1, sent: 1 }]);
 });
 
 test("one account's unreadable data is counted and everyone else still gets their alert", async () => {
