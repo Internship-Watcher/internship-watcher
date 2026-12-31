@@ -1,4 +1,4 @@
-"""Fetch and filter internship postings from company boards and aggregate feeds.
+"""Fetch and filter job postings from company boards and aggregate feeds.
 
 `pipeline.py` calls `discover()` and writes the results to the database.
 """
@@ -22,8 +22,8 @@ import requests
 import oracle_boards
 import usajobs_feed
 from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
-from job_utils import canonical_url, clean_job, clean_text, term_matches
-from project_config import workday_link_checks_enabled
+from job_utils import canonical_url, clean_job, clean_text, posted_at, term_matches
+from project_config import DEFAULT_NEW_GRAD_MAX_AGE_DAYS, NEW_GRAD_FEED_SOURCES, workday_link_checks_enabled
 from workday_results import UnchangedResults, parse_fetched_at
 
 ROOT = Path(__file__).parent
@@ -38,6 +38,27 @@ VANSHB03_URL = (
     "https://raw.githubusercontent.com/vanshb03/"
     "Summer2027-Internships/dev/.github/scripts/listings.json"
 )
+
+NEW_GRAD_FEED_URLS = {
+    "simplify_new_grad": "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json",
+    "vanshb03_new_grad": "https://raw.githubusercontent.com/vanshb03/New-Grad-2027/dev/.github/scripts/listings.json",
+}
+NEW_GRAD_BOARD_DATES = {"greenhouse": "first_published", "lever": "createdAt", "ashby": "publishedAt"}
+NEW_GRAD_BOARD_PREFIX = "new_grad:"
+NEW_GRAD_CATEGORIES = frozenset({"hardware", "quant", "software", "ai/ml/data", "product"})
+NEW_GRAD_TITLE = re.compile(
+    r"\b(?:(?:new|university|recent|college)[\s‐‑–—-]+grad(?:uate)?s?|early[\s‐‑–—-]+(?:career|talent)"
+    r"|entry[\s‐‑–—-]+level|class\s+of\s+20\d{2})\b", re.I)
+NEW_GRAD_EXCLUDED_TITLE = re.compile(
+    r"\b(?:intern|internship|co[\s‐‑–—-]?op|co[\s‐‑–—-]?operative|senior|sr|staff|principal|lead|manager"
+    r"|director|mid[\s‐‑–—-]?level|p\.?h\.?d|m\.?b\.?a)s?\b", re.I)
+# "Engineer 2" needs experience. "Engineer 1/2" is open to new grads, so a title that also names level 1 stays.
+ABOVE_ENTRY_LEVEL = re.compile(
+    r"\b(?:engineer|engineering|developer|scientist|analyst|designer|technician|programmer|administrator|architect"
+    r"|specialist|consultant|researcher|associate|level),?\s+(?:level\s+)?(?:[2-9]|ii|iii|iv|v)\b", re.I)
+ENTRY_LEVEL_NUMBER = re.compile(r"\b(?:1|i)\b", re.I)
+# Associate product manager is a new grad role, not a management one.
+PRODUCT_MANAGER = re.compile(r"\b(associate\s+)?(?:technical\s+)?product\s+managers?\b", re.I)
 
 HACKEDRICO_URL = "https://raw.githubusercontent.com/HackedRico/2027-cyber-jobs/main/listings.json"
 
@@ -208,7 +229,7 @@ def source_items(url, key=None, etag=None, track_etag=False, *, allow_bad_rows=F
     return items
 
 
-def _fetch_direct_board(ats, board, title_field, location_fields, url_fields):
+def _fetch_direct_board(ats, board, title_field, location_fields, url_fields, *, include_new_grad=False):
     url = board_url(ats, board)
     items = source_items(url, BOARD_APIS[ats]["key"], allow_bad_rows=True)
     jobs = []
@@ -225,30 +246,43 @@ def _fetch_direct_board(ats, board, title_field, location_fields, url_fields):
             link = next((link for link in links if link), "")
             if "%00" in link:
                 raise ValueError("Invalid board URL")
-            jobs.append({"id": f"{ats}:{board}:{row['id']}",
-                         "title": board_text(row.get(title_field)),
-                         "location": board_text(location), "url": link,
-                         **({"posted_at": row["publishedAt"]} if ats == "ashby"
-                            and isinstance(row.get("publishedAt"), str) else {})})
+            job = {"id": f"{ats}:{board}:{row['id']}",
+                   "title": board_text(row.get(title_field)),
+                   "location": board_text(location), "url": link,
+                   **({"posted_at": row["publishedAt"]} if ats == "ashby"
+                      and isinstance(row.get("publishedAt"), str) else {})}
+            if include_new_grad and new_grad_board_title(job["title"]):
+                date = row.get(NEW_GRAD_BOARD_DATES[ats])
+                # Lever records creation in milliseconds when the board supplies it.
+                if ats == "lever" and type(date) in (int, float):
+                    try:
+                        date = date / 1000
+                    except OverflowError:
+                        date = None
+                job["new_grad_posted_at"] = date
+            jobs.append(job)
         except ValueError:
             SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "alert_only": True,
                                   "error": "Malformed board posting"}
     return jobs
 
 
-def fetch_greenhouse(board: str):
+def fetch_greenhouse(board: str, *, include_new_grad=False):
     """Greenhouse public board API."""
-    return _fetch_direct_board("greenhouse", board, "title", ("location", "name"), ("absolute_url",))
+    return _fetch_direct_board("greenhouse", board, "title", ("location", "name"), ("absolute_url",),
+                               include_new_grad=include_new_grad)
 
 
-def fetch_lever(org: str):
+def fetch_lever(org: str, *, include_new_grad=False):
     """Lever public postings API."""
-    return _fetch_direct_board("lever", org, "text", ("categories", "location"), ("hostedUrl",))
+    return _fetch_direct_board("lever", org, "text", ("categories", "location"), ("hostedUrl",),
+                               include_new_grad=include_new_grad)
 
 
-def fetch_ashby(org: str):
+def fetch_ashby(org: str, *, include_new_grad=False):
     """Ashby public job-board API."""
-    return _fetch_direct_board("ashby", org, "title", ("location",), ("jobUrl", "applyUrl"))
+    return _fetch_direct_board("ashby", org, "title", ("location",), ("jobUrl", "applyUrl"),
+                               include_new_grad=include_new_grad)
 
 
 SMARTRECRUITERS_PAGE_SIZE = 100
@@ -506,16 +540,31 @@ def title_excluded(title, cfg):
                for pattern in cfg.get("title_exclude", []))
 
 
+def new_grad_title_excluded(title):
+    if any(match[1] for match in PRODUCT_MANAGER.finditer(title)) or NEW_GRAD_TITLE.search(title):
+        title = PRODUCT_MANAGER.sub(" ", title)
+    return bool(NEW_GRAD_EXCLUDED_TITLE.search(title)
+                or (ABOVE_ENTRY_LEVEL.search(title) and not ENTRY_LEVEL_NUMBER.search(title)))
+
+
+def new_grad_board_title(title):
+    return bool(NEW_GRAD_TITLE.search(title or "") and not new_grad_title_excluded(title))
+
+
 def listing_matches(job, cfg):
     title = job["title"]
+    if title_excluded(title, cfg) or location_excluded(job.get("location", ""), cfg.get("exclude_locations", [])):
+        return False
+    exclude = cfg.get("exclude_keywords", [])
+    if job.get("kind") == "new_grad":
+        blocked = _keyword_regex(tuple(exclude))
+        return (bool(title and title != "Untitled") and not new_grad_title_excluded(title)
+                and not (blocked and blocked.search(title.lower())))
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
     include = cfg.get("include_keywords", ["intern"])
     if job.get("feed") == "usajobs" and matches("intern", include, []):
         include = [*include, "student trainee"]
-    return (not title_excluded(title, cfg)
-            and matches(title, include, cfg.get("exclude_keywords", []))
-            and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
-            and term_matches(job, terms, cfg.get("keep_unknown_terms", True)))
+    return matches(title, include, exclude) and term_matches(job, terms, cfg.get("keep_unknown_terms", True))
 
 
 def board_roles(cfg):
@@ -567,7 +616,7 @@ def _valid_json_feed_row(item, source):
         value = item.get(field, "")
         if not isinstance(value, str) or INVALID_DB_TEXT.search(value):
             return False
-    label = item.get("category" if source == "simplify" else "season")
+    label = item.get("category" if source in ("simplify", "simplify_new_grad") else "season")
     if label is not None and (not isinstance(label, str) or INVALID_DB_TEXT.search(label)):
         return False
     for field in ("locations", "terms"):
@@ -575,6 +624,11 @@ def _valid_json_feed_row(item, source):
         if not isinstance(values, list) or any(not isinstance(value, str) or INVALID_DB_TEXT.search(value)
                                                 for value in values):
             return False
+    degrees = item.get("degrees")
+    if source == "simplify_new_grad" and degrees is not None and (
+        not isinstance(degrees, list) or not all(isinstance(degree, str) for degree in degrees)
+    ):
+        return False
     date = item.get("date_posted")
     if date is not None and (type(date) not in (int, float) or not float("-inf") < date < float("inf")):
         return False
@@ -585,27 +639,49 @@ def _valid_json_feed_row(item, source):
     return True
 
 
-def fetch_simplify(cfg):
-    """SimplifyJobs aggregated internship list (covers Workday/etc. companies)."""
-    sim = cfg.get("simplify", {})
-    url = sim.get("url", SIMPLIFY_URL)
+def _read_json_feed(cfg, source, url, *, track_etag=False):
     record = SOURCE_HEALTH.get(url, {})
-    digest = _filter_digest(cfg)
-    cached = (record.get("ok") and record.get("etag")
-              and record.get("filter_digest") == digest
-              and time.time() - record.get("full_fetch", 0) < FULL_FETCH_INTERVAL)
-    data = source_items(url, etag=record["etag"] if cached else None, track_etag=True,
-                        allow_bad_rows=True)
+    if track_etag:
+        digest = _filter_digest(cfg)
+        cached = (record.get("ok") and record.get("etag")
+                  and record.get("filter_digest") == digest
+                  and time.time() - record.get("full_fetch", 0) < FULL_FETCH_INTERVAL)
+        data = source_items(url, etag=record["etag"] if cached else None, track_etag=True,
+                            allow_bad_rows=True)
+    else:
+        data = source_items(url, allow_bad_rows=True)
     if "raw_postings" in SOURCE_HEALTH.get(url, {}):
         SOURCE_HEALTH[url]["empty_grace_hours"] = 5
     if data is NOT_MODIFIED:
-        # No raw snapshot was returned, so this run cannot close feed rows.
-        return FeedJobs()
-    data, present_ids, inactive_ids = _feed_status_snapshot(data, "simplify", url)
-    if SOURCE_HEALTH.get(url, {}).get("ok") and SOURCE_HEALTH[url].get("etag"):
-        SOURCE_HEALTH[url] = {**SOURCE_HEALTH[url], "filter_digest": digest, "full_fetch": time.time()}
+        return (), None, None
+
+    data, present, inactive = _feed_status_snapshot(data, source, url)
+    health = SOURCE_HEALTH.get(url, {})
+    if source in NEW_GRAD_FEED_SOURCES:
+        # Retention in the database also checks coverage of previously open IDs.
+        size = len(present | inactive) if present is not None else 0
+        previous_size = record.get("raw_snapshot_size", 0)
+        health = {**health, "alert_only": True, "raw_snapshot_size": previous_size}
+        if health.get("ok"):
+            if size * 2 < previous_size:
+                health.update(ok=False, error="Short feed snapshot")
+                present = inactive = None
+            else:
+                health["raw_snapshot_size"] = size
+        SOURCE_HEALTH[url] = health
+    if track_etag and health.get("ok") and health.get("etag"):
+        SOURCE_HEALTH[url] = {**health, "filter_digest": digest, "full_fetch": time.time()}
+    return data, present, inactive
+
+
+def fetch_simplify(cfg, *, new_grad=False):
+    """Read a SimplifyJobs list with the appropriate category and age rules."""
+    sim = cfg.get("simplify", {})
+    source = "simplify_new_grad" if new_grad else "simplify"
+    url = NEW_GRAD_FEED_URLS[source] if new_grad else sim.get("url", SIMPLIFY_URL)
+    data, present_ids, inactive_ids = _read_json_feed(cfg, source, url, track_etag=True)
     company_filter = [c.lower() for c in sim.get("company_keywords", [])]
-    categories = {c.lower() for c in sim.get("include_categories", [])}
+    categories = NEW_GRAD_CATEGORIES if new_grad else {c.lower() for c in sim.get("include_categories", [])}
     category_roles = {name.lower(): _keyword_regex(tuple(words))
                       for name, words in sim.get("category_roles", {}).items() if words}
     category_exclude = {name.lower(): _keyword_regex(tuple(words))
@@ -621,16 +697,20 @@ def fetch_simplify(cfg):
         category = j.get("category") or ""
         by_company = not company_filter or company_matches(company, company_filter)
         by_category = category.lower() in categories
-        if not (by_company or by_category):
+        if new_grad:
+            degrees = j.get("degrees") or []
+            if not by_category or (degrees and not any(d.strip().lower() == "bachelor's" for d in degrees)):
+                continue
+        elif not (by_company or by_category):
             continue
         roles = category_roles.get(category.lower())
-        if not by_company and roles and not roles.search(j.get("title", "").lower()):
+        if not new_grad and not by_company and roles and not roles.search(j.get("title", "").lower()):
             continue  # pulled for its category, but the role is not one you want
         blocked = category_exclude.get(category.lower())
-        if not by_company and blocked and blocked.search(j.get("title", "").lower()):
+        if (new_grad or not by_company) and blocked and blocked.search(j.get("title", "").lower()):
             continue
         job = {
-            "id": f"simplify:{j.get('id')}",
+            "id": f"{source}:{j.get('id')}",
             "terms": j.get("terms", []),
             "company": company,
             "title": j.get("title", ""),
@@ -640,8 +720,9 @@ def fetch_simplify(cfg):
             "date_posted": j.get("date_posted"),
             "posted_at": j.get("date_posted"),
         }
-        (aged if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff else out).append(job)
-    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, "simplify", cfg), aged_jobs=aged)
+        (aged if not new_grad and isinstance(j.get("date_posted"), (int, float))
+         and j["date_posted"] < cutoff else out).append(job)
+    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, source, cfg), aged_jobs=aged)
 
 
 def vanshb03_terms(season, year):
@@ -651,27 +732,23 @@ def vanshb03_terms(season, year):
     return [f"{name} {year - 1 if name == 'Fall' else year}" for name in names]
 
 
-def fetch_vanshb03(cfg):
-    """vanshb03's internship list: same schema family as SimplifyJobs, but a
-    different set of postings. Links are the maintainer's go.vansh.nyc shortlinks."""
+def fetch_vanshb03(cfg, *, new_grad=False):
+    """Read a vanshb03 list. Both feeds use go.vansh.nyc shortlinks."""
     feed = cfg.get("vanshb03", {})
     cutoff = time.time() - feed.get("max_age_days", 7) * 86400
     year = feed.get("year", 2027)
     out, aged = [], []
-    url = feed.get("url", VANSHB03_URL)
-    items = source_items(url, allow_bad_rows=True)
-    if "raw_postings" in SOURCE_HEALTH.get(url, {}):
-        SOURCE_HEALTH[url]["empty_grace_hours"] = 5
-    if items is NOT_MODIFIED:
-        return FeedJobs()
-    items, present_ids, inactive_ids = _feed_status_snapshot(items, "vanshb03", url)
+    source = "vanshb03_new_grad" if new_grad else "vanshb03"
+    url = NEW_GRAD_FEED_URLS[source] if new_grad else feed.get("url", VANSHB03_URL)
+    items, present_ids, inactive_ids = _read_json_feed(cfg, source, url)
     for j in items:
         if j["active"] is not True or j.get("is_visible", True) is not True:
             continue
-        target = aged if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff else out
+        target = (aged if not new_grad and isinstance(j.get("date_posted"), (int, float))
+                  and j["date_posted"] < cutoff else out)
         target.append({
-            "id": f"vanshb03:{j.get('id')}",
-            "terms": vanshb03_terms(j.get("season"), year),
+            "id": f"{source}:{j.get('id')}",
+            "terms": [] if new_grad else vanshb03_terms(j.get("season"), year),
             "company": j.get("company_name") or "",
             "title": j.get("title") or "",
             "location": ", ".join((j.get("locations") or [])[:3]),
@@ -680,10 +757,10 @@ def fetch_vanshb03(cfg):
             "posted_at": j.get("date_posted"),
         })
     posting_links = ()
-    if workday_link_checks_enabled(cfg):
+    if not new_grad and workday_link_checks_enabled(cfg):
         posting_links = tuple({"id": f"vanshb03:{item['id']}", "url": clean_text(item["url"])}
                               for item in items if item.get("url"))
-    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg),
+    return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, source, cfg),
                     aged_jobs=aged, posting_links=posting_links)
 
 
@@ -928,6 +1005,9 @@ def discover(cfg):
 def _discover(cfg, *, usajobs_searches=(), usajobs_started_at=0.0, unchanged_sources=frozenset()):
     jobs = []
     aged = []
+    grad_jobs = []
+    new_grad = cfg.get("new_grad", {})
+    grads_enabled = new_grad.get("enabled", False)
     boards = {}
     feeds = set()
     workday_checks = {}
@@ -942,6 +1022,8 @@ def _discover(cfg, *, usajobs_searches=(), usajobs_started_at=0.0, unchanged_sou
                 return c, fetcher(board, max_pages=c.get("max_pages", WORKDAY_MAX_PAGES),
                                   workday_facets=c.get("workday_facets"),
                                   workday_searches=c.get("workday_searches"))
+            if grads_enabled and c["ats"] in NEW_GRAD_BOARD_DATES:
+                return c, fetcher(board, include_new_grad=True)
             return c, fetcher(board)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             SOURCE_HEALTH[board_url(c["ats"], company_board(c))] = {
@@ -1033,26 +1115,43 @@ def _discover(cfg, *, usajobs_searches=(), usajobs_started_at=0.0, unchanged_sou
         url = board_url(company["ats"], company_board(company))
         if SOURCE_HEALTH.get(url, {}).get("ok"):
             boards[key] = found
+        if grads_enabled and company["ats"] in NEW_GRAD_BOARD_DATES:
+            grad_board = [{**j, "id": NEW_GRAD_BOARD_PREFIX + j["id"], "kind": "new_grad",
+                           "company": company["name"], "source": company["ats"], "feed": "boards",
+                           "posted_at": j.get("new_grad_posted_at")}
+                          for j in wanted if new_grad_board_title(j.get("title"))]
+            grad_jobs.extend(grad_board)
+            if key in boards:
+                boards[NEW_GRAD_BOARD_PREFIX + key] = grad_board
     if boards:
         feeds.add("boards")
     link_checks = laptop.get("link_checks", {}) if laptop and link_checks_enabled else {}
     workday_link_feed_jobs = []
-    feed_urls = {"simplify": SIMPLIFY_URL, "vanshb03": VANSHB03_URL, "hackedrico": HACKEDRICO_URL}
-    for name, fetcher in (("simplify", fetch_simplify), ("vanshb03", fetch_vanshb03),
-                           ("hackedrico", fetch_hackedrico), ("jobright", fetch_jobright)):
-        if cfg.get(name, {}).get("enabled", name == "simplify"):
+    feed_urls = {"simplify": SIMPLIFY_URL, "vanshb03": VANSHB03_URL, "hackedrico": HACKEDRICO_URL,
+                 **NEW_GRAD_FEED_URLS}
+    fetchers = [("simplify", fetch_simplify), ("vanshb03", fetch_vanshb03),
+                ("hackedrico", fetch_hackedrico), ("jobright", fetch_jobright)]
+    if grads_enabled:
+        fetchers.extend([("simplify_new_grad", fetch_simplify), ("vanshb03_new_grad", fetch_vanshb03)])
+    for name, fetcher in fetchers:
+        grad = name in NEW_GRAD_FEED_SOURCES
+        if grad or cfg.get(name, {}).get("enabled", name == "simplify"):
             try:
                 before = dict(SOURCE_HEALTH)
-                found = fetcher(cfg)
+                found = fetcher(cfg, new_grad=True) if grad else fetcher(cfg)
                 if name == "vanshb03" and link_checks:
                     workday_link_feed_jobs = [link for link in getattr(found, "posting_links", ())
                                               if link["id"] in link_checks]
-                jobs.extend({**j, "feed": name} for j in found)
+                if grad:
+                    grad_jobs.extend({**j, "kind": "new_grad", "feed": name} for j in found)
+                else:
+                    jobs.extend({**j, "feed": name} for j in found)
                 aged.extend({**j, "feed": name} for j in getattr(found, "aged_jobs", ()))
-                urls = ([cfg.get(name, {}).get("url", feed_urls[name])]
-                        if name != "jobright" else
-                        [f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
-                         for repo in cfg.get(name, {}).get("repos", [])])
+                if name == "jobright":
+                    urls = [f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
+                            for repo in cfg.get(name, {}).get("repos", [])]
+                else:
+                    urls = [feed_urls[name] if grad else cfg.get(name, {}).get("url", feed_urls[name])]
                 if urls and all(SOURCE_HEALTH.get(url) is not before.get(url)
                                 and SOURCE_HEALTH.get(url, {}).get("ok")
                                 and not SOURCE_HEALTH.get(url, {}).get("skipped") for url in urls):
@@ -1063,7 +1162,9 @@ def _discover(cfg, *, usajobs_searches=(), usajobs_started_at=0.0, unchanged_sou
                         feed_inactive_ids[name] = getattr(found, "inactive_ids", set())
                         feed_title_excluded_ids[name] = getattr(found, "title_excluded_ids", set())
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
-                SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
+                key = feed_urls[name] if grad else name
+                SOURCE_HEALTH[key] = {**(before.get(key, {}) if grad else {}), "ok": False,
+                                      "error": type(exc).__name__, **({"alert_only": True} if grad else {})}
     if usajobs_searches:
         found = fetch_usajobs(usajobs_searches, cfg, usajobs_started_at)
         jobs.extend(found)
@@ -1082,6 +1183,14 @@ def _discover(cfg, *, usajobs_searches=(), usajobs_started_at=0.0, unchanged_sou
                     yield job
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue  # Retain raw source IDs for closure, but quarantine this listing.
+    if grad_jobs:
+        now = time.time()
+        max_age_days = new_grad.get("max_age_days", DEFAULT_NEW_GRAD_MAX_AGE_DAYS)
+        for job in grad_jobs:
+            date = posted_at(job)
+            # Unknown and old dates are eligible for existing IDs only.
+            target = jobs if date is not None and 0 <= (now - date.timestamp()) / 86400 <= max_age_days else aged
+            target.append(job)
     return DiscoveredJobs(eligible(jobs), boards, feeds, workday_checks, laptop_checked_at,
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
                           feed_title_excluded_ids=feed_title_excluded_ids,

@@ -92,7 +92,7 @@ NEXT_PUBLIC_SUPABASE_URL=https://load-check.invalid NEXT_PUBLIC_SUPABASE_ANON_KE
 node scripts/load-check.mjs --people 100
 ```
 
-The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, and watched searches with and without new jobs. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--start-units`, `--check-units`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before watched searches could skip an unchanged version.
+The script runs the production request handler in memory with 22,750 synthetic jobs, one in eight of them new grad, and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, and watched searches with and without new jobs. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--start-units`, `--check-units`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before watched searches could skip an unchanged version.
 
 The default estimate allows 1,000 first-page-equivalent cold starts per month. This is a planning assumption: Vercel doesn't say how long an idle server stays up on the free plan. Each start is charged 25 Data Cache read units of 8 KB, and each five-minute check 8. The shared Supabase payload budget is estimated separately at 436 MB per month. It includes 30 daily feed checkpoints, 60 posting snapshots, 4,300 warm deltas, 2,500 distinct cold catch-ups, and 17,280 metadata reads. The model adds the measured private response bytes and prints the cold-start headroom at the measured request costs.
 
@@ -113,11 +113,11 @@ The first page and `GET /api/feed` use the same filters and order. Changing a fi
 
 ## Feed filters and Your companies
 
-- **Tabs:** the level is a guess from the title (`src/lib/classify.ts`). Master's, PhD and "Graduate" titles go under **Grad**, BS/MS titles show under both tabs, and everything else is **Undergrad**. **New grad** is a placeholder: the pipeline only collects internships. It also drops most PhD and MBA titles (`exclude_keywords` in `config.json`).
+- **Tabs:** **Undergrad** shows internships. Titles only for graduate students (Master's, PhD, “Graduate”) are left out of the site and alerts, and BS/MS titles stay (`graduateOnly` in `src/lib/classify.ts`). **New grad** shows full-time new grad listings, newest roles first in Latest. It says “Coming soon” until the public feed has a new grad listing. The site reads `kind` from the feed and treats missing or unrecognized values as internships.
 - **Location:** a state's name and abbreviation find the same roles, here and in Settings (`src/lib/places.ts`). "CA" also finds Canada. A city with a state must have the two side by side in the listing.
-- **Term:** picking one keeps roles that list no term unless **Include roles with no listed term** is off. A season typed in the search box must match exactly.
+- **Term:** picking one keeps roles that list no term unless **Include roles with no listed term** is off. In internship tabs, a season typed in the search box must match exactly. New grad ignores seasons in searches, links and For you preferences.
 - **Posted:** when we first found the role, not the employer's date.
-- **Your companies:** starts empty and holds only what the person adds or stars. Signed-out visitors see the pipeline's default top companies instead. **For you** covers every company until the person limits it to theirs in Settings.
+- **Your companies:** starts empty and holds only what the person adds or stars. Signed-out visitors see the pipeline's default top companies instead. **For you** covers every company until the person limits it to theirs in Settings. Each tab counts and groups openings within its job kind, including company totals, the digest and watched searches.
 
 ## Tracker
 
@@ -125,7 +125,7 @@ The tracker opens sorted by last activity. Applied and follow-up dates can be ch
 
 ## Alerts
 
-**Settings → Alerts** has three cards. Desktop is the existing **Watch search**. Discord and Phone are off until turned on, and say "Coming soon" while their key above is missing or migration `20270101000900_alerts.sql` isn't applied. Matching is shared with the sender in `src/lib/alert-match.ts`. The daily estimate runs over the last seven days of the feed for the account shown in Settings. Turn off, Discord Stop, and Pause cancel any earlier Turn on still in progress.
+**Settings → Alerts** has three cards. Desktop is the existing **Watch search**. Discord and Phone are off until turned on, and say "Coming soon" while their key above is missing or migration `20270101000900_alerts.sql` isn't applied. Matching is shared with the sender in `src/lib/alert-match.ts`. Discord and Phone alerts cover internships only. Their daily estimate uses the last seven days of internships for the account shown in Settings. Desktop watches work in all job tabs. Turn off, Discord Stop, and Pause cancel any earlier Turn on still in progress.
 
 - **Phone:** web push. `public/sw.js` only shows alerts and opens links on this site. Signing out removes that browser's subscription. Removing a phone in Settings only unsubscribes this browser when it still uses the address saved for the displayed account. `/phone-alerts` is the setup guide for iPhone and Android.
 - **Discord buttons:** in the Discord Developer Portal, set **Interactions Endpoint URL** to `https://<site>/api/discord/interactions` after the site has `DISCORD_APP_PUBLIC_KEY` and `SUPABASE_SERVICE_ROLE_KEY`. Discord saves the URL only if the site answers its signed test.
@@ -155,7 +155,7 @@ npm run index:postings                   # everything
 npm run index:postings -- --status-only  # only the SimplifyJobs and vanshb03 status files
 ```
 
-It reads the ID and link of every job seen in the last 45 days, reads each linked Greenhouse, Lever and Ashby board once, and writes three files that Git ignores. Jobs that don't link to one of those boards aren't scanned. It needs only the public settings and never writes to the database.
+It reads the ID and link of every job seen in the last 45 days, reads each linked Greenhouse, Lever and Ashby board once, and writes three files that Git ignores. Direct board IDs and supported board links qualify for the scan, including New grad board IDs. It needs only the public settings and never writes to the database.
 
 **What the data means**
 

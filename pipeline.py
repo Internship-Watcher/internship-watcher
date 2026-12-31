@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch matching internships and synchronize them to Supabase."""
+"""Fetch matching job postings and synchronize them to Supabase."""
 import hashlib
 import json
 import os
@@ -114,7 +114,8 @@ def main():
     previous_workday_matches = 0
     payload_skipped = False
     if cfg.get("workday_source") == "laptop":
-        config_hash = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode("ascii")).hexdigest()
+        workday_config = {key: value for key, value in cfg.items() if key != "new_grad"}
+        config_hash = hashlib.sha256(json.dumps(workday_config, sort_keys=True).encode("ascii")).hexdigest()
         marker = previous_health.get(state_db.WORKDAY_PROCESSED)
         if (isinstance(marker, dict) and marker.get("config_hash") == config_hash
                 and type(marker.get("matching_jobs")) is int and marker["matching_jobs"] >= 0):
@@ -163,7 +164,10 @@ def main():
     write_attempted = False
     sync_failed = False
     new_ids: set[str] = set()
-    vansh = VanshShortlinks() if cfg.get("vanshb03", {}).get("enabled", False) else None
+    grad_enabled = cfg.get("new_grad", {}).get("enabled", False)
+    vansh_internships = cfg.get("vanshb03", {}).get("enabled", False)
+    vansh = (VanshShortlinks(include_new_grad=grad_enabled, include_internships=vansh_internships)
+             if grad_enabled or vansh_internships else None)
     try:
         aged = getattr(all_jobs, "aged_feed_jobs", ())
         if aged:
@@ -246,6 +250,9 @@ def main():
                 for company in cfg.get("companies", [])
             )
         }
+        if grad_enabled:
+            board_sources_ok.update(source for source in boards if source.startswith(watcher.NEW_GRAD_BOARD_PREFIX)
+                                    and source.removeprefix(watcher.NEW_GRAD_BOARD_PREFIX) in board_sources_ok)
         raw_board_seen_ids = {job["id"] for board in boards.values() for job in board}
         board_seen_ids = {job["id"] for board in boards.values() for job in board
                           if not watcher.title_excluded(job.get("title"), cfg)}
@@ -257,7 +264,8 @@ def main():
                               workday_checked_at=workday_checked_at, workday_present_ids=workday_present_ids,
                               workday_live_ids=workday_live_ids,
                               live_eligible_ids=live_eligible_ids,
-                              empty_board_sources={source for source in board_sources_ok if not boards[source]})
+                              empty_board_sources={source for source in board_sources_ok
+                                                   if not boards[source.removeprefix(watcher.NEW_GRAD_BOARD_PREFIX)]})
         removed = {job_id for job_id, status in workday_checks.items() if status == "removed"}
         if removed:
             db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, workday_checked_at)
@@ -321,7 +329,7 @@ def main():
         # The hourly throttles and Workday block cooldown use these saved timestamps.
         url: {key: record[key] for key in ("ok", "error", "failing_since", "skipped", "last_attempt", "retry_at",
                                            "laptop_unavailable_since", "alert_only", "unavailable_since", "truncated",
-                                           "empty_since", "raw_scan_at", "empty_grace_hours")
+                                           "empty_since", "raw_scan_at", "empty_grace_hours", "raw_snapshot_size")
               if key in record}
         for url, record in health["sources"].items()
     }
@@ -337,6 +345,9 @@ def main():
         "open_jobs_hourly": open_jobs_hourly,
         "open_jobs_by_source_hourly": group_history,
     }
+    # Keep the last observations for the next enable, without publishing them as active sources.
+    paused_grad_sources = ({url: previous_sources[url] for url in watcher.NEW_GRAD_FEED_URLS.values()
+                            if url in previous_sources} if not grad_enabled else {})
     exit_code = int(sync_failed) or health_exit_code(health)
     completed_stamp = processed_at if workday_unchanged else workday_checked_at
     try:
@@ -347,9 +358,12 @@ def main():
                 "fetched_at": completed_stamp.isoformat(), "config_hash": config_hash,
                 "matching_jobs": workday_matches,
             }
-            monitor_ok = state_db.save_health(health_doc, confirm=lambda: publish_monitor_health(health_doc))
+        saved_health = ({**health_doc, "sources": {**paused_grad_sources, **source_records}}
+                        if paused_grad_sources else health_doc)
+        if state_db.WORKDAY_PROCESSED in health_doc:
+            monitor_ok = state_db.save_health(saved_health, confirm=lambda: publish_monitor_health(health_doc))
         else:
-            state_db.save_health(health_doc)
+            state_db.save_health(saved_health)
             monitor_ok = publish_monitor_health(health_doc)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)

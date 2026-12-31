@@ -7,20 +7,23 @@ import shortlinks
 import state_db
 
 
-def _job_key(job: dict[str, Any]) -> str | None:
-    if job["id"].startswith("vanshb03:"):
-        return shortlinks.shortlink_id(job.get("url"))
-    return None
-
-
 class VanshShortlinks:
-    def __init__(self) -> None:
+    def __init__(self, *, include_new_grad=False, include_internships=True) -> None:
+        self.include_new_grad = include_new_grad
+        self.include_internships = include_internships
         self.links: dict[str, state_db.ShortlinkEntry] = {}
         self.cache: state_db.ShortlinkState = {"links": self.links}
         self.previous_links: dict[str, state_db.ShortlinkEntry] = {}
         self.previous_retry_at = 0.0
         self.requested: set[str] = set()
         self.legacy = state_db.ShortlinkImport()
+
+    def _job_key(self, job: dict[str, Any]) -> str | None:
+        source = job["id"].split(":", 1)[0]
+        if (source == "vanshb03" and self.include_internships
+                or source == "vanshb03_new_grad" and self.include_new_grad):
+            return shortlinks.shortlink_id(job.get("url"))
+        return None
 
     def _load(self, keys: set[str]) -> None:
         missing = keys - self.requested
@@ -39,7 +42,7 @@ class VanshShortlinks:
         self._load({key})
 
     def apply_cached(self, jobs: Iterable[dict[str, Any]]) -> None:
-        short_jobs = [(job, key) for job in jobs if (key := _job_key(job)) is not None]
+        short_jobs = [(job, key) for job in jobs if (key := self._job_key(job)) is not None]
         self._load({key for _, key in short_jobs})
         for job, key in short_jobs:
             target = shortlinks.cached_target(key, self.links, self._load_hop)
@@ -49,17 +52,22 @@ class VanshShortlinks:
     def resolve_after_publish(self, jobs: Iterable[dict[str, Any]], new_ids: Set[str], now: float) -> dict[str, str]:
         # Copies keep job counts and discovery metadata independent of URL patches.
         pending = {job["id"]: {"id": job["id"], "url": job["url"]}
-                   for job in jobs if job["id"] in new_ids and _job_key(job) is not None}
-        for stored in db.load_unresolved_vansh_jobs(now):
+                   for job in jobs if job["id"] in new_ids and self._job_key(job) is not None}
+        history = (db.load_unresolved_vansh_jobs(now, include_new_grad=True, include_internships=self.include_internships)
+                   if self.include_new_grad else db.load_unresolved_vansh_jobs(now))
+        for stored in history:
             # Rows read after publishing supply the current original-URL guard.
             pending[stored["id"]] = stored
-        candidates = [job for job in pending.values() if _job_key(job) is not None]
+        candidates = [job for job in pending.values() if self._job_key(job) is not None]
         if not candidates:
             if self.legacy.version is not None:
                 state_db.save_shortlink_parts({}, self.legacy)
             return {}
 
-        self._load({key for job in candidates if (key := _job_key(job)) is not None})
+        if self.include_new_grad:
+            # Keep internships first within the existing shared network budget.
+            candidates.sort(key=lambda job: job["id"].startswith("vanshb03_new_grad:"))
+        self._load({key for job in candidates if (key := self._job_key(job)) is not None})
         originals = {job["id"]: job["url"] for job in candidates}
         shortlinks.resolve_jobs(candidates, self.cache, load_hop=self._load_hop)
         links = {key: entry for key, entry in self.links.items()

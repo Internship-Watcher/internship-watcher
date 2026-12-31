@@ -1,8 +1,8 @@
 // Title-based guesses for fields the pipeline does not store yet (degree level, category),
 // plus the small date helpers the feed uses. No imports, so `node --test` can load it directly.
 
-/** "new" is the New grad tab. No title is put there yet: the pipeline only collects internships. */
-export type Level = "bs" | "new" | "grad";
+/** "bs" is the Undergrad tab of internships, and "new" is the New grad tab. */
+export type Level = "bs" | "new";
 
 export const CATEGORIES = ["SWE", "ML / AI", "Data", "Quant", "Hardware", "Embedded", "Security", "PM", "IT"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -11,13 +11,12 @@ export type Category = (typeof CATEGORIES)[number];
 const GRAD_TITLE = /\b(ph\.?d|doctoral|master['’]?s|m\.?s\.?|mba)\b|(?<!\b(?:new|recent|college|university|under)[\s-]+)\bgraduate\b/i;
 const UNDERGRAD_TITLE = /\b(b\.?s|bachelor['’]?s?|under-?graduates?|undergrads?)\b/i;
 
-export function inferLevel(title: string): "bs" | "grad" {
-  return GRAD_TITLE.test(title) ? "grad" : "bs";
-}
+// "Intern - Canton, MS" is a place in Mississippi. "Engineer Intern, MS" is a degree.
+const MISSISSIPPI = /([-–—(]\s*)(?!(?:[\w.]+ )*(?:interns?|internship|co-?op)\b)[a-z.]+(?: [a-z.]+)?, ms\b/gi;
 
-/** True for titles such as "Research Intern (BS/MS)", which belong under both degree levels. */
-export function isBothLevels(title: string) {
-  return GRAD_TITLE.test(title) && UNDERGRAD_TITLE.test(title);
+/** True for internships only open to graduate students, which the site and alerts leave out. "BS/MS" titles stay. */
+export function graduateOnly(title: string) {
+  return GRAD_TITLE.test(title) && !UNDERGRAD_TITLE.test(title) && GRAD_TITLE.test(title.replace(MISSISSIPPI, "$1"));
 }
 
 // `sql` is matched case-insensitively (imatch); `sqlExact` case-sensitively (match), for "IT".

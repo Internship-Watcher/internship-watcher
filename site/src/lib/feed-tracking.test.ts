@@ -214,3 +214,13 @@ test("a 1,000-opening role uses at most four concurrent tracker queries", async 
   assert.equal(result.error, null);
   assert.equal(peak, 4);
 });
+
+test("a saved new grad opening only marks a new grad row tracked", async () => {
+  const newGrad = { ...saved, job_id: "new_grad:greenhouse:acme:123" };
+  const { db, requests } = mockDatabase([newGrad]);
+  const intern = await fetchTracking(db, "viewer", groups([identity]));
+  assert.equal(intern.tracked.size, 0);
+  const graduate = await fetchTracking(db, "viewer", [{ ...groups([identity])[0], kind: "new_grad" }]);
+  assert.deepEqual([...graduate.tracked.values()], [{ jobId: newGrad.job_id, status: "saved", updatedAt: newGrad.updated_at }]);
+  assert.equal(requests.length, 2);
+});

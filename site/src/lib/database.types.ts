@@ -1,5 +1,7 @@
 type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
+export type JobKind = "internship" | "new_grad";
+
 export type ApplicationStatus = "saved" | "applied" | "interviewing" | "offer" | "rejected" | "withdrawn";
 
 export type Database = {
@@ -15,9 +17,9 @@ export type Database = {
         Insert: never; Update: never; Relationships: [];
       };
       jobs: {
-        Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; closed_at: string | null };
-        Insert: { id: string; identity: string; company: string; title: string; location?: string; url: string; terms?: string[]; source: string; category?: string | null; first_seen?: string; last_seen?: string; closed_at?: string | null };
-        Update: { id?: string; identity?: string; company?: string; title?: string; location?: string; url?: string; terms?: string[]; source?: string; category?: string | null; first_seen?: string; last_seen?: string; closed_at?: string | null };
+        Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; closed_at: string | null; kind?: JobKind };
+        Insert: { id: string; identity: string; company: string; title: string; location?: string; url: string; terms?: string[]; source: string; category?: string | null; first_seen?: string; last_seen?: string; closed_at?: string | null; kind?: JobKind };
+        Update: { id?: string; identity?: string; company?: string; title?: string; location?: string; url?: string; terms?: string[]; source?: string; category?: string | null; first_seen?: string; last_seen?: string; closed_at?: string | null; kind?: JobKind };
         Relationships: [];
       };
       default_top_companies: { Row: { name: string }; Insert: { name: string }; Update: { name?: string }; Relationships: [] };
@@ -47,7 +49,7 @@ export type Database = {
     };
     Views: {
       user_top_companies: { Row: { user_id: string; company: string }; Relationships: [] };
-      feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; member_identities: string[]; member_role_labels?: { company: string; title: string }[] | null }; Relationships: [] };
+      feed_jobs: { Row: { id: string; identity: string; company: string; title: string; location: string; url: string; terms: string[]; source: string; category: string | null; first_seen: string; last_seen: string; member_identities: string[]; member_role_labels?: { company: string; title: string }[] | null; kind?: JobKind }; Relationships: [] };
     };
     Functions: {
       posting_index_head: { Args: Record<PropertyKey, never>; Returns: Json };

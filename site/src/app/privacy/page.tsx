@@ -10,7 +10,7 @@ export default function Privacy() {
     <article className="panel doc">
       <h1>Privacy Policy</h1>
       <p className="muted">Last updated: December 31, 2026</p>
-      <p>{BRAND} is a list of internships with a tracker for your applications. It is for people 13 and older. You can browse without an account.</p>
+      <p>{BRAND} lists internships and new grad roles, with a tracker for your applications. It is for people 13 and older. You can browse without an account.</p>
 
       <h2>What an account stores</h2>
       <ul>
@@ -29,7 +29,7 @@ export default function Privacy() {
       <ul>
         <li><code>sb-…-auth-token</code> cookies (including one used while signing in): keep you signed in. They last up to 400 days, and signing out removes them.</li>
         <li><code>theme</code>: light or dark, kept for a year.</li>
-        <li><code>intrn_lv</code> (a year) and <code>intrn_lv_s</code> (30 minutes): when you last looked at the feed, to mark what’s new.</li>
+        <li><code>intrn_lv</code> and <code>intrn_lv_s</code> mark what’s new in the internship feed. <code>intrn_lv_new</code> and <code>intrn_lv_new_s</code> do the same for New grad. The last visit is kept for a year and the session baseline for 30 minutes.</li>
         <li><code>intrn_tz</code>: your time zone, to group listings by your day, kept for a year.</li>
         <li><code>intrn:push:v1</code> in local storage: which phone alert setup belongs to this browser. Signing out removes it.</li>
         <li><code>intrn:watch:v1:…</code> in local storage: a search you chose to watch, the roles it has matched and when it last checked. Stop watching to remove the search and its matches. Deleting your account removes the one saved for your account in that browser.</li>

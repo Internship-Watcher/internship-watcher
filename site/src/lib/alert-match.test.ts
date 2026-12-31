@@ -46,3 +46,12 @@ test("an empty positive filter set needs top companies, and exclusions still app
   assert.equal(isAlertMatch({ ...job, top: true }, empty), true);
   assert.equal(isAlertMatch({ ...job, top: true }, { ...empty, excludeRoles: ["intern"] }), false);
 });
+
+test("roles only for graduate students never match, as on the site", () => {
+  const matches = (candidate: AlertJob) => isAlertMatch(candidate, { ...prefs, roles: ["software"], locations: [], terms: [] });
+  const base = { ...job, title: "Software Engineering Intern" };
+  assert.equal(matches(base), true);
+  assert.equal(matches({ ...base, title: "Software Engineering Intern (BS/MS)" }), true);
+  assert.equal(matches({ ...base, title: "Software Engineering Intern (Master's)" }), false);
+  assert.equal(matches({ ...base, title: "PhD Software Engineering Intern", top: true }), false);
+});

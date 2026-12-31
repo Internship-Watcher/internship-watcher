@@ -1,6 +1,8 @@
 """Shared job identity, cleaning, and season matching."""
 import json
 import re
+from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -19,6 +21,24 @@ _CONTROL_CHARS = re.compile(r'[\x00-\x1f\x7f]+')
 def clean_text(value):
     """A feed field as a single-line string; null and control characters become blank."""
     return '' if value is None else _CONTROL_CHARS.sub(' ', str(value)).strip()
+
+
+def posted_at(job: Mapping) -> datetime | None:
+    value = job.get("posted_at")
+    if value is None:
+        value = job.get("date_posted", job.get("posted_date"))
+    try:
+        if isinstance(value, datetime):
+            stamp = value
+        elif type(value) in (int, float):
+            return datetime.fromtimestamp(value, tz=timezone.utc)
+        elif isinstance(value, str):
+            stamp = datetime.fromisoformat(value)
+        else:
+            return None
+        return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=timezone.utc)
+    except (ValueError, OSError, OverflowError):
+        return None
 
 
 def clean_job(job):

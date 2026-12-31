@@ -14,7 +14,7 @@ import { CompanyMark } from "./company-mark";
 
 const sources = new Map(Object.entries({
   ashby: "Ashby", greenhouse: "Greenhouse", lever: "Lever", jobright: "Jobright",
-  oracle: "Oracle", simplify: "Simplify", smartrecruiters: "SmartRecruiters", workday: "Workday", vanshb03: "Vansh", hackedrico: "HackedRico",
+  oracle: "Oracle", simplify: "Simplify", smartrecruiters: "SmartRecruiters", workday: "Workday", vanshb03: "Vansh", simplify_new_grad: "Simplify", vanshb03_new_grad: "Vansh", hackedrico: "HackedRico",
   usajobs: "USAJOBS",
 }));
 

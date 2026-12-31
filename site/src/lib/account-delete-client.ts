@@ -1,7 +1,8 @@
 // Browser side of account deletion. The server side is account-delete.ts.
+import { FEED_VISIT_COOKIES } from "./feed-visit.ts";
 import { clearWatch } from "./watch-store.ts";
 
-const VISIT_COOKIES = ["intrn_lv", "intrn_lv_s", "intrn_tz"];
+const VISIT_COOKIES = [...FEED_VISIT_COOKIES, "intrn_tz"];
 // The statuses POST /api/account/delete sends when it has not deleted anything.
 // 502 isn't one: the delete call may have failed after Supabase acted on it.
 const NOTHING_REMOVED = new Set([400, 403, 413, 503]);

@@ -55,17 +55,17 @@ Each run:
 | --- | --- |
 | Company board, read in full | Missing for 24 hours. If the whole board comes back empty, 96 hours |
 | Workday board, not read in full | The laptop opens the posting and Workday says it is gone |
-| SimplifyJobs, vanshb03, HackedRico | The list marks it inactive, or it is missing for 24 hours |
+| SimplifyJobs and vanshb03 (both lists), HackedRico | The list marks it inactive, or it is missing for 24 hours |
 | Jobright | Missing for 30 days (`jobright.missing_grace_days`), or for 24 hours if the laptop confirms the page was taken down |
 | USAJOBS | The application deadline has passed, or the job is missing for 24 hours. Both require a complete read of every search |
 
-A failed or incomplete read never closes jobs. Closures pause if a SimplifyJobs, vanshb03, HackedRico, or USAJOBS snapshot loses more than half its open jobs. Every Jobright list needs a table header, at least 20 valid rows with no duplicates, and a `TABLE_END` comment after the last row. A Jobright job the laptop finds still live stays open.
+A failed or incomplete read never closes jobs. Closures pause if a SimplifyJobs, vanshb03, HackedRico, or USAJOBS snapshot loses more than half its open jobs. Every Jobright list needs a table header, at least 20 valid rows with no duplicates, and a `TABLE_END` comment after the last row. A Jobright job the laptop finds still live stays open. The new grad lists also need at least half as many distinct rows as the last complete scan before they can close jobs.
 
 ### Short links
 
-vanshb03 posts `go.vansh.nyc` links. The pipeline looks up where each one goes, so the same job from two sources becomes one row. It never opens the employer's page itself.
+Both vanshb03 lists post `go.vansh.nyc` links. The pipeline resolves them through the same cache and matches copies within the same job kind. It stops before opening the employer's page.
 
-- **Limits:** 40 requests per run, at least half a second apart, with new requests starting within 60 seconds. New jobs go first, then older unresolved listings in the site's 45-day window.
+- **Limits:** 40 requests per run, at least half a second apart, with new requests starting within 60 seconds. Internships get priority within the shared budget. Within each kind, new jobs go first, followed by older unresolved listings in the site's 45-day window.
 - **Retries:** a failed redirect is retried after 24 hours. A 429 pauses all lookups for 1 to 24 hours.
 - **Storage:** each lookup is stored separately in private `state_parts` under `vansh_shortlinks_by_key`. A run reads only the keys it needs and the shared pause. The pipeline imports the legacy `state_docs` cache on first use and picks up any subsequent writes from an older pipeline. To pick up a changed redirect, clear its cached entry and any legacy copy.
 - **Unresolved links:** the job keeps its short link, and duplicates are matched by company, title, location and season instead.
@@ -96,7 +96,7 @@ Everything is in `config.json`, and the pipeline checks it before each scan.
 
 ### Filters
 
-Filters apply to every source.
+These filters apply across the internship sources.
 
 - **`include_keywords`, `exclude_keywords`:** whole words in the title.
 - **`title_exclude`:** case-insensitive regular expressions. The current patterns spare titles with a technical word, but an unclear title can still be missed. Test a change before merging it.
@@ -140,6 +140,14 @@ Postman has no direct board. Its jobs come through the lists below.
 - **USAJOBS (`usajobs`):** searches for `intern`, `internship` and `student trainee` once an hour. It keeps internships whose titles match the role words for broad boards or whose trainee series is IT (2299), engineering and architecture (0899), or mathematics and statistics (1599). It skips high school programs and office automation, which is clerical work, and infers seasons from titles. It reads up to two 500-result pages per search. The source is enabled by default and runs only when both `USAJOBS_API_KEY` and `USAJOBS_EMAIL` are set in the environment. Set them as secrets in the GitHub `production` environment for scheduled runs.
 
 `max_age_days` limits how old a new listing can be on SimplifyJobs, vanshb03, HackedRico, and Jobright. A job we already know can reopen at any age.
+
+### New grad jobs
+
+The `new_grad` block defaults to `{"enabled": false, "max_age_days": 14}`. When enabled, the pipeline reads the SimplifyJobs New-Grad-Positions and vanshb03 New-Grad-2027 lists. It also checks the Greenhouse, Lever and Ashby responses it already downloads for titles such as “new graduate,” “early career,” “entry level” or “class of 2027.”
+
+New grad jobs use the shared title and location exclusions and skip internship, co-op, senior, staff, principal, lead, manager, director, mid-level, PhD and MBA titles, and levels above 1 such as “Engineer 2” unless the title also names level 1. Associate product manager roles stay. SimplifyJobs keeps Hardware, Quant, Software, AI/ML/Data and Product listings whose listed degrees include a bachelor's degree. Listings with no degree specified can qualify.
+
+A first sighting needs a posting date within `new_grad.max_age_days`. Some boards omit a posting date, so their undated jobs qualify only if the pipeline already knows that listing ID. A known listing can stay open or reopen at any age. New grad jobs have their own closure checkpoints and never qualify for job alerts. The public feed shows the internship when both kinds share a posting identity.
 
 ### Finding new boards
 

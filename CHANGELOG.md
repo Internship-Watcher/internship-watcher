@@ -8,12 +8,13 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. Apply `20270101001000_drop_analytics.sql` last, once this release is on `main`; it deletes the analytics tables and functions. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
+Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. Apply `20270101001000_drop_analytics.sql` once this release is on `main`. It deletes the analytics tables and functions. Apply `20270101001100_new_grad.sql` after it and before enabling new grad collection. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
 
 After the migration and a successful run of the updated pipeline, enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The switch defaults to off, so the laptop omits `link_checks` until the reader is ready. The old pipeline rejects results that contain the new key.
 
 ### Added
 
+- Optional new grad collection from SimplifyJobs, vanshb03, and existing Greenhouse, Lever and Ashby responses. New grad listings have a 14-day intake window and their own feed marker and closure state. The feature defaults to off, and job alerts stay internship-only.
 - Site: a Research tab lists 30 summer 2027 research programs for undergraduates, soonest deadline first, with pay, eligibility and dates.
 - Site: `robots.txt` asks search engines to skip filter links and account pages, and asks a few heavy crawlers to stay away, so crawlers don't use up the hosting plan.
 - Site: links no longer load other pages in the background before you open them.
@@ -52,7 +53,8 @@ After the migration and a successful run of the updated pipeline, enable the van
 - Text, buttons and rows are larger across the site, and pages use more of a wide screen.
 - Picking a term in the feed keeps roles that list no term, which is most of them. Untick "Include roles with no listed term" to leave them out. A season typed in the search box still matches exactly.
 - Your companies starts empty and holds only what you add; the default list still drives the signed-out feed. An existing account keeps the companies it added, not the defaults. The presets are gone, and For you covers every company until you limit it.
-- Titles that say "Graduate" are under the Grad tab, and BS/MS roles are under both tabs. A New grad tab says those roles are coming soon.
+- The Grad tab is gone. Internships only for Master's or PhD students no longer show or send alerts, and BS/MS ones stay under Undergrad.
+- New grad shows full-time new grad roles when the feed has them, with counts, watched searches, For you and tracker actions. Season filters and preferred seasons apply to internships.
 - The pipeline downloads far less from Supabase, to stay within the free plan's 5 GB a month: an estimated 1.5 GB, down from about 7.9. The laptop's results and the short link cache are stored compressed, and list and board jobs are compared inside the database.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.

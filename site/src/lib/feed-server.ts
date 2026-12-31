@@ -5,7 +5,7 @@ import { hasPreferences } from "./recommendations";
 import { shortlist } from "./recommendation-feed";
 import { hasActiveFilters, type DB, type FeedFilters, type FeedRow } from "./feed";
 import { feedAlternatives } from "./feed-alternatives";
-import { selectFeed } from "./feed-selection";
+import { prepareFeed, selectFeed } from "./feed-selection";
 import { pageRoles, pageWindow, type Cursor, type RolePageRequest } from "./feed-pagination";
 import { fetchTracking } from "./feed-tracking";
 import { readFeedIndex } from "./posting-index";
@@ -27,7 +27,7 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
   const topCompanies = personal ?? snapshot.companies;
   const context = { now, topCompanies, closed, listings: index?.jobs, lastVisit };
   const { jobs, counts, companyCounts, digest } = selectFeed(snapshot.jobs, filters, context);
-  const alternatives = !after && !jobs.length ? feedAlternatives(counts, snapshot.jobs, filters, context) : [];
+  const alternatives = !after && !jobs.length ? feedAlternatives(snapshot.jobs, filters, context) : [];
   const page = after && "before" in after
     ? pageRoles(jobs, after, PAGE_SIZE)
     : { ...pageWindow(jobs, PAGE_SIZE, after), cursor: null };
@@ -49,24 +49,26 @@ export async function feedPage(db: DB, filters: FeedFilters, userId: string | nu
 
   const empty = {
     ...base, rows: [] as FeedRow[], hasMore: false, topCompanies: [] as string[],
-    counts: { bs: null, grad: null, newSince: null }, digest: null, coverage: null, topOnly: false, updatedAt: null as number | null,
+    counts: { bs: null, new: null as number | null, newSince: null }, digest: null, coverage: null, topOnly: false, updatedAt: null as number | null,
   };
-  if (!userId) return { ...empty, state: "signed-out" as const };
+  if (!userId) {
+    if (filters.level === "new" && prepareFeed((await publicFeed()).jobs).hasNewGrad) empty.counts.new = 0;
+    return { ...empty, state: "signed-out" as const };
+  }
+  const kind = filters.level === "new" ? "new_grad" : "internship";
   const [topCompanies, status, snapshot, profile, dismissed] = await Promise.all([
-    userCompanies(db, userId), readFeedIndex(now), publicFeed(), loadProfile(db, userId, []), loadDismissals(db, userId),
+    userCompanies(db, userId), readFeedIndex(now), publicFeed(), loadProfile(db, userId, [], kind), loadDismissals(db, userId),
   ]);
   const { index, closed } = reopenSeen(status, snapshot.jobs);
   if (dismissed) profile.dismissed = dismissed;
   profile.topCompanies = topCompanies;
-  if (!hasPreferences(profile)) return { ...empty, state: "setup" as const };
-  const rows = await shortlist(filters, { now, closed, topCompanies, listings: index?.jobs }, profile, db, userId);
+  const hasNewGrad = prepareFeed(snapshot.jobs).hasNewGrad;
+  if (hasNewGrad) empty.counts.new = 0;
+  if (!hasPreferences(profile, kind)) return { ...empty, state: "setup" as const };
+  const rows = await shortlist(snapshot.jobs, filters, { now, closed, topCompanies, listings: index?.jobs }, profile, db, userId);
+  if (kind === "new_grad" && hasNewGrad) empty.counts.new = rows.length;
   return { ...empty, rows, coverage: coverage(index), topCompanies, topOnly: profile.preferences.only_top_companies && topCompanies.length > 0,
     state: rows.length ? "ready" as const : "empty" as const };
 }
 
 export type FeedPage = Awaited<ReturnType<typeof feedPage>>;
-
-export function visitTime(raw: string | undefined) {
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 && value <= Date.now() ? value : null;
-}

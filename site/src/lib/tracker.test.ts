@@ -316,3 +316,22 @@ test("saveTrackerEdit stores a cleared note as null", async () => {
   await saveTrackerEdit(db as never, "u", { jobId: "j", updatedAt: "t" }, { notes: "   " });
   assert.deepEqual(written, { notes: null });
 });
+
+test("a saved new grad posting keeps its own link and open status when an internship closes", async () => {
+  const id = "new_grad:greenhouse:acme:123", first = "2026-12-01T00:00:00Z";
+  const posting = { id, identity: "greenhouse:123", company: "Acme", title: "Software Engineer",
+    source: "greenhouse", url: "https://example.test/new-grad", first_seen: first, last_seen: first, closed_at: null };
+  const db = mockDb(async input => {
+    if (new URL(String(input)).pathname.endsWith("/jobs")) return Response.json([
+      { ...posting, id: "greenhouse:acme:123", url: "https://example.test/intern", closed_at: first },
+      posting,
+    ]);
+    return Response.json([{ job_id: id, status: "saved", jobs: posting,
+      applied_at: null, follow_up_on: null, updated_at: first, notes: null }],
+    { headers: { "Content-Range": "0-0/1" } });
+  });
+  const { rows, total } = await trackerPage(db, "viewer", { ...defaultQuery, posting: "open" }, 0, 100);
+  assert.equal(total, 1);
+  assert.deepEqual(rows.map(({ jobId, title, status, postingClosed, url }) => [jobId, title, status, postingClosed, url]),
+    [[id, posting.title, "saved", false, posting.url]]);
+});

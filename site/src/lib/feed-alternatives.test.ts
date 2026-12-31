@@ -15,23 +15,21 @@ function job(id: string, hours: number, patch: Partial<Candidate> = {}): Candida
     first_seen: new Date(now - hours * 3600000).toISOString(), ...patch };
 }
 
-test("empty search offers the shortest useful window and other degree without losing filters", () => {
+test("empty search offers the shortest useful window without losing filters", () => {
   const jobs = [job("grad", 0, { title: "Software Intern PhD" }), job("closed", 2),
     job("unlisted", 3, { company: "Other" }), job("local", 4, { location: "Boston" }),
     job("first", 25), job("boundary", 72, { title: "Backend Software Intern" }),
     job("older", 73, { title: "Frontend Software Intern" })];
-  const { counts } = selectFeed(jobs, filters, context);
-  const choices = feedAlternatives(counts, jobs, filters, context);
-  assert.deepEqual(choices.map(c => c.count), [2, 1]);
+  const choices = feedAlternatives(jobs, filters, context);
+  assert.deepEqual(choices.map(c => c.count), [2]);
   for (const { href, count } of choices) {
     const next = parseFilters(Object.fromEntries(new URL(href, "https://example.test").searchParams));
-    assert.deepEqual(next, count === 2 ? { ...filters, posted: "3d" } : { ...filters, level: "grad" });
+    assert.deepEqual(next, { ...filters, posted: "3d" });
     assert.equal(selectFeed(jobs, next, context).jobs.length, count);
   }
 });
 
 test("empty searches do not suggest filters with zero matches", () => {
   const jobs = [job("closed", 4), job("expired", 46 * 24)];
-  const { counts } = selectFeed(jobs, filters, context);
-  assert.deepEqual(feedAlternatives(counts, jobs, filters, context), []);
+  assert.deepEqual(feedAlternatives(jobs, filters, context), []);
 });
