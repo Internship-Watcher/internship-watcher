@@ -24,7 +24,7 @@ function SearchSummary({ filters, count, clear }: { filters: FeedFilters; count:
     if (titles.length) return [`${token.toUpperCase()} includes ${titles.join(" and ")}`];
     return [];
   });
-  if (term) expansions.push(filters.term && term !== filters.term ? `Term filter overrides ${term}` : term);
+  if (term && filters.level !== "new") expansions.push(filters.term && term !== filters.term ? `Term filter overrides ${term}` : term);
   return <div className="search-summary">
     <span role="status">{count === null ? "Searching" : `${count.toLocaleString("en-US")} ${count === 1 ? "result" : "results"} for`} “{filters.q}”</span>
     {expansions.length > 0 && <span>{expansions.join(" · ")}</span>}
@@ -141,8 +141,8 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   }
   const current = page.filters;
   const loginHref = "/login?next=" + encodeURIComponent(feedHref(current));
-  const soon = current.level === "new";
-  const total = current.level === "new" ? null : counts[current.level];
+  const soon = current.level === "new" && counts.new === null;
+  const total = counts[current.level];
   const noCompanies = Boolean(userId) && !topCompanies.length;
   const showControls = soon || (state !== "signed-out" && state !== "setup");
   const stale = staleNotice(page.updatedAt ?? null, now);
@@ -150,12 +150,13 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   if (viewerChanged) return <p role="status">Your signed-in account changed. Refreshing… <a href={feedHref(filters)}>Reload the feed</a></p>;
   return <div onClickCapture={follow}>
     <ViewSwitch filters={filters} />
-    {showControls && <FeedControls filters={filters} bs={counts.bs} grad={counts.grad}
+    {showControls && <FeedControls filters={filters} bs={counts.bs} newGrad={counts.new}
       indexed={Boolean(coverage)} signedIn={Boolean(userId)} openSearch={openSearch} change={change} pending={pending} />}
     {!showControls && pending && <span className="muted" role="status"> Updating results…</span>}
     {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
     <SearchWatch account={userId} viewerSignal={watchViewer.signal} filters={current} pageNow={now} navigate={(next, push) => void navigate(next, push)}
       showToggle={showControls && state === "latest" && !soon && !missingIndex} />
+    {current.level === "new" && !soon && <p className="watch-row muted">Discord and phone alerts cover internships only.</p>}
     {showControls && !soon && current.q && !missingIndex && <SearchSummary filters={current}
       count={current.forYou ? rows.length : total} clear={() => change({ q: "" })} />}
     {stale && <p className="notice" role="status">{stale}</p>}
@@ -186,6 +187,6 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
           now={now} tz={timeZone} lastVisit={lastVisit} newCount={counts.newSince} loginHref={loginHref} />}
       </div>
     </div>
-    {!current.forYou && !soon && <VisitTracker onTimeZone={setTimeZone} />}
+    {!current.forYou && !soon && <VisitTracker level={current.level} onTimeZone={setTimeZone} />}
   </div>;
 }

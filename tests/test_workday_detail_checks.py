@@ -263,7 +263,7 @@ class PublishedCheckTests(unittest.TestCase):
         self.assertEqual(set(payload), {'schema', 'fetched_at', 'boards', 'jobright_checks'})
         self.assertEqual(payload['schema'], 1)
         checks = payload['jobright_checks']
-        self.assertEqual(len(checks), 40)
+        self.assertEqual(len(checks), 20)
         self.assertEqual(set(checks.values()), {'live'})
         for job_id, status in checks.items():
             self.assertRegex(job_id, r'^jobright:[0-9a-f]+$')

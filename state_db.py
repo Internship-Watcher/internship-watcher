@@ -55,6 +55,9 @@ def _decode_health_sources(envelope):
 def _valid_health_source(record):
     if not isinstance(record, dict):
         return False
+    size = record.get("raw_snapshot_size", 0)
+    if type(size) is not int or size < 0:
+        return False
     limit = sys.float_info.max
     # Range comparison also rejects oversized integers without converting them to floats.
     for key in _HEALTH_NUMBER_FIELDS & record.keys():

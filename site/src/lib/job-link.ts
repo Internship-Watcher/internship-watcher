@@ -15,7 +15,7 @@ export function trackerHref(raw: string) {
 // Aggregators sometimes link directly to a public board. Only recognize known
 // paths. The server constructs the API URL itself and never fetches this href.
 export function boardReference(id: string, href: string) {
-  const direct = /^(greenhouse|ashby|lever):([\w-]{1,100}):([\w-]{1,100})$/.exec(id);
+  const direct = /^(?:new_grad:)?(greenhouse|ashby|lever):([\w-]{1,100}):([\w-]{1,100})$/.exec(id);
   if (direct) return { source: direct[1], board: direct[2], job: direct[3] };
   const url = postingUrl(href);
   if (!url) return null;

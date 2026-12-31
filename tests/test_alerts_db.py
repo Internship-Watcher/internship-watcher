@@ -110,6 +110,16 @@ class AlertsDatabaseTests(unittest.TestCase):
         return [all_claims["jobs"][item["job"]]["identity"]
                 for claim in all_claims["claims"] for item in claim["candidates"]]
 
+    def test_new_grad_jobs_cannot_be_claimed_or_used_for_a_batch(self):
+        self.activate()
+        self.conn.execute("update public.alert_settings set next_due_at = now(), cursor_at = now()")
+        self.job("graduate", title="New Grad Software Engineer", source="simplify_new_grad")
+        self.conn.execute("update public.jobs set kind = 'new_grad' where id = 'graduate'")
+        self.job("internship", title="Software Intern")
+        claim = self.claim()
+        self.assertEqual(self.candidates(claim), ["internship"])
+        self.assertIsNone(self.batch(claim["claims"][0], ["graduate"]))
+
     def test_queued_dm_failure_requires_lease_and_counts_attempt_and_delay(self):
         self.channel()
         delivery = self.batch(self.claim()["claims"][0], [])

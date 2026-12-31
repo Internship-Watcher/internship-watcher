@@ -95,3 +95,17 @@ test("tracker links use the same URL check as the feed", () => {
   assert.equal(trackerHref("https://user:pw@example.org/job"), null);
   assert.equal(trackerHref("https://example.org/job?x=1"), "https://example.org/job?x=1");
 });
+
+test("new grad IDs use the supported direct-board description adapters", async (t) => {
+  for (const source of ["greenhouse", "ashby", "lever"]) {
+    const job = source === "greenhouse" ? "123" : uuid;
+    assert.deepEqual(boardReference(`new_grad:${source}:acme:${job}`, "https://example.test/custom"), { source, board: "acme", job });
+  }
+  assert.equal(boardReference("new_grad:workday:acme:123", ""), null);
+  assert.equal(boardReference("new_grad:lever:../other:123", ""), null);
+  const ref = boardReference("new_grad:greenhouse:acme:123", "")!;
+  const fetchMock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ id: 123, content: "<p>The role description.</p>" }));
+  assert.equal(await loadDescription(ref), "The role description.");
+  assert.match(String(fetchMock.mock.calls[0].arguments[0]), /greenhouse\.io\/v1\/boards\/acme\/jobs\/123\?pay_transparency=true$/);
+});

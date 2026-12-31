@@ -1,26 +1,13 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ageLabel, inferCategory, inferLevel, isBothLevels, initials, timeGroup, workMode } from "./classify.ts";
+import { ageLabel, inferCategory, graduateOnly, initials, timeGroup, workMode } from "./classify.ts";
 
-test("inferLevel spots graduate-only titles", () => {
-  assert.equal(inferLevel("PhD Research Intern, Robotics"), "grad");
-  assert.equal(inferLevel("Ph.D. Machine Learning Intern"), "grad");
-  assert.equal(inferLevel("Software Engineer Intern (Master's)"), "grad");
-  assert.equal(inferLevel("MS Intern - Hardware"), "grad");
-  assert.equal(inferLevel("MBA Product Intern"), "grad");
-  assert.equal(inferLevel("Graduate Student Intern"), "grad");
-  assert.equal(inferLevel("Software Engineering Intern"), "bs");
-  assert.equal(inferLevel("Systems Engineering Intern"), "bs");
-  assert.equal(inferLevel("New Graduate Software Engineer"), "bs");
-  assert.equal(inferLevel("Software Engineering Intern (Graduate)"), "grad");
-  assert.equal(inferLevel("Graduate Data Science Internship"), "grad");
-  assert.equal(inferLevel("Undergraduate Research Intern"), "bs");
-  assert.equal(inferLevel("Master Data Management Intern"), "bs");
-});
-
-test("isBothLevels spots titles open to undergraduates and graduates", () => {
-  for (const title of ["Quant Research Intern (BS/MS)", "Bachelor's or Master's Intern", "Undergraduate/Graduate Intern"]) assert.equal(isBothLevels(title), true, title);
-  for (const title of ["Software Intern", "Software Intern (BS)", "MS Intern", "Undergraduate Intern"]) assert.equal(isBothLevels(title), false, title);
+// The pipeline applies the same rule and reads the same list (tests/test_filter_fixes.py).
+const titles = JSON.parse(readFileSync(new URL("./graduate-titles.json", import.meta.url), "utf8"));
+test("graduateOnly spots titles that undergraduates can't apply to", () => {
+  for (const title of titles.graduateOnly) assert.equal(graduateOnly(title), true, title);
+  for (const title of titles.open) assert.equal(graduateOnly(title), false, title);
 });
 
 test("inferCategory prefers the title, then the source column", () => {
