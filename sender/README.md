@@ -22,4 +22,4 @@ To stop delivery immediately, set `sends_enabled` to false in `alert_control`. T
 
 ## Local checks
 
-Run `npm test` from this folder. The tests use fake database, Discord and push services. For a local dry run, use `ALERTS_ENABLED=true npm start`.
+Run `npm test` from this folder. The tests use fake database, Discord and push services. `scripts/db_test.sh` also runs the real sender against a throwaway Postgres, once `npm ci` has run here. For a local dry run, use `ALERTS_ENABLED=true npm start`.
