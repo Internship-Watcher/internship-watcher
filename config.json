@@ -4020,6 +4020,10 @@
     "max_age_days": 3,
     "year": 2027
   },
+  "hackedrico": {
+    "enabled": true,
+    "max_age_days": 14
+  },
   "simplify": {
     "enabled": true,
     "include_categories": [

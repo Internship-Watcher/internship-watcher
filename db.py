@@ -227,7 +227,7 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
 
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
-FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
+FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "hackedrico", "jobright"})
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60

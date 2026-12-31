@@ -92,6 +92,7 @@ def validate_config(cfg):
 
     for name, list_keys in (("simplify", ("terms", "company_keywords", "include_categories")),
                             ("vanshb03", ()),
+                            ("hackedrico", ()),
                             ("jobright", ("repos",))):
         feed = cfg.get(name, {})
         if not isinstance(feed, dict):

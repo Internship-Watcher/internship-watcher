@@ -37,6 +37,8 @@ VANSHB03_URL = (
     "Summer2027-Internships/dev/.github/scripts/listings.json"
 )
 
+HACKEDRICO_URL = "https://raw.githubusercontent.com/HackedRico/2027-cyber-jobs/main/listings.json"
+
 HEADERS = {"User-Agent": "internship-watcher/1.0 (personal job alert script)"}
 TIMEOUT = 20
 
@@ -680,6 +682,71 @@ def fetch_vanshb03(cfg):
                     aged_jobs=aged, posting_links=posting_links)
 
 
+def _hackedrico_row(item):
+    """The row with its job ID and first-added day, or None if its shape is wrong."""
+    if not isinstance(item, dict):
+        return None
+    texts = [item.get(field) for field in ("company", "role", "location", "type", "url", "date_added")]
+    # A closed row has an empty url and may keep the old link in last_url.
+    last_url = item.get("last_url")
+    texts.append("" if last_url is None else last_url)
+    if (any(not isinstance(text, str) or INVALID_DB_TEXT.search(text) for text in texts)
+            or not (item.get("closed") is None or type(item["closed"]) is bool)):
+        return None
+    try:
+        added = datetime.strptime(item["date_added"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        link = clean_text(item["url"] or (last_url if item.get("closed") else ""))
+        job_id = None
+        if urlparse(link).scheme.lower() in ("http", "https"):
+            key = canonical_url(link)
+            # The list has no IDs. The database and site cap an ID at 512 characters.
+            job_id = "hackedrico:" + (key if len(key) <= 500 else hashlib.sha256(key.encode()).hexdigest())
+    except ValueError:
+        return None
+    return item, job_id, added
+
+
+def fetch_hackedrico(cfg):
+    """The internships in HackedRico/2027-cyber-jobs. The list has no season field."""
+    feed = cfg.get("hackedrico", {})
+    url = feed.get("url", HACKEDRICO_URL)
+    items = source_items(url, allow_bad_rows=True)
+    rows = [_hackedrico_row(item) for item in items]
+    valid = [row for row in rows if row is not None]
+    if len(valid) != len(rows):
+        SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
+                              "alert_only": True, "error": "Malformed feed listing"}
+    interns = [row for row in valid if row[0]["type"] == "intern"]
+    if "raw_postings" in SOURCE_HEALTH.get(url, {}):
+        # Count internships only, so a list that stops labelling them shows as empty.
+        SOURCE_HEALTH[url].update(raw_postings=len(interns), empty_grace_hours=5)
+
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=feed.get("max_age_days", 14))
+    present, inactive, excluded, kept = set(), set(), set(), set()
+    out, aged = {}, {}
+    for item, job_id, added in interns:
+        if job_id is None:
+            continue
+        if item.get("closed"):
+            inactive.add(job_id)
+            continue
+        present.add(job_id)
+        (excluded if title_excluded(item["role"], cfg) else kept).add(job_id)
+        (aged if added.date() < cutoff else out)[job_id] = {
+            "id": job_id,
+            "terms": [],
+            "company": item["company"],
+            "title": item["role"],
+            "location": item["location"],
+            "url": item["url"],
+            "date_posted": added.timestamp(),
+        }
+    complete = len(valid) == len(rows)
+    return FeedJobs(list(out.values()), present if complete else None,
+                    inactive - present if complete else None,
+                    title_excluded_ids=excluded - kept, aged_jobs=list(aged.values()))
+
+
 JOBRIGHT_MIN_ROWS_PER_REPO = 20
 
 JOBRIGHT_HEADER = re.compile(r"^\s*\|\s*Company\s*\|\s*Job Title\s*\|")
@@ -908,8 +975,9 @@ def discover(cfg):
         feeds.add("boards")
     link_checks = laptop.get("link_checks", {}) if laptop and link_checks_enabled else {}
     workday_link_feed_jobs = []
+    feed_urls = {"simplify": SIMPLIFY_URL, "vanshb03": VANSHB03_URL, "hackedrico": HACKEDRICO_URL}
     for name, fetcher in (("simplify", fetch_simplify), ("vanshb03", fetch_vanshb03),
-                           ("jobright", fetch_jobright)):
+                           ("hackedrico", fetch_hackedrico), ("jobright", fetch_jobright)):
         if cfg.get(name, {}).get("enabled", name == "simplify"):
             try:
                 before = dict(SOURCE_HEALTH)
@@ -919,7 +987,7 @@ def discover(cfg):
                                               if link["id"] in link_checks]
                 jobs.extend({**j, "feed": name} for j in found)
                 aged.extend({**j, "feed": name} for j in getattr(found, "aged_jobs", ()))
-                urls = ([cfg.get(name, {}).get("url", SIMPLIFY_URL if name == "simplify" else VANSHB03_URL)]
+                urls = ([cfg.get(name, {}).get("url", feed_urls[name])]
                         if name != "jobright" else
                         [f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
                          for repo in cfg.get(name, {}).get("repos", [])])
