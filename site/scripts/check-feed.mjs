@@ -36,7 +36,7 @@ async function roleSnapshot() {
 }
 
 function levelForUrl(url) {
-  return new URL(url).searchParams.get("level") === "grad" ? "grad" : "bs";
+  return new URL(url).searchParams.get("level") === "new" ? "new" : "bs";
 }
 
 async function waitForCommitted({ href, level, pay }) {
@@ -44,7 +44,7 @@ async function waitForCommitted({ href, level, pay }) {
   await page.waitForFunction(({ expectedUrl: expected, level: expectedLevel, pay: expectedPay }) => {
     const controls = document.querySelector(".feed-controls");
     const selected = document.querySelector(".degree-tabs .degree-tab[aria-current='page']");
-    const selectedLevel = selected ? new URL(selected.href).searchParams.get("level") === "grad" ? "grad" : "bs" : null;
+    const selectedLevel = selected ? new URL(selected.href).searchParams.get("level") === "new" ? "new" : "bs" : null;
     const payButton = [...document.querySelectorAll(".feed-controls button")].find((button) => button.textContent?.trim() === "Pay listed");
     const actualUrl = new URL(location.href);
     const params = [...actualUrl.searchParams.entries()].sort(([aKey, aValue], [bKey, bValue]) => aKey.localeCompare(bKey) || aValue.localeCompare(bValue));
@@ -73,22 +73,24 @@ try {
   const controls = page.locator(".feed-controls");
   if (await controls.getAttribute("aria-busy") !== "false") throw new Error("Feed controls did not settle after initial load");
   const initialTabs = page.locator(".degree-tabs .degree-tab");
-  if (await initialTabs.count() !== 3) throw new Error("Expected three degree tabs on the latest feed");
+  if (await initialTabs.count() !== 2) throw new Error("Expected two degree tabs on the latest feed");
   let activeLevel = levelForUrl(page.url());
-  const selectedLevel = await page.locator(".degree-tabs .degree-tab[aria-current='page']").evaluate((anchor) => new URL(anchor.href).searchParams.get("level") === "grad" ? "grad" : "bs");
+  const selectedLevel = await page.locator(".degree-tabs .degree-tab[aria-current='page']").evaluate((anchor) => new URL(anchor.href).searchParams.get("level") === "new" ? "new" : "bs");
   if (selectedLevel !== activeLevel) throw new Error(`Initial URL level (${activeLevel}) does not match selected tab (${selectedLevel})`);
   let previousRoles = await roleSnapshot();
   if (previousRoles.length === 0) throw new Error("Latest feed did not render any job roles");
 
   for (let index = 0; index < 6; index += 1) {
-    activeLevel = activeLevel === "bs" ? "grad" : "bs";
+    activeLevel = activeLevel === "bs" ? "new" : "bs";
     step = `degree ${index + 1}: ${activeLevel}`;
-    const anchor = page.locator(".degree-tabs .degree-tab").nth(activeLevel === "grad" ? 2 : 0);
+    const anchor = page.locator(".degree-tabs .degree-tab").nth(activeLevel === "new" ? 1 : 0);
     const href = new URL(await anchor.getAttribute("href"), page.url()).href;
     const started = performance.now();
     await anchor.click({ timeout });
     await waitForCommitted({ href, level: activeLevel, pay: null });
-    await waitForDistinctRoles(previousRoles);
+    // Until new grad jobs are collected, that tab holds a "coming soon" note and no roles.
+    const soon = activeLevel === "new" && await page.locator("#new-grad-title").count() > 0;
+    if (!soon) await waitForDistinctRoles(previousRoles);
     const roles = await roleSnapshot();
     transitions.push({ control: `degree:${activeLevel}`, latencyMs: Number((performance.now() - started).toFixed(1)), roles: roles.length, url: page.url() });
     previousRoles = roles;
@@ -156,7 +158,20 @@ try {
     await route.fulfill({ json: { ...base, userId: "test-viewer", state: "ready", now: Date.now(),
       filters: { ...base.filters, forYou: true }, rows, hasMore: false, digest: null } });
   });
-  await page.getByRole("link", { name: "For you", exact: true }).first().click({ timeout });
+  // The page loaded signed out, so a signed-in response makes it reload itself, as it does when someone
+  // signs in from another tab. Give that reload the same synthetic account.
+  await page.route(url => url.pathname === "/", async route => {
+    if (!route.request().headers().rsc) return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replaceAll('"userId":null', '"userId":"test-viewer"') });
+  });
+  const forYou = page.getByRole("link", { name: "For you", exact: true }).first();
+  const reloaded = page.waitForResponse(response => Boolean(response.request().headers().rsc) && new URL(response.url()).pathname === "/", { timeout: 10_000 });
+  await forYou.click({ timeout });
+  await reloaded;
+  step = "signed-in shortlist";
+  await page.getByText("Your signed-in account changed").waitFor({ state: "detached", timeout });
+  await forYou.click({ timeout });
   for (const width of [390, 1365]) {
     step = `dismiss and undo at ${width}px`;
     await page.setViewportSize({ width, height: 844 });
