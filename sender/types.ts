@@ -31,6 +31,8 @@ export type Delivery = Prepared & {
   payload: Payload;
   discordUserId: string | null;
   device: Device | null;
+  /** Missing from a database without the retry kind migration. */
+  kind?: Kind;
 };
 export type Outcome = "sent" | "retry" | "unknown" | "failed" | "user_blocked" | "not_in_server" | "channel_gone" | "device_gone";
 export type Detail = { code: string; retryAfterSeconds?: number; openFailed?: boolean };
@@ -39,7 +41,7 @@ export type Result = {
   code: string;
   retryAfterSeconds?: number;
   stop?: boolean;
-  pause?: "token_invalid";
+  pause?: "token_invalid" | "bot_flagged";
 };
 export type Guard = () => Promise<boolean>;
 export type Summary = Partial<Record<Outcome, number>> & {

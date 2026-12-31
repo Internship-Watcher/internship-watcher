@@ -263,6 +263,7 @@ class AlertsDatabaseTests(unittest.TestCase):
         new_worker = uuid4()
         self.rpc("alert_tick_begin", new_worker)
         retry = self.rpc("alert_retries", new_worker, 10)
+        self.assertEqual([item["kind"] for item in retry], ["jobs"])
         self.assertEqual([row["deliveryId"] for row in retry], [delivery])
         self.channel(False)
         self.assertFalse(self.rpc("alert_begin_send", new_worker, delivery))

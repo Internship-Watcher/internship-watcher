@@ -150,3 +150,51 @@ test("push uses a collapsing topic and TTL, rejects redirects and removes expire
     assert.equal(requests, 1);
   }
 });
+
+test("Discord's spam flag stops everything and asks for a pause, whatever the status", async () => {
+  for (const status of [400, 403, 429]) {
+    for (const call of ["open", "send"] as const) {
+      const discord = makeDiscord("private-token", { fetch: async () => Response.json({ code: 20026 }, { status }) });
+      const result = call === "open" ? (await discord.open("123")).result : await discord.send("123", message, "nonce", good);
+      assert.deepEqual([result?.outcome, result?.stop, result?.pause], ["retry", true, "bot_flagged"], call + " " + status);
+    }
+  }
+});
+
+test("new people are opened two seconds apart, and everyone else keeps the normal pace", async () => {
+  let now = 0;
+  const times: number[] = [];
+  const discord = makeDiscord("private-token", { now: () => now, sleep: async ms => { now += ms; },
+    fetch: async () => { times.push(now); return Response.json({ id: "55" }); } });
+  for (const newPerson of [true, true, false, false, true]) await discord.open("123", good, newPerson);
+  assert.deepEqual(times, [0, 2000, 2210, 2420, 4000]);
+});
+
+const role = (fields: object) => ({ identity: "1", title: "Software Intern", company: "Acme", location: null, terms: [], category: null,
+  firstSeen: "", url: "https://jobs.example/1", ...fields });
+
+test("each role in a Discord message links to its posting", () => {
+  const { content } = renderDiscord("jobs", [
+    role({}),
+    role({ title: "Intern [2027] (SWE)", url: "https://jobs.example/a b?x=<y>&z=(1)" }),
+    role({ title: "No link", url: "javascript:alert(1)" }),
+    role({ title: "Missing link", url: "" }),
+    role({ title: "Huge link", url: "https://jobs.example/" + "a".repeat(600) }),
+  ], site, false);
+  const lines = content.split("\n");
+  assert.equal(lines[1], "Acme · [Software Intern](<https://jobs.example/1>)");
+  assert.equal(lines[2], "Acme · [Intern \\[2027\\] \\(SWE\\)](<https://jobs.example/a%20b?x=%3Cy%3E&z=(1)>)");
+  assert.deepEqual(lines.slice(3, 6), ["Acme · No link", "Acme · Missing link", "Acme · Huge link"]);
+  assert.doesNotMatch(content, /javascript/);
+});
+
+test("roles that do not fit in one Discord message are counted, never cut off", () => {
+  const jobs = Array.from({ length: 12 }, (_, i) => role({ identity: String(i), url: "https://jobs.example/" + i + "/" + "a".repeat(300) }));
+  const { content } = renderDiscord("jobs", jobs, site, true);
+  const shown = content.match(/\(<https:\/\/jobs\.example\/\d+\/a{300}>\)/g)?.length ?? 0;
+  assert.ok(content.length <= 2_000 && shown >= 4 && shown < 10, String(shown));
+  assert.match(content, new RegExp("and " + (12 - shown) + " more\n"));
+  // Links as long as almost all of ours still leave room for ten.
+  const usual = renderDiscord("jobs", jobs.map((job, i) => ({ ...job, url: "https://jobs.example/" + i + "/" + "a".repeat(110) })), site, true).content;
+  assert.match(usual, /and 2 more\n/);
+});

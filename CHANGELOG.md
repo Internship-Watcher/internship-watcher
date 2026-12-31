@@ -24,6 +24,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 - Cybersecurity internships from the [HackedRico/2027-cyber-jobs](https://github.com/HackedRico/2027-cyber-jobs) list (new `hackedrico` config block; 14-day window).
 - Technical internships from USAJOBS. Collection runs hourly when the USAJOBS API key and email are configured.
 - Settings offers opt-in Discord DMs and phone alerts for new roles that match your preferences, with a delivery schedule and quiet hours.
+- Each role in a Discord alert links to its posting. Alerts stop completely if Discord flags the bot as spam, new people are messaged slowly (20 a run), and `#alerts` reports when sending stops or breaks. Apply `20270101001200_alert_retry_kind.sql` after `20270101001100_new_grad.sql`, and deploy the alert Worker to get the new warnings.
 - Oracle career boards bring in internships and co-ops from Texas Instruments, Vertiv, Navy Federal, and Nokia. A direct board posting takes precedence over its SimplifyJobs copy when the posting URLs match.
 - 95 more company boards are read directly, most of them companies that posted several tech internships last fall, so their next openings show up sooner. The Federal Reserve, Moog, Highmark Health and CoStar Group are read from Workday.
 - Internships for Winter, Spring and Summer 2028 are now included, and the season filter lists them.

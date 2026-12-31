@@ -371,3 +371,49 @@ test("filters check every copy before choosing one copy per posting", async () =
   await setup(db, async () => new Response()).tick();
   assert.deepEqual(db.ledgers, [["b"]]);
 });
+
+const confirmations = (count: number): Claim[] => Array.from({ length: count }, (_, i) =>
+  ({ ...claim, userId: "new-" + i, kind: "confirm", candidates: [] }));
+
+test("a rush of sign-ups sends 20 confirmations a run and leaves the rest for the next", async () => {
+  const db = new FakeDatabase();
+  db.pending = [...confirmations(45), { ...claim }];
+  let posts = 0;
+  const { tick } = setup(db, async () => { posts++; return new Response(); });
+  const sent = [];
+  for (let run = 0; run < 3; run++) {
+    await tick();
+    sent.push(posts);
+    db.clock += 600_000;
+  }
+  // The first run also delivers the one person waiting for jobs.
+  assert.deepEqual(sent, [21, 41, 46]);
+  assert.equal(db.rows.every(row => row.state === "sent"), true);
+});
+
+test("queued confirmations count toward the limit for new people, and queued job alerts do not", async () => {
+  const run = async (kind: "confirm" | "jobs" | undefined) => {
+    const db = new FakeDatabase();
+    db.pending = [];
+    db.rows = Array.from({ length: 30 }, (_, i) => ({ deliveryId: String(i), target: "discord", nonce: "n" + i, userId: "u" + i, channel: "discord",
+      payload: { content: "x", allowed_mentions: { parse: [] }, flags: 4 }, discordUserId: "123456789", device: null, kind, state: "queued", started: 0, due: 0 }));
+    await setup(db, async () => new Response()).tick();
+    return db.rows.filter(row => row.state === "sent").length;
+  };
+  assert.equal(await run("confirm"), 20);
+  assert.equal(await run(undefined), 20);
+  assert.equal(await run("jobs"), 30);
+});
+
+test("Discord's spam flag turns sending off after one try and keeps the message", async () => {
+  const db = new FakeDatabase();
+  db.pending = confirmations(5);
+  let calls = 0;
+  const { tick } = setup(db, async () => { calls++; return Response.json({ code: 20026 }, { status: 403 }); }, {}, true);
+  await tick();
+  db.clock += 600_000;
+  await tick();
+  assert.equal(calls, 1);
+  assert.equal(db.pauseReason, "bot_flagged");
+  assert.equal(db.rows[0].state, "retry");
+});
