@@ -7,7 +7,7 @@ import { reopenSeen } from "@/lib/listing-status";
 import { publicFeed } from "@/lib/public-feed";
 import { createClient, createViewerClient } from "@/lib/supabase/server";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
-import { readBounded } from "@/lib/analytics-collect";
+import { readBounded } from "@/lib/read-bounded";
 import { lateWatchFrom, lateWatchHits, pageWatchHits } from "@/lib/watch-poll";
 import { roleId } from "@/lib/feed-groups";
 import { identityFilters } from "@/lib/feed-tracking";

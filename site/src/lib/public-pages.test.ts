@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sanitizePath } from "./analytics-collect.ts";
 import { BRAND } from "./brand.ts";
 import { DISCORD_FEEDBACK_URL, ISSUES_URL } from "./contact.ts";
 import { moduleUrl, reactStub, testHooks } from "./test-hooks.ts";
@@ -31,12 +30,6 @@ test("a malformed site address is skipped instead of throwing", () => {
 test("contact constants: the public issues link, and no Discord link yet", () => {
   assert.equal(ISSUES_URL, "https://github.com/Internship-Watcher/internship-watcher/issues/new");
   assert.equal(DISCORD_FEEDBACK_URL, null);
-});
-
-test("page views record the privacy and terms pages by name", () => {
-  assert.equal(sanitizePath("/privacy"), "/privacy");
-  assert.equal(sanitizePath("/terms/"), "/terms");
-  assert.equal(sanitizePath("/phone-alerts"), "/phone-alerts");
 });
 
 test("the not-found page is titled and links back to the job list", () => {

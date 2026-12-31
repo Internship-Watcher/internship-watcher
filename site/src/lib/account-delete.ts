@@ -1,4 +1,4 @@
-import { readBounded } from "./analytics-collect.ts";
+import { readBounded } from "./read-bounded.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 
 const MAX_BODY_BYTES = 1024;

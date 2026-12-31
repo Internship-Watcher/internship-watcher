@@ -2,7 +2,7 @@
 
 The Internship Watcher website: a Next.js app that shows the jobs the pipeline saves in Supabase. People sign in with Discord or Google to track applications.
 
-**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Feed filters and Your companies](#feed-filters-and-your-companies) · [Tracker](#tracker) · [Alerts](#alerts) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Public pages](#public-pages) · [Status page and analytics](#status-page-and-analytics) · [Company icons](#company-icons)
+**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Feed filters and Your companies](#feed-filters-and-your-companies) · [Tracker](#tracker) · [Alerts](#alerts) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Public pages](#public-pages) · [Company icons](#company-icons)
 
 ## Run it locally
 
@@ -26,14 +26,12 @@ To use your own Supabase project instead, apply every migration in `supabase/mig
 | `NEXT_PUBLIC_SUPABASE_URL` | Yes | Public project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes | Public key (`sb_publishable_…`) |
 | `POSTING_INDEX_SOURCE` | On a host | Set to `supabase` to read [pay and sponsorship data](#pay-and-sponsorship-filters) from the database instead of local files |
-| `STATUS_JSON_URL` | No | The alert Worker's `/status.json`, if it isn't at the default address |
-| `ANALYTICS_SALT` | For analytics | Random **private** value that makes visitor IDs anonymous |
-| `SUPABASE_SERVICE_ROLE_KEY` | For analytics and deleting accounts | **Private** Supabase key with full access |
+| `SUPABASE_SERVICE_ROLE_KEY` | For deleting accounts | **Private** Supabase key with full access |
 | `NEXT_PUBLIC_SITE_URL` | No | The site's public address, used in link previews. Without it, Vercel's production address is used, then `localhost` |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | For phone alerts | Public Web Push key, the same as the sender's `VAPID_PUBLIC_KEY` |
 | `DISCORD_APP_PUBLIC_KEY` | For Discord alerts | The Discord app's public key, used to check button clicks |
 
-The two `NEXT_PUBLIC_SUPABASE_` values are safe in a browser, because database rules control what each account can reach. The two analytics values are not. Set them only on the server, never with a `NEXT_PUBLIC_` prefix, and never commit them. Leave both empty to turn analytics off. Git ignores `.env.local`.
+The two `NEXT_PUBLIC_SUPABASE_` values are safe in a browser, because database rules control what each account can reach. `SUPABASE_SERVICE_ROLE_KEY` is not. Set it only on the server, never with a `NEXT_PUBLIC_` prefix, and never commit it. Git ignores `.env.local`.
 
 ## Sign-in
 
@@ -94,7 +92,7 @@ NEXT_PUBLIC_SUPABASE_URL=https://load-check.invalid NEXT_PUBLIC_SUPABASE_ANON_KE
 node scripts/load-check.mjs --people 100
 ```
 
-The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, watched searches, the public generation check, and analytics. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--cdn-misses`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before the public generation route was added.
+The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, watched searches, and the public generation check. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--cdn-misses`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before the public generation route was added.
 
 The default estimate allows 1,000 first-page-equivalent cold starts and 43,200 CDN misses per month. These are planning assumptions. The shared Supabase payload budget is estimated separately at 436 MB per month. It includes 30 daily feed checkpoints, 60 posting snapshots, 4,300 warm deltas, 2,500 distinct cold catch-ups, and 17,280 metadata reads. The model adds the measured private response bytes and prints the cold-start headroom at the measured request costs.
 
@@ -197,21 +195,6 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 ## Public pages
 
 `/privacy`, `/terms` and `/phone-alerts` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder for now. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
-
-## Status page and analytics
-
-**Status page:** `/status` is only for accounts listed in `public.site_owners`, and nothing links to it. It reads the alert Worker's `/status.json`, which anyone with that address can open. Open tabs ask again every minute, and a check over 30 minutes old shows as Unknown. Before relying on it, confirm the address returns a recent `last_check_at` and some `components`.
-
-**Analytics:** `/analytics` is only for accounts listed in `public.site_owners`. To turn it on:
-
-1. Apply the migrations, then have a database administrator add the owners' account IDs to `public.site_owners`.
-2. Set `ANALYTICS_SALT` and `SUPABASE_SERVICE_ROLE_KEY` on the server, for the same Supabase project.
-3. Visit the site, then check that the visit shows on the dashboard. The collector answers 204 even when it saves nothing, so also look for write warnings in the server log.
-4. Check that an account that isn't an owner can't open `/analytics` or `/status`.
-
-The pipeline purges page views older than 13 months in daily batches.
-
-Daily visitors are estimates, not unique people across days. A session ends after 30 minutes without activity, or at midnight UTC. Open jobs are counted without duplicates, while discovery volume counts every source's copy.
 
 ## Company icons
 

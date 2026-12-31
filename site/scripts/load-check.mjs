@@ -41,7 +41,7 @@ const viewer = { id: "00000000-0000-4000-a000-000000000001", email: "reader@exam
 Object.assign(process.env, {
   NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1",
   NEXT_PUBLIC_SUPABASE_URL: project, NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture",
-  POSTING_INDEX_SOURCE: "supabase", SUPABASE_SERVICE_ROLE_KEY: "fixture", ANALYTICS_SALT: "fixture",
+  POSTING_INDEX_SOURCE: "supabase", SUPABASE_SERVICE_ROLE_KEY: "fixture",
 });
 // Disable hosted cache behavior. Shared feed-payload traffic is projected separately below.
 delete process.env.VERCEL;
@@ -83,7 +83,6 @@ const replies = new Map([
     jobs: Object.fromEntries(jobs.slice(0, 8000).map((job, i) => [job.id, signal(i)])) }, simplify: status, vanshb03: status } })],
   ["/rest/v1/user_top_company_overrides", packed(companies.slice(0, 12).map(company => ({ company })))],
   ["/rest/v1/user_jobs", empty],
-  ["/rest/v1/rpc/track_page_view", empty],
 ]);
 const sharedPaths = new Set([...replies.keys()].filter(path => path.includes("head") || path.includes("changes") || path.includes("posting")));
 let download, privateDownload, authCalls;
@@ -219,7 +218,6 @@ await sample("page", routes.page);
 await sample("search", routes.search);
 await sample("watch", routes.watch);
 await sample("watchBroad", routes.watch.replace("top=1&pay=1&", ""));
-await sample("beacon", "/api/collect", { signedIn: false, body: '{"path":"/"}', statuses: [201, 204] });
 if (!values.before) {
   await sample("generation", routes.generation, { signedIn: false });
   const anonymous = await request(routes.generation, { signedIn: false });
@@ -254,7 +252,7 @@ const watches = values.before ? polls : Math.min(polls, people * 30 * integer("c
 const misses = values.before ? 0 : Math.min(polls, integer("cdn-misses"));
 const coldStarts = Math.min(views, integer("cold-starts"));
 const coldExtra = (setup.user + setup.system) / 1000 + Math.max(0, cold.cpu - summary.page.cpu);
-const traffic = { page: views, search: searches, watch: watches, beacon: views, generation: misses };
+const traffic = { page: views, search: searches, watch: watches, generation: misses };
 const sum = key => Object.entries(traffic).reduce((total, [name, count]) => {
   const sample = summary[name]?.[key] ?? 0;
   return total + (name === "watch" ? Math.max(sample, summary.watchBroad[key]) : sample) * count;

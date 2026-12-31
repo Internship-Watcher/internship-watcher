@@ -115,7 +115,7 @@ class CleanupDatabaseTests(unittest.TestCase):
         logs = io.StringIO()
         with redirect_stdout(logs):
             self.assertTrue(cleanup.run_daily(NOW, delete_jobs=True))
-        self.assertIn("Retention deleted 1 jobs and 0 page views", logs.getvalue())
+        self.assertIn("Retention deleted 1 jobs and undid", logs.getvalue())
         self.assertRegex(logs.getvalue(), r"undid [1-9][0-9]* job batches")
         self.assertIn("vanshb03:summer", self.remaining())
         self.assertNotIn("ashby:safe", self.remaining())
@@ -280,19 +280,13 @@ class CleanupDatabaseTests(unittest.TestCase):
         self.assertEqual(cleanup.preview(now), 0)
         self.assertEqual(self.delete_batch(now), 0)
 
-    def test_daily_off_batches_page_view_cutoff_and_lock(self):
+    def test_daily_off_keeps_jobs_and_delete_waits_for_lock(self):
         for n in range(5):
             self.job(f"ashby:{n}", closed=OLD)
-        cutoff = datetime(2025, 12, 15, 9, tzinfo=timezone.utc)
-        with db.connect() as conn:
-            for offset in (-2, -1, 0, 1):
-                conn.execute("insert into public.page_views (at,path,visitor,session) values (%s,'/','v','s')",
-                             (cutoff + timedelta(seconds=offset),))
         self.assertTrue(cleanup.run_daily(NOW, delete_jobs=False, batch_size=1))
         self.assertFalse(cleanup.run_daily(NOW, delete_jobs=True, batch_size=1))
         self.assertEqual(len(self.remaining()), 5)
         with db.connect() as conn:
-            self.assertEqual(conn.execute("select min(at), count(*) from public.page_views").fetchone(), (cutoff, 2))
             conn.execute("lock table public.recommendation_dismissals in row exclusive mode")
             self.assertIsNone(self.delete_batch(NOW, batch_size=1))
         self.assertEqual(self.delete_batch(NOW, batch_size=1), 1)
