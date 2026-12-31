@@ -33,7 +33,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 - Internships for Winter, Spring and Summer 2028 are now included, and the season filter lists them.
 - Limits are sized for August to October volume, about twice winter's, and tested at three times today's jobs. The site's shared copy of the list is stored about a third smaller at that size.
 - New Greenhouse, Lever, and Ashby listings can show pay and sponsorship after the pipeline saves them. The twice-daily full scan covers deferred jobs.
-- Site: a Privacy page linked from the sign-in page, a placeholder Terms page, a footer with Privacy and Report a problem links, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
+- Site: Terms, Privacy and Credits pages linked from the footer, a line at sign-in agreeing to the terms and confirming you're at least 13, a contact email, a Report a problem link, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
