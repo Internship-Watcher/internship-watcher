@@ -17,7 +17,7 @@ The Discord bot lives in a separate repository, [`avyukthNarra/internship-watche
 | Guide | Covers |
 | --- | --- |
 | This file | How the pipeline works, `config.json`, local runs, checks and branches |
-| [`site/README.md`](site/README.md) | Website setup, sign-in, hosting, pay and sponsorship filters, analytics |
+| [`site/README.md`](site/README.md) | Website setup, sign-in, hosting, pay and sponsorship filters |
 | [`laptop/README.md`](laptop/README.md) | The Windows laptop that reads Workday |
 | [`internship-pinger/README.md`](internship-pinger/README.md) | The alert Worker: what it watches, when it alerts, how to deploy it |
 | [`sender/README.md`](sender/README.md) | Discord DM and phone alert setup |
@@ -40,7 +40,7 @@ Each run:
 | `watcher.py` | Reads boards and lists, and applies the filters |
 | `job_feeds.py` | Board addresses and response checks |
 | `job_utils.py` | Job identity, field cleaning and season matching |
-| `cleanup.py` | Daily job and page-view retention |
+| `cleanup.py` | Daily job retention |
 | `publish_shortlinks.py`, `shortlinks.py`, `net_safety.py` | Cached URL updates, bounded short-link lookups, and public-address checks |
 | `db.py`, `state_db.py` | Jobs, closings and saved state in Supabase |
 | `source_health.py` | Source health and the run's exit status |
@@ -107,7 +107,7 @@ Existing listings can close under the rules above when a filter excludes them.
 
 ### Job retention
 
-The pipeline runs retention at most once a day, when cleanup starts between 09:00 and 12:00 UTC (1 to 4 AM Pacific in winter, 2 to 5 AM in summer). If no run reaches cleanup in that window, retention waits for the next night. Retention logs how many jobs have been closed for at least 30 days and deletes page views older than 13 months. With `delete_old_jobs` set to `true` in `config.json` it also deletes eligible closed jobs, up to 1,000 a day. Job deletion is off by default. `python cleanup.py` prints the count without deleting anything.
+The pipeline runs retention at most once a day, when cleanup starts between 09:00 and 12:00 UTC (1 to 4 AM Pacific in winter, 2 to 5 AM in summer). If no run reaches cleanup in that window, retention waits for the next night. Retention logs how many jobs have been closed for at least 30 days. With `delete_old_jobs` set to `true` in `config.json` it also deletes eligible closed jobs, up to 1,000 a day. Job deletion is off by default. `python cleanup.py` prints the count without deleting anything.
 
 Open jobs are never deleted. Closed jobs stay if someone saved, applied to, or was notified about them, or if the candidate filter finds a possible open copy. Recently closed copies can also protect older listings with the same identity. Hidden jobs can be deleted. Hide choices are stored separately and continue to apply after deletion. If a list later adds a new entry for a deleted job, it can appear again until the normal checks close it.
 

@@ -15,8 +15,6 @@ JOB_ATTEMPT_MS = 6_500
 SAVE_LOCK_MS = 3_000
 JOB_BATCH = 500
 MAX_JOBS = 1_000
-PAGE_BATCH = 5_000
-MAX_BATCHES = 4
 MAX_JOB_BATCHES = 6
 
 _PROTECTED = """
@@ -106,12 +104,6 @@ select count(*) from (
     (table pg_temp.retention_feed_after except all table pg_temp.retention_feed_before)
 ) differences
 """
-_DELETE_VIEWS = """
-delete from public.page_views where id in (
-    select id from public.page_views where at < %(now)s - interval '13 months'
-    order by at, id limit %(limit)s for update skip locked
-)
-"""
 
 
 def _connect() -> psycopg.Connection:
@@ -156,16 +148,6 @@ def preview(now: datetime) -> int:
 
 _SKIPPED = (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected,
             psycopg.errors.QueryCanceled, psycopg.errors.ForeignKeyViolation)
-
-
-def _delete_views(conn: psycopg.Connection, now: datetime, limit: int, ms: int) -> int | None:
-    try:
-        with conn.transaction():
-            _limits(conn, ms)
-            return conn.execute(_DELETE_VIEWS, {"now": now, "limit": limit}).rowcount
-    except _SKIPPED as exc:
-        print(f"Retention batch skipped ({type(exc).__name__}).", file=sys.stderr)
-        return None
 
 
 @dataclass(frozen=True)
@@ -261,16 +243,7 @@ def run_daily(now: datetime, *, delete_jobs: bool = False, batch_size: int | Non
                     _print_count(candidates)
                 except psycopg.Error as exc:
                     print(f"Job retention count unavailable ({type(exc).__name__}).", file=sys.stderr)
-            pages = jobs = undone = 0
-            page_limit = min(batch_size or PAGE_BATCH, PAGE_BATCH)
-            for _ in range(MAX_BATCHES):
-                if not (ms := _remaining_ms(deadline)):
-                    break
-                count = _delete_views(conn, now, page_limit, min(750, ms))
-                pages += count or 0
-                if count != page_limit:
-                    break
-
+            jobs = undone = 0
             if delete_jobs and candidates != 0:
                 cap = limit = min(batch_size or JOB_BATCH, JOB_BATCH)
                 offset = 0
@@ -295,7 +268,7 @@ def run_daily(now: datetime, *, delete_jobs: bool = False, batch_size: int | Non
                         if result.selected < limit:
                             break
                         limit = cap
-            print(f"Retention deleted {jobs} jobs and {pages} page views and undid {undone} job batches.")
+            print(f"Retention deleted {jobs} jobs and undid {undone} job batches.")
     except Exception as exc:
         print(f"Daily retention unavailable ({type(exc).__name__}).", file=sys.stderr)
     return claimed

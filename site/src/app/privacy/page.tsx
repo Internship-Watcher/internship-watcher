@@ -9,7 +9,7 @@ export default function Privacy() {
   return <div className="container page doc-page">
     <article className="panel doc">
       <h1>Privacy Policy</h1>
-      <p className="muted">Last updated: December 30, 2026</p>
+      <p className="muted">Last updated: December 31, 2026</p>
       <p>{BRAND} is a list of internships with a tracker for your applications. It is for people 13 and older. You can browse without an account.</p>
 
       <h2>What an account stores</h2>
@@ -36,15 +36,13 @@ export default function Privacy() {
       </ul>
       <p>There are no advertising or third-party tracking cookies.</p>
 
-      <h2>Page views</h2>
-      <p>We count visits ourselves. For each page view we store the time, which page (not the search or filters in its address), the referring site’s host name, country, device type, browser, operating system, a visitor ID and a session ID.</p>
-      <p>The visitor ID is a one-way hash made from a secret, the date, your IP address and your browser’s description, so it changes every day. The page-view records don’t store your IP address or your account. If your browser sends Do Not Track, we don’t record page views.</p>
-      <p>The server also uses your IP address to block floods of requests. It holds it in memory for this and doesn’t save it to the database.</p>
+      <h2>Visits</h2>
+      <p>We don’t count or record page views. The server uses your IP address to block floods of requests. It holds it in memory for this and doesn’t save it to the database.</p>
 
       <h2>Who processes data</h2>
       <ul>
         <li><strong>Supabase</strong> runs the database and sign-in. Your browser connects to it directly when you sign in and when you use your account.</li>
-        <li><strong>Vercel</strong> hosts the site and tells us the country a visit came from.</li>
+        <li><strong>Vercel</strong> hosts the site.</li>
         <li><strong>Google</strong> or <strong>Discord</strong>, whichever you sign in with.</li>
         <li>If you turn alerts on: <strong>Discord</strong> delivers your messages, or your browser’s push service (Apple, Google, Mozilla or Microsoft) delivers them to your phone. <strong>GitHub</strong> runs the program that sends them.</li>
       </ul>
@@ -54,7 +52,6 @@ export default function Privacy() {
       <h2>How long we keep it</h2>
       <ul>
         <li>Account data: until you delete it or your account. <strong>Remove</strong> in the tracker deletes a role with its notes and history. Unsaving a role in the feed takes it out of your tracker, but its status history stays until you delete your account.</li>
-        <li>Page views: deleted after 13 months. They aren’t linked to your account, so deleting your account doesn’t remove them.</li>
       </ul>
 
       <h2>Download or delete your data</h2>

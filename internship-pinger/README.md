@@ -70,7 +70,7 @@ All of this is stored in one Durable Object named `monitor-v1`. Renaming or dele
 
 ## Public status
 
-`GET /status.json` needs no sign-in and feeds the website's status page. It shows each workflow's state, last run, last success and last check, from the latest saved check. It is cached for 60 seconds and never calls GitHub. A check over 30 minutes old shows as unknown.
+`GET /status.json` needs no sign-in. Use it to check a deployment. It shows each workflow's state, last run, last success and last check, from the latest saved check. It is cached for 60 seconds and never calls GitHub. A check over 30 minutes old shows as unknown.
 
 It never includes credentials, links or raw health data. Daily history isn't available yet.
 

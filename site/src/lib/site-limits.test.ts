@@ -140,7 +140,7 @@ test("no request header can name the viewer, and pages use the client that canno
     assert.doesNotMatch(await read(path), /refreshed-viewer|REFRESHED_VIEWER/);
   }
   assert.doesNotMatch(await read("./supabase/server.ts"), /\bheaders\(/);
-  for (const page of ["layout", "page", "login/page", "tracker/page", "settings/page", "status/page", "analytics/page"]) {
+  for (const page of ["layout", "page", "login/page", "tracker/page", "settings/page"]) {
     assert.doesNotMatch(await read(`../app/${page}.tsx`), /\bcreateClient\b/, page);
   }
 });

@@ -1,6 +1,6 @@
 // Server side of a phone whose push address changed while no page was open.
 import { isSameOrigin } from "./account-delete.ts";
-import { readBounded } from "./analytics-collect.ts";
+import { readBounded } from "./read-bounded.ts";
 import { endpointHash, type AlertDb } from "./push.ts";
 
 const MAX_BODY_BYTES = 8192;

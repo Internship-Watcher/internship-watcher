@@ -11,9 +11,9 @@ const feedModule = moduleUrl("export const data = { jobs: [] }; export const pub
 const indexModule = moduleUrl(
   "export const state = { index: null }; export const readFeedIndex = async () => ({ index: state.index, closed: [] });",
 );
-const serverModule = moduleUrl(`export const viewer = { user: null, owner: false };
+const serverModule = moduleUrl(`export const viewer = { user: null };
   export const createClient = async () => ({ auth: { getUser: async () => ({ data: { user: viewer.user } }) },
-    rpc: async name => name === "is_site_owner" ? { data: viewer.owner, error: null } : { data: null, error: { message: "unexpected " + name } } });
+    rpc: async name => ({ data: null, error: { message: "unexpected " + name } }) });
   export const createPageClient = createClient;
   export const createViewerClient = async () => ({ db: await createClient(), user: viewer.user, error: null });`);
 const hooks = testHooks({
@@ -25,12 +25,11 @@ const hooks = testHooks({
   "@/lib/supabase/server": serverModule,
 });
 const { SearchWatch } = await import("../components/feed/search-watch.tsx");
-const { default: Status } = await import("../app/status/page.tsx");
 const { GET } = await import("../app/api/feed/watch/route.ts");
 const { effects } = await import(reactStub) as { effects: (() => unknown)[] };
 const { data: snapshot } = await import(feedModule) as { data: { jobs: unknown[] } };
 const { state } = await import(indexModule) as { state: { index: unknown } };
-const { viewer } = await import(serverModule) as { viewer: { user: object | null; owner: boolean } };
+const { viewer } = await import(serverModule) as { viewer: { user: object | null } };
 hooks.deregister();
 
 const store = new Map<string, string>();
@@ -122,52 +121,6 @@ test("#14 a pay watch drains every late match before moving past the newer index
       assert.equal(new Set(stored().seen).size, total);
       assert.equal(stored().indexAt, now);
     }
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
-test("only a signed-in site owner can open the status page", async () => {
-  const realFetch = globalThis.fetch;
-  let fetched = 0;
-  globalThis.fetch = async () => { fetched++; return Response.json({}); };
-  try {
-    Object.assign(viewer, { user: null, owner: false });
-    await assert.rejects(async () => Status(), /redirect \/login\?next=%2Fstatus/);
-    Object.assign(viewer, { user: { id: "someone" }, owner: false });
-    await assert.rejects(async () => Status(), /not found/);
-    assert.equal(fetched, 0);
-    viewer.owner = true;
-    await Status();
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
-test("#26 an old operational status shows as unknown", async () => {
-  Object.assign(viewer, { user: { id: "owner" }, owner: true });
-  const realFetch = globalThis.fetch;
-  const text = async (node: unknown): Promise<string> => {
-    if (Array.isArray(node)) return (await Promise.all(node.map(text))).join(" ");
-    if (typeof node === "string" || typeof node === "number") return String(node);
-    if (!node || typeof node !== "object") return "";
-    const { type, props } = node as Element;
-    if (typeof type === "function") return type.name === "StatusRefresh" ? "" : text(await type(props));
-    return text(props.children);
-  };
-  const page = async (age: number) => {
-    const at = new Date(Date.now() - age).toISOString();
-    globalThis.fetch = async () => Response.json({ generated_at: at, last_check_at: at, components: [
-      { id: "pipeline", name: "Pipeline", state: "operational", last_run_at: at, last_success_at: at, stale: false, detail: "Last run succeeded" },
-    ] });
-    return text(await Status());
-  };
-  try {
-    assert.match(await page(60_000), /All systems operational/);
-    const old = await page(6 * 3600_000);
-    assert.doesNotMatch(old, /All systems operational|Good things are running|Last run succeeded/);
-    assert.match(old, /Status is being confirmed/);
-    assert.match(old, /Unknown/);
   } finally {
     globalThis.fetch = realFetch;
   }

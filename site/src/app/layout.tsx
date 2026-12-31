@@ -5,13 +5,11 @@ import "@fontsource-variable/jetbrains-mono";
 import { getPageViewer } from "@/lib/supabase/server";
 import { BRAND, PAGE_TITLE, TAGLINE } from "@/lib/brand";
 import { siteUrl } from "@/lib/site-url";
-import { AnalyticsBeacon } from "@/components/analytics-beacon";
 import { Footer } from "@/components/shell/footer";
 import { Header } from "@/components/shell/header";
 import { PushSync } from "@/components/shell/push-sync";
 import "./globals.css";
 import "@/styles/watch.css";
-import "@/styles/ops.css";
 import "@/styles/legal.css";
 
 // Each page's title and description carry over to its Open Graph and Twitter tags.
@@ -28,7 +26,6 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const { viewer } = await getPageViewer();
   return <html lang="en" data-theme={theme}>
     <body>
-      <AnalyticsBeacon />
       {viewer && <PushSync userId={viewer.id} />}
       <Header user={viewer} theme={theme} />
       <main>{children}</main>

@@ -1,4 +1,4 @@
-// Human wording for Discord #alerts. Friendly names live here so the status page
+// Human wording for Discord #alerts. Friendly names live here so `/status.json`
 // can reuse them. Keys are `<repo name>:<workflow file>` (owner left out, so an org
 // move keeps the name), plus `sources` and `config` for non-workflow checks.
 export const ALERT_NAMES = Object.freeze({

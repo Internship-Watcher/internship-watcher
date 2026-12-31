@@ -54,10 +54,6 @@ export type Database = {
       read_posting_signals: { Args: { revision: number }; Returns: Json };
       feed_change_head: { Args: Record<PropertyKey, never>; Returns: Json };
       read_feed_changes: { Args: { since_version: number | null }; Returns: Json };
-      is_site_owner: {
-        Args: Record<PropertyKey, never>;
-        Returns: boolean;
-      };
       remove_tracked_job: {
         Args: { p_viewer_id: string; p_job_id: string; p_updated_at: string };
         Returns: boolean;
