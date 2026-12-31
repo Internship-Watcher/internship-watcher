@@ -12,6 +12,22 @@ export type PostingFilter = "all" | "open" | "closed";
 export type TrackerQuery = { filter: ApplicationStatus | "all"; posting?: PostingFilter; sort: SortKey; ascending: boolean };
 export const defaultQuery: TrackerQuery = { filter: "all", sort: "appliedAt", ascending: false };
 export const pageSize = 100;
+// The company's own boards, as in the feed_jobs view.
+const BOARD_SOURCES = new Set(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
+type Copy = Pick<Database["public"]["Tables"]["jobs"]["Row"], "identity" | "id" | "source" | "url" | "first_seen" | "last_seen" | "closed_at">;
+
+/** The feed's rule for one identity: whether it is closed, and the open copy it would show. */
+function postingState(copies: Copy[]) {
+  const latest = (list: Copy[]) => list.reduce((time, copy) => Math.max(time, Date.parse(copy.last_seen)), -Infinity);
+  const boards = copies.filter(copy => BOARD_SOURCES.has(copy.source));
+  const closedBoards = boards.filter(copy => copy.closed_at !== null);
+  // A closed board wins over aggregate listings, unless an open board copy was seen after it.
+  const closedByBoard = closedBoards.length > 0 && !(latest(boards.filter(copy => copy.closed_at === null)) > latest(closedBoards));
+  const rank = (copy: Copy) => BOARD_SOURCES.has(copy.source) ? 0 : 1;
+  const [preferred] = copies.filter(copy => copy.closed_at === null).sort((a, b) =>
+    rank(a) - rank(b) || Date.parse(a.first_seen) - Date.parse(b.first_seen) || (a.id < b.id ? -1 : 1));
+  return closedByBoard || !preferred ? { closed: true, url: null } : { closed: false, url: preferred.url };
+}
 
 export async function trackerPage(db: DB, userId: string, query: TrackerQuery, offset: number, limit: number) {
   // Posting filters need the identity-wide state before pagination and counting.
@@ -33,25 +49,27 @@ export async function trackerPage(db: DB, userId: string, query: TrackerQuery, o
     if (error) throw error;
     if (count === null) throw new Error("Missing tracker count");
 
-    const open = new Set<string>();
-    const identities = data.filter(row => row.jobs.closed_at !== null).map(row => row.jobs.identity);
-    for (const filter of identityFilters(identities)) {
+    const copies = new Map<string, Copy[]>();
+    for (const filter of identityFilters(data.map(row => row.jobs.identity))) {
       let start = 0;
       for (;;) {
-        const { data: copies, error: copiesError } = await db.from("jobs").select("identity")
-          .filter("identity", "in", `(${filter})`).is("closed_at", null)
+        const { data: page, error: copiesError } = await db.from("jobs")
+          .select("identity,id,source,url,first_seen,last_seen,closed_at")
+          .filter("identity", "in", `(${filter})`)
           .order("id").range(start, start + batchSize - 1);
         if (copiesError) throw copiesError;
-        for (const copy of copies) open.add(copy.identity);
-        if (copies.length < batchSize) break;
-        start += copies.length;
+        for (const copy of page) copies.set(copy.identity, [...copies.get(copy.identity) ?? [], copy]);
+        if (page.length < batchSize) break;
+        start += page.length;
       }
     }
     for (const row of data) {
-      const postingClosed = row.jobs.closed_at !== null && !open.has(row.jobs.identity);
+      const known = copies.get(row.jobs.identity);
+      const state = known ? postingState(known) : null;
+      const postingClosed = state ? state.closed : row.jobs.closed_at !== null;
       if (filtered && postingClosed !== (query.posting === "closed")) continue;
       if (!filtered || (total >= offset && total < offset + limit)) {
-        rows.push({ company: row.jobs.company, title: row.jobs.title, url: row.jobs.url,
+        rows.push({ company: row.jobs.company, title: row.jobs.title, url: state?.url ?? row.jobs.url,
           postingClosed, jobId: row.job_id, status: row.status, updatedAt: row.updated_at,
           appliedAt: row.applied_at, followUpOn: row.follow_up_on, notes: row.notes });
       }

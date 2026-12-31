@@ -5,8 +5,7 @@ import { formatNotification, quietBoardBatch } from "./alert-text.js";
 
 export const MINUTE = 60_000;
 export const TICK_MS = 10 * MINUTE;
-// Workers Free allows 50 subrequests per tick; GitHub checks use 25 to 31 of them.
-const MAX_DELIVERIES = 14;
+export const MAX_DELIVERIES = 14;
 const HOUR = 60 * MINUTE;
 const RETENTION = 7 * 24 * HOUR;
 
@@ -36,7 +35,12 @@ export function reconcile(state, observations, checked, now) {
         firstSeen: now, confirmed: false, healthySince: null, lastSent: null,
         sequence: 0, outbox: [], historical: !!p.historical, historicalAt: p.historicalAt };
     }
-    if (p.resolved && incident.confirmed) continue;
+    if (p.historicalAt != null) incident.historicalAt = p.historicalAt;
+    if (p.attemptRecovered) incident.attemptRecovered = true;
+    if (p.resolved && incident.confirmed) {
+      incident.outbox = incident.outbox.filter((entry) => entry.kind !== "Reminder");
+      continue;
+    }
     if (p.reference != null) incident.reference = p.reference;
     if (p.checkedIntermittently) incident.checkedIntermittently = true;
     if (p.quietBoard) incident.quietBoard = p.quietBoard;
@@ -44,9 +48,13 @@ export function reconcile(state, observations, checked, now) {
     // Structured wording for Discord; absent on incidents persisted before it existed.
     incident.name = p.name; incident.reason = p.reason; incident.link = p.link;
     incident.healthySince = null;
-    if (!incident.confirmed && now - incident.firstSeen >= TICK_MS) {
-      incident.confirmed = true;
-      enqueue(incident, p.key, "Alert", now);
+    if (!incident.confirmed) {
+      if (p.confirmAfterTicks) incident.observedTicks = (incident.observedTicks ?? 0) + 1;
+      if (now - incident.firstSeen >= TICK_MS &&
+          (!p.confirmAfterTicks || incident.observedTicks >= p.confirmAfterTicks)) {
+        incident.confirmed = true;
+        enqueue(incident, p.key, "Alert", now);
+      }
     }
   }
   for (const [key, incident] of Object.entries(state.incidents)) {
@@ -57,8 +65,13 @@ export function reconcile(state, observations, checked, now) {
     const p = active.get(key);
     // Existing drop incidents retain their stored scope, but clearing them requires
     // a positive count and a valid baseline; zero or unknown is not recovery.
-    const scope = key === "data/open-jobs-drop" ? "data/open-jobs-drop" : incident.scope;
-    const healthy = checked.has(scope) && (!p || (p.resolved && incident.confirmed));
+    // Freshness incidents from older Workers used the full history's scope.
+    const freshness = /^[^/]+\/[^/:]+:[^/]+\/(?:freshness|success-timestamp)$/.test(key);
+    let scope = incident.scope;
+    if (key === "data/open-jobs-drop") scope = key;
+    if (freshness) scope = key.slice(0, key.lastIndexOf("/")) + "/freshness";
+    const healthy = (p?.historical && p.resolved && incident.confirmed) ||
+      (checked.has(scope) && (!p || (p.resolved && incident.confirmed)));
     if (healthy) {
       if (!incident.confirmed) { delete state.incidents[key]; continue; }
       incident.healthySince ??= now;
@@ -72,7 +85,7 @@ export function reconcile(state, observations, checked, now) {
       incident.healthySince = null;
     }
     if (incident.closedAt == null && incident.confirmed && !healthy &&
-        (p || !incident.checkedIntermittently) &&
+        (p || (!incident.checkedIntermittently && !freshness)) &&
         !incident.outbox.length && incident.lastSent != null && now - incident.lastSent >= HOUR) {
       enqueue(incident, key, "Reminder", now);
     }
@@ -107,9 +120,10 @@ function enqueue(incident, key, kind, now) {
   incident.outbox.push(entry);
 }
 
-export async function deliverPending(state, env, now, save) {
+export async function deliverPending(state, env, now, save, send, available = MAX_DELIVERIES) {
   let ok = true;
   let attempted = 0;
+  const limit = Math.min(MAX_DELIVERIES, available);
   // Slots are limited, so new alerts and all-clears go before reminders, and each kind
   // goes oldest first. Otherwise a long outage's reminders could hold back a new alert.
   const incidents = Object.values(state.incidents).filter(({ outbox }) => outbox.length).sort((a, b) =>
@@ -124,7 +138,7 @@ export async function deliverPending(state, env, now, save) {
         outbox[0]?.quietBoard && outbox[0].kind === first.kind && !deferred.has(outbox[0].id)) : [];
       const recipients = batch.length > 10 ? batch : [incident];
       // Bound work per cron invocation. Remaining events stay durable, not lost.
-      if (attempted >= MAX_DELIVERIES) return false;
+      if (attempted >= limit) return false;
       attempted++;
       const notification = recipients.length > 1 ? quietBoardBatch(recipients.map(({ outbox }) => outbox[0])) : first;
       // The event id stays in durable state for dedupe; readers only need the alert itself.
@@ -132,11 +146,11 @@ export async function deliverPending(state, env, now, save) {
       let delivered = false;
       if (env.DISCORD_WEBHOOK_URL) {
         try {
-          const response = await fetch(env.DISCORD_WEBHOOK_URL, {
+          const response = await send(env.DISCORD_WEBHOOK_URL, {
             method: "POST", headers: { "Content-Type": "application/json" },
             // flags 4 = SUPPRESS_EMBEDS: links stay clickable without large GitHub preview cards.
             body: JSON.stringify({ content, flags: 4, allowed_mentions: { parse: [] } }),
-            signal: AbortSignal.timeout(20_000),
+            signal: AbortSignal.timeout(20_000), redirect: "manual",
           });
           delivered = response.ok;
           if (!delivered) console.log("alert delivery failed (HTTP)", response.status);

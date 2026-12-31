@@ -1783,12 +1783,20 @@
       "top": false
     },
     {
+      "name": "Adobe",
+      "ats": "workday",
+      "tenant": "adobe",
+      "site": "external_experienced",
+      "host": "wd5",
+      "max_pages": 3
+    },
+    {
       "name": "Hewlett Packard Enterprise",
       "ats": "workday",
       "tenant": "hpe",
       "site": "jobsathpe",
       "host": "wd5",
-      "max_pages": 10
+      "max_pages": 12
     },
     {
       "name": "KLA",
@@ -1850,7 +1858,7 @@
       "tenant": "analogdevices",
       "site": "External",
       "host": "wd1",
-      "max_pages": 5
+      "max_pages": 7
     },
     {
       "name": "HP Inc.",

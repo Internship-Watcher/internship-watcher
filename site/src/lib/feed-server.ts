@@ -8,6 +8,7 @@ import { selectFeed } from "./feed-selection";
 import { pageRoles, pageWindow, type Cursor, type RolePageRequest } from "./feed-pagination";
 import { fetchTracking } from "./feed-tracking";
 import { readFeedIndex } from "./posting-index";
+import { reopenSeen } from "./listing-status";
 import { publicFeed, publicFeedLoadedAt } from "./public-feed";
 import { companyKey } from "./listing-text";
 import { roleRow } from "./feed-row";
@@ -22,9 +23,10 @@ export async function userCompanies(db: DB, userId: string) {
 // Public data is shared. Personal lists, filters, tracker state and counts live only for this request.
 export async function latestPage(db: DB, filters: FeedFilters, userId: string | null, now: number,
   lastVisit: number | null, after?: Cursor | RolePageRequest) {
-  const [snapshot, { index, closed }, personal] = await Promise.all([
+  const [snapshot, status, personal] = await Promise.all([
     publicFeed(), readFeedIndex(now), userId ? userCompanies(db, userId) : null,
   ]);
+  const { index, closed } = reopenSeen(status, snapshot.jobs);
   const topCompanies = personal ?? snapshot.companies;
   const context = { now, topCompanies, closed, listings: index?.jobs, lastVisit };
   const { jobs, counts, companyCounts, digest } = selectFeed(snapshot.jobs, filters, context);
@@ -53,9 +55,10 @@ export async function feedPage(db: DB, filters: FeedFilters, userId: string | nu
     counts: { bs: null, grad: null, newSince: null }, digest: null, coverage: null, topOnly: false, updatedAt: null as number | null,
   };
   if (!userId) return { ...empty, state: "signed-out" as const };
-  const [topCompanies, { index, closed }, profile, dismissed] = await Promise.all([
-    userCompanies(db, userId), readFeedIndex(now), loadProfile(db, userId, []), loadDismissals(db, userId),
+  const [topCompanies, status, snapshot, profile, dismissed] = await Promise.all([
+    userCompanies(db, userId), readFeedIndex(now), publicFeed(), loadProfile(db, userId, []), loadDismissals(db, userId),
   ]);
+  const { index, closed } = reopenSeen(status, snapshot.jobs);
   if (dismissed) profile.dismissed = dismissed;
   profile.topCompanies = topCompanies;
   if (!hasPreferences(profile)) return { ...empty, state: "setup" as const };

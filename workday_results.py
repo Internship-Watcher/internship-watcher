@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import unquote, urlsplit
 
+from job_feeds import INVALID_DB_TEXT
 from compressed_json import compress_json, decompress_json, require_storable_text
 
 MAX_RESULTS_BYTES = 5 * 1024 * 1024
@@ -49,6 +50,28 @@ def parse_fetched_at(value):
         raise ValueError('Invalid timestamp') from None
 
 
+def valid_job(job, board):
+    """Quarantine malformed listing data, but fail closed on URL or ID mismatches."""
+    if not isinstance(job, dict) or any(isinstance(value, str) and INVALID_DB_TEXT.search(value)
+                                       for value in job.values()):
+        return False
+    job_id, link = job.get('id'), job.get('url')
+    if isinstance(link, str):
+        if not re.fullmatch(r'https://[A-Za-z0-9.-]+/[^\s?#]+', link):
+            raise ValueError('Invalid job URL or ID')
+        tenant, site, host = board.split('/')
+        url = urlsplit(link)
+        if (url.netloc != f'{tenant}.{host}.myworkdayjobs.com' or not url.path.startswith(f'/{site}/job/')
+                or isinstance(job_id, str) and job_id != f'workday:{board}:{url.path[len(site) + 1:]}'):
+            raise ValueError('Invalid job URL or ID')
+    return (
+        set(job) == {'id', 'title', 'location', 'url', 'posted_date'}
+        and isinstance(job_id, str) and isinstance(link, str)
+        and all(isinstance(job[k], str) and len(job[k]) <= MAX_FIELD_CHARS for k in ('title', 'location'))
+        and (job['posted_date'] is None or isinstance(job['posted_date'], str))
+    )
+
+
 def validate_results(data, boards):
     required = {'schema', 'fetched_at', 'boards'}
     if (not isinstance(data, dict) or not required <= set(data)
@@ -88,16 +111,12 @@ def validate_results(data, boards):
             detail_path(board, job_id)
             if status not in ('removed', 'live', 'unknown'):
                 raise ValueError('Invalid check status')
-        tenant, site, host = board.split('/')
-        for job in result['jobs']:
-            if not isinstance(job, dict) or set(job) != {'id', 'title', 'location', 'url', 'posted_date'} or any(not isinstance(job[k], str) for k in ('id', 'title', 'location', 'url')) or not (job['posted_date'] is None or isinstance(job['posted_date'], str)):
-                raise ValueError('Invalid job')
-            if (len(job['title']) > MAX_FIELD_CHARS or len(job['location']) > MAX_FIELD_CHARS
-                    or not re.fullmatch(r'https://[A-Za-z0-9.-]+/[^\s?#]+', job['url'])):
-                raise ValueError('Invalid job')
-            url = urlsplit(job['url'])
-            if (url.scheme != 'https' or url.netloc != f'{tenant}.{host}.myworkdayjobs.com' or not url.path.startswith(f'/{site}/job/') or url.fragment or url.query or job['id'] != f'workday:{board}:{url.path[len(site) + 1:]}'):
-                raise ValueError('Invalid job URL or ID')
+        jobs = [job for job in result['jobs'] if valid_job(job, board)]
+        if len(jobs) != len(result['jobs']):
+            result['jobs'] = jobs
+            result['truncated'] = True
+            # A skipped listing may be the same job a probe reported missing.
+            result.pop('checks', None)
     return timestamp
 
 
@@ -158,11 +177,11 @@ def write_results_db(url, data):
         raise ValueError('Results not saved: a newer scan is stored, or this clock is over 5 minutes ahead')
 
 
-def read_check_candidates_db(url, boards, seen_ids, cursor=''):
+def read_check_candidates_db(url, boards, seen_ids, cursor='', removed_ids=()):
     """Read a bounded circular slice of open IDs, excluding this scan's listings.
 
-    The local cursor rotates across *all* eligible boards, so live/unknown jobs
-    do not permanently starve IDs later in the sort order.
+    Return every eligible pending removal before a bounded slice of the normal
+    rotation, so the caller can tell which removals are still candidates.
     """
     if not boards:
         return []
@@ -170,23 +189,27 @@ def read_check_candidates_db(url, boards, seen_ids, cursor=''):
         rows = conn.execute(
             """select board, id from public.workday_check_candidates
                where board = any(%s::text[]) and not (id = any(%s::text[]))
-               order by (id <= %s), id limit %s""",
-            (list(boards), list(seen_ids), cursor, MAX_DETAIL_CHECKS),
+               order by (id = any(%s::text[])) desc, (id <= %s), id limit %s""",
+            (list(boards), list(seen_ids), list(removed_ids), cursor, MAX_DETAIL_CHECKS + len(removed_ids)),
         ).fetchall()
     return rows
 
 
-def read_jobright_check_candidates_db(url, checked):
+def read_jobright_check_candidates_db(url, checked, removed_ids=()):
     from psycopg import Error
 
     try:
         with _connect(url) as conn:
+            retries = conn.execute(
+                """select id from public.jobright_check_candidates where id = any(%s::text[])""",
+                (list(removed_ids),),
+            ).fetchall() if removed_ids else []
             rows = conn.execute(
                 """select id from public.jobright_check_candidates
                    where not (id = any(%s::text[])) limit %s""",
-                (checked, MAX_JOBRIGHT_CHECKS),
+                ([*checked, *removed_ids], MAX_JOBRIGHT_CHECKS),
             ).fetchall()
     except Error as exc:
         print(f'Jobright detail checks unknown: {type(exc).__name__}')
         return None
-    return [job_id for (job_id,) in rows]
+    return [job_id for (job_id,) in retries + rows]

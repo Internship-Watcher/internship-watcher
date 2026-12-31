@@ -45,7 +45,7 @@ class WorkdayPageCapTests(unittest.TestCase):
                 else:
                     data = None
                 open_ids = {past_cap}
-                def upsert(jobs, now, *, conn):
+                def upsert(jobs, now, *, conn, workday_checked_at=None):
                     open_ids.update(job['id'] for job in jobs)
                     return set()
                 def close(sources, seen, now, **kwargs):

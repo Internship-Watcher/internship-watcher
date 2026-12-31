@@ -77,26 +77,45 @@ test("apply and remove target the old saved record and reject stale writes", asy
   }
 });
 
-test("new saves and applications get the tracker row's stored ID, version, and status", async () => {
+test("new saves and applications bind the write to the viewer and return the stored tracker row", async () => {
   for (const status of ["saved", "applied"] as const) {
     const record = { job_id: saved.job_id, updated_at: saved.updated_at, status: status === "saved" ? "applied" : "saved" };
     const { db, requests, options } = mockDatabase(record);
     const { data, error } = await writeTracking(db, "viewer", "direct:123", false, status);
     assert.equal(error, null);
     assert.deepEqual(data, record);
-    assert.equal(requests[0].pathname, "/rest/v1/rpc/save_job");
+    assert.equal(requests[0].pathname, "/rest/v1/rpc/save_job_for_viewer");
     assert.equal(requests[0].searchParams.get("select"), "job_id,updated_at,status");
     assert.equal(options[0].method, "POST");
-    assert.deepEqual(JSON.parse(String(options[0].body)), { p_job_id: "direct:123", p_status: status });
+    assert.deepEqual(JSON.parse(String(options[0].body)), {
+      p_job_id: "direct:123", p_status: status, p_viewer_id: "viewer",
+    });
   }
 });
 
 test("a rejected tracker RPC is surfaced to the caller", async () => {
   const { db, requests } = mockDatabase([], 403);
   const { data, error } = await writeTracking(db, "viewer", "direct:123", false, "saved");
-  assert.equal(requests[0].pathname, "/rest/v1/rpc/save_job");
+  assert.equal(requests[0].pathname, "/rest/v1/rpc/save_job_for_viewer");
   assert.equal(data, null);
   assert.equal(error?.message, "test failure");
+});
+
+test("an unmigrated database cannot fall back to an account-blind save", async () => {
+  const requests: string[] = [];
+  const db = createClient<Database>("https://example.test", "placeholder", {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async (input) => {
+      const path = new URL(String(input)).pathname;
+      requests.push(path);
+      if (path.endsWith("/save_job")) return Response.json(saved);
+      return Response.json({ code: "PGRST202", message: "Function missing" }, { status: 404 });
+    } },
+  });
+  const { data, error } = await writeTracking(db, "viewer", "direct:123", false, "saved");
+  assert.equal(data, null);
+  assert.equal(error?.code, "PGRST202");
+  assert.deepEqual(requests, ["/rest/v1/rpc/save_job_for_viewer"]);
 });
 
 // A minimal in-memory PostgREST: applies eq./is. filters to one table, so a test can

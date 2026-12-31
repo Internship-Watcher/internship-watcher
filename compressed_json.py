@@ -4,14 +4,12 @@ import base64
 import json
 import zlib
 
+from job_feeds import INVALID_DB_TEXT
+
 
 def storable_text(text):
     """Whether PostgreSQL can store this text: no NUL and no unpaired surrogate."""
-    try:
-        text.encode('utf-8')
-    except UnicodeEncodeError:
-        return False
-    return '\x00' not in text
+    return not INVALID_DB_TEXT.search(text)
 
 
 def require_storable_text(value):

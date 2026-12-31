@@ -1,5 +1,6 @@
 """Public board endpoints and feed-shape validation shared by scans and checks."""
 
+import re
 from urllib.parse import quote
 
 BOARD_APIS = {
@@ -42,7 +43,7 @@ def board_url(ats, board):
     return BOARD_APIS[ats]["url"].format(board=board)
 
 
-def feed_items(data, key=None):
+def feed_items(data, key=None, *, allow_bad_rows=False):
     """Return job records, or None for a malformed feed; an empty list is valid."""
     if key is not None:
         if not isinstance(data, dict):
@@ -50,6 +51,22 @@ def feed_items(data, key=None):
         data = data.get(key)
     if not isinstance(data, list):
         return None
-    if not all(isinstance(job, dict) and job.get("id") is not None for job in data):
+    if not allow_bad_rows and not all(isinstance(job, dict) and job.get("id") is not None for job in data):
         return None
     return data
+
+
+INVALID_DB_TEXT = re.compile(r"[\x00\ud800-\udfff]")
+
+
+def valid_posting_id(value):
+    return type(value) is int or (isinstance(value, str) and bool(value.strip())
+                                  and not INVALID_DB_TEXT.search(value))
+
+
+def board_text(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str) or INVALID_DB_TEXT.search(value):
+        raise ValueError("Invalid board text")
+    return value

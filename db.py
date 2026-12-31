@@ -43,12 +43,32 @@ def sync_default_top_companies(cfg):
             )
 
 
-def upsert_jobs(jobs, now, *, conn=None):
+def load_known_job_ids(ids):
+    """Check existing IDs, including closed rows, in one indexed lookup."""
+    if not ids:
+        return set()
+    with connect() as conn:
+        return {job_id for job_id, in conn.execute(
+            "select id from public.jobs where id = any(%s::text[])", (sorted(ids),))}
+
+
+def _ensure_board_checkpoints(conn, keys):
+    conn.execute("""insert into public.state_docs (name, kind, value)
+                    select name, 'value', '{}'::jsonb
+                    from unnest(%s::text[]) as names(name) order by name
+                    on conflict do nothing""", (keys,))
+
+
+def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
     """Upsert in batches and return new IDs. The caller owns a supplied connection."""
     now = _timestamp(now)
     rows_by_id = {}
+    workday_returns = {}
     for job in jobs:
         job_id = job["id"]
+        if job_id.startswith("workday:"):
+            key = "missing-board:" + ":".join(job_id.split(":", 2)[:2])
+            workday_returns.setdefault(key, []).append(job_id)
         # Configured boards and aggregate feeds can overlap; the last copy is authoritative.
         rows_by_id[job_id] = (
             job_id,
@@ -84,9 +104,11 @@ def upsert_jobs(jobs, now, *, conn=None):
           terms = excluded.terms,
           source = excluded.source,
           category = excluded.category,
-          last_seen = excluded.last_seen,
+          last_seen = greatest(public.jobs.last_seen, excluded.last_seen),
           closed_at = null
-        where public.jobs.identity is distinct from excluded.identity
+        where (public.jobs.closed_at is null or public.jobs.closed_at <=
+               coalesce(case when excluded.source = 'workday' then %s::timestamptz end, excluded.last_seen))
+          and (public.jobs.identity is distinct from excluded.identity
            or public.jobs.company is distinct from excluded.company
            or public.jobs.title is distinct from excluded.title
            or public.jobs.location is distinct from excluded.location
@@ -95,28 +117,57 @@ def upsert_jobs(jobs, now, *, conn=None):
            or public.jobs.source is distinct from excluded.source
            or public.jobs.category is distinct from excluded.category
            or public.jobs.closed_at is not null
-           or public.jobs.last_seen <= excluded.last_seen - interval '1 hour'
+           or public.jobs.last_seen <= excluded.last_seen - interval '1 hour')
         returning id, (xmax = 0) as inserted
     ) select id from written where inserted""")
     inserted_ids = set()
     with (connect() if conn is None else nullcontext(conn)) as conn:
+        if workday_returns:
+            # Lock checkpoints before jobs, in the same order as close_missing_jobs.
+            keys = sorted(workday_returns)
+            _ensure_board_checkpoints(conn, keys)
+            conn.execute("""select name from public.state_docs where name = any(%s::text[])
+                            order by name for update""", (keys,))
+            # An unchanged listing may not write last_seen inside the hourly window.
+            observed = _timestamp(workday_checked_at) if workday_checked_at is not None else now
+            conn.execute("""update public.state_docs as state
+                            set value = jsonb_set(state.value, '{missing}', (state.value->'missing') - returning_jobs.ids),
+                                updated_at = now()
+                            from jsonb_to_recordset(%s::jsonb) as returning_jobs(name text, ids text[])
+                            where state.name = returning_jobs.name
+                              and state.value->'missing' ?| returning_jobs.ids
+                              and (state.value->>'checked_at')::double precision <
+                                  case when state.value->>'laptop' = 'true'
+                                       then %s::double precision else %s::double precision end""",
+                         (Jsonb([{"name": key, "ids": ids} for key, ids in workday_returns.items()]),
+                          observed.timestamp(), now.timestamp()))
         for start in range(0, len(rows), batch_size):
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
             query = statement.format(values=values_sql)
             params = [value for row in batch for value in row]
+            params.append(_timestamp(workday_checked_at))
             returned = conn.execute(query, params).fetchall()
             inserted_ids.update(job_id for (job_id,) in returned)
     return inserted_ids
 
 
+def _refresh_live_jobs(conn, source, ids, checked_at):
+    if not ids:
+        return
+    return conn.execute("""update public.jobs set last_seen = %s
+                            where source = %s and id = any(%s::text[])
+                              and closed_at is null and last_seen < %s
+                            returning id""", (checked_at, source, sorted(ids), checked_at))
+
+
 def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=None,
-                       workday_present_ids=()):
-    """Close jobs absent from complete board scans for at least 24 hours."""
+                       workday_present_ids=(), workday_live_ids=(), empty_board_sources=(), live_eligible_ids=None):
+    """Apply board observations, with a longer grace period for entirely empty boards."""
     complete = set(board_sources_ok)
     # Capped listings and live probes are evidence of presence only.
     workday_present = {}
-    for job_id in workday_present_ids:
+    for job_id in set(workday_present_ids).union(workday_live_ids):
         source = job_id.split(":", 2)[:2]
         workday_present.setdefault(":".join(source), set()).add(job_id)
     sources = sorted(complete | workday_present.keys())
@@ -131,19 +182,22 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
     keys = [f"missing-board:{source}" for source in sources]
     with connect() as conn:
         # Both insertion and locking follow the same order in every scan.
-        conn.execute("""insert into public.state_docs (name, kind, value)
-                        select name, 'value', '{}'::jsonb
-                        from unnest(%s::text[]) as names(name) order by name
-                        on conflict do nothing""", (keys,))
+        _ensure_board_checkpoints(conn, keys)
         states = dict(conn.execute(
             """select name, value from public.state_docs
                where name = any(%s::text[]) order by name for update""", (keys,)))
+        if workday_live_ids and workday_checked_at is not None:
+            refresh = set(workday_live_ids)
+            if live_eligible_ids is not None:
+                refresh.intersection_update(live_eligible_ids)
+            _refresh_live_jobs(conn, "workday", refresh, _timestamp(workday_checked_at))
         current = [source for source in sources
                    if states[f"missing-board:{source}"].get("checked_at", 0) < stamps[source]]
         previous = {source: {} for source in current if source in complete}
         if previous:
             # Match exact ID prefixes by equality, even for board names containing a colon.
             confirmed = [(source, job_id) for source in previous
+                         if source not in empty_board_sources  # their open rows start the longer timer
                          for job_id in workday_present.get(source, ())]
             for source, job_id, last_seen in conn.execute(
                 """with boards as materialized (
@@ -177,11 +231,21 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
             stamp = stamps[source]
             laptop = source in laptop_sources
             # Legacy checkpoints used the runner clock and cannot establish laptop absence.
-            prior = states[key].get("missing", {}) if states[key].get("laptop", False) == laptop else {}
+            prior_state = states[key] if states[key].get("laptop", False) == laptop else {}
+            prior = prior_state.get("missing", {})
+            empty_since = prior_state.get("empty_since")
             confirmed_present = workday_present.get(source, set())
             if source in complete:
+                if source in empty_board_sources and previous[source]:
+                    if empty_since is None:
+                        empty_since = stamp
+                else:
+                    empty_since = None
+                can_close = empty_since is None or stamp - empty_since >= EMPTY_BOARD_GRACE_SECONDS
                 pending = {}
                 for job_id, last_seen in previous[source].items():
+                    if job_id in confirmed_present:
+                        continue
                     if laptop:
                         # Keep the runner sighting with this timer so capped scans of other
                         # IDs cannot hide an upsert that committed before a checkpoint failed.
@@ -189,7 +253,7 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
                         sighting = last_seen.timestamp()
                         if not isinstance(absence, dict) or absence.get("last_seen") != sighting:
                             absence = {"since": stamp, "last_seen": sighting}
-                        if stamp - absence["since"] >= MISSING_GRACE_SECONDS:
+                        if can_close and stamp - absence["since"] >= MISSING_GRACE_SECONDS:
                             close_laptop[job_id] = last_seen
                         else:
                             pending[job_id] = absence
@@ -197,13 +261,15 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
                     since = prior.get(job_id, stamp)
                     if last_seen.timestamp() > since:
                         since = stamp
-                    if stamp - since >= MISSING_GRACE_SECONDS:
+                    if can_close and stamp - since >= MISSING_GRACE_SECONDS:
                         close.add(job_id)
                     else:
                         pending[job_id] = since
             else:
                 pending = {job_id: since for job_id, since in prior.items() if job_id not in confirmed_present}
             value = {"checked_at": stamp, "missing": pending}
+            if empty_since is not None:
+                value["empty_since"] = empty_since
             if laptop:
                 value["laptop"] = True
             updates.append({"name": key, "value": value})
@@ -216,7 +282,7 @@ def close_missing_jobs(board_sources_ok, seen_ids, now, *, workday_checked_at=No
                             from unnest(%s::text[], %s::timestamptz[]) as sightings(id, last_seen)
                             where job.id = sightings.id and job.closed_at is null
                               and job.last_seen = sightings.last_seen""",
-                         (now, list(close_laptop), list(close_laptop.values())))
+                         (_timestamp(workday_checked_at), list(close_laptop), list(close_laptop.values())))
         if updates:
             conn.execute("""update public.state_docs as state
                             set value = changes.value, updated_at = now()
@@ -238,7 +304,7 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
             """update public.jobs set closed_at = %s
                where id = any(%s::text[]) and id like 'workday:%%'
                  and closed_at is null and last_seen < %s""",
-            (_timestamp(now), ids, checked_at),
+            (_timestamp(checked_at), ids, _timestamp(checked_at)),
         )
 
 
@@ -248,6 +314,8 @@ FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60
+# Give the 72-hour direct-board quiet alert a day before closing jobs.
+EMPTY_BOARD_GRACE_SECONDS = 96 * 60 * 60
 
 
 def close_confirmed_jobright_jobs(checks, seen_ids, now, checked_at, *, conn):
@@ -278,8 +346,8 @@ _CLOSE_FEED_SQL = """
                %(checked_at)s::numeric as checked_at
     ), scan as materialized (
         select * from unnest(%(ids)s::text[], %(retained)s::boolean[], %(present)s::boolean[],
-                             %(inactive)s::boolean[], %(live)s::boolean[])
-            as sightings(id, retained, present, inactive, live)
+                             %(refresh)s::boolean[], %(inactive)s::boolean[], %(live)s::boolean[])
+            as sightings(id, retained, present, refresh, inactive, live)
     ), open_jobs as materialized (
         select job.id, job.last_seen, scan.retained, scan.present,
                coalesce(scan.inactive, false) as inactive, coalesce(scan.live, false) as live
@@ -307,7 +375,7 @@ _CLOSE_FEED_SQL = """
     ), timers as (
         select absent.id, absent.live, absent.inactive, settings.stamp, settings.grace,
                case when absent.live and settings.checked_at is not null
-                    then greatest(absent.since, least(settings.stamp, settings.checked_at))
+                    then greatest(absent.since, settings.checked_at)
                     else absent.since end as since
         from absent cross join settings
     ), decisions as materialized (
@@ -318,7 +386,7 @@ _CLOSE_FEED_SQL = """
     ), changes as (
         select id, false as present from decisions where should_close
         union all
-        select id, true from scan where present and (select ok from eligible)
+        select id, true from scan where refresh and (select ok from eligible)
     ), apply_jobs as (
         update public.jobs as job
         set last_seen = case when changes.present then settings.observed_at else job.last_seen end,
@@ -337,21 +405,45 @@ _CLOSE_FEED_SQL = """
 """
 
 
+# Move a listed absence up to the time the laptop saw the page live. The job stays
+# in the checkpoint, so the laptop can check it again once a day has passed.
+_KEEP_LIVE_TIMERS_SQL = """
+    with timers as (
+        select old.id, greatest((old.since #>> '{}')::numeric, %(checked_at)s::numeric) as since
+        from public.state_docs as state
+        cross join lateral jsonb_each(state.value->'missing') as old(id, since)
+        where state.name = %(key)s and old.id = any(%(ids)s::text[])
+          and jsonb_typeof(old.since) = 'number'
+    )
+    update public.state_docs as state
+    set value = jsonb_set(state.value, '{missing}', (state.value->'missing') || kept.timers),
+        updated_at = now()
+    from (select jsonb_object_agg(id, since) as timers from timers) as kept
+    where state.name = %(key)s and kept.timers is not null
+      and not state.value->'missing' @> kept.timers
+"""
+
+
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
                             title_excluded_ids=None, *, jobright_live_ids=frozenset(),
-                            jobright_checked_at=None, conn=None):
+                            jobright_checked_at=None, conn=None, eligible_ids=None, live_eligible_ids=None):
     """Close removals and confirmed absences. The caller owns a supplied connection."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
+    checked_at = _timestamp(jobright_checked_at)
+    if jobright_live_ids and checked_at is not None:
+        sources = sources | {"jobright"}
     if not sources:
         return
     now = _timestamp(now)
     stamp = now.timestamp()
+    live_stamp = None if checked_at is None else checked_at.timestamp()
     with (connect() if conn is None else nullcontext(conn)) as conn:
         for source in sorted(sources):
-            present = feed_seen_ids[source]
+            present = feed_seen_ids.get(source, set())
             inactive = (feed_inactive_ids or {}).get(source, set())
-            if not present and not inactive:
+            live = jobright_live_ids if source == "jobright" and checked_at is not None else frozenset()
+            if not present and not inactive and not live:
                 continue
             # One private checkpoint per feed. Lock it so status changes and the
             # first-missing times commit together, including across runner restarts.
@@ -362,14 +454,20 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                 """select coalesce(value->>'checked_at', '0')::double precision < %s
                    from public.state_docs where name = %s for update""", (stamp, key),
             ).fetchone()
-            if not current:
+            if live:
+                refresh = live if live_eligible_ids is None else live & live_eligible_ids
+                _refresh_live_jobs(conn, source, refresh, checked_at)
+                # Saved even when this scan can't close anything, so a live check is never lost.
+                conn.execute(_KEEP_LIVE_TIMERS_SQL, {
+                    "key": key, "ids": [i for i in live if storable_text(i)], "checked_at": str(live_stamp)})
+            if not current or not (present or inactive):
                 continue
 
             retained = present | inactive
             present = present - (title_excluded_ids or {}).get(source, set())
-            live = jobright_live_ids if source == "jobright" else frozenset()
+            refresh = present if eligible_ids is None else present & eligible_ids.get(source, set())
             # A stored ID cannot contain text PostgreSQL rejects, so such IDs match nothing.
-            ids = [job_id for job_id in retained | live if storable_text(job_id)]
+            ids = [job_id for job_id in {*retained, *live} if storable_text(job_id)]
             # Read the jobs and locked checkpoint in a fresh statement snapshot.
             # Join the sightings and prior timers once by ID. Refreshes and closes
             # are disjoint, so both can use one guarded update of the jobs table.
@@ -381,10 +479,10 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                 "min_retained": MIN_FEED_RETAINED_FRACTION,
                 "grace": (jobright_missing_grace_days * 86400 if source == "jobright"
                           else MISSING_GRACE_SECONDS),
-                "checked_at": (str(_timestamp(jobright_checked_at).timestamp())
-                               if live and jobright_checked_at is not None else None),
+                "checked_at": str(live_stamp) if live else None,
                 "ids": ids, "retained": [job_id in retained for job_id in ids],
                 "present": [job_id in present for job_id in ids],
+                "refresh": [job_id in refresh for job_id in ids],
                 "inactive": [job_id in inactive for job_id in ids],
                 "live": [job_id in live for job_id in ids],
             })
@@ -448,8 +546,8 @@ def load_unresolved_vansh_jobs(now):
             """select id, url from public.jobs
                where source = 'vanshb03' and id like 'vanshb03:%%'
                  and url ~* '^https?://go[.]vansh[.]nyc/'
-                 and first_seen >= %s - interval '45 days'
-               order by first_seen desc, id""", (_timestamp(now),),
+                 and case when closed_at is null then last_seen else first_seen end >= %s - interval '45 days'
+               order by case when closed_at is null then last_seen else first_seen end desc, id""", (_timestamp(now),),
         ).fetchall()
     return [{'id': job_id, 'url': url} for job_id, url in rows]
 

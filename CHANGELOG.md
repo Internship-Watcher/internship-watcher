@@ -8,8 +8,18 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
+Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+
+### Added
+
+- Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
+
 ### Changed
 
+- HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
+- A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
+- `verify_boards.py` checks each configured Workday search instead of only the default one.
+- The status page shows Unknown when its last check is over 30 minutes old.
 - The pipeline downloads far less from Supabase, to stay within the free plan's 5 GB a month: an estimated 1.5 GB, down from about 7.9. The laptop's results and the short link cache are stored compressed, and list and board jobs are compared inside the database. Which jobs open and close is unchanged.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
@@ -19,6 +29,20 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 ### Fixed
 
 - `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.
+- Jobs the laptop confirms are still live no longer drop off the site after 45 days, even when that run's Jobright list is incomplete. Jobs our filters now exclude don't get that extension.
+- A known job that a feed lists as active again can reopen, whatever its age. New listings still have an age limit.
+- A malformed listing or status is skipped and reported instead of crashing a run or reopening a closed job, and the rest of that list still loads.
+- An incomplete Jobright list is reported as degraded instead of healthy.
+- Closing: a Workday job that returns quickly no longer closes on its old timer, and an older observation can't undo a newer closing. Laptop closings use the scan's time, so a newer scan can always reopen a job.
+- Workday listings that answer with the error code `HTTP_404` now close. One failed search, one overlong title or a slow board no longer costs the laptop's whole result, and a job found removed is checked again, using up to half of each run's checks, until the pipeline has closed it.
+- Remote SmartRecruiters jobs keep their country, so `exclude_locations` applies to them.
+- Titles such as "Software Intern Summer 2026" and "2026 Summer Software Intern" are now read the same way.
+- Pay details and short links cover every open job the site shows, not only those first seen in the last 45 days.
+- Accounts: a save goes to the account the page shows, an unlinked Discord account is released, the 500-company limit holds for simultaneous requests, and signed-in users no longer have unneeded table rights.
+- Search alerts: opening For You no longer clears unread Latest alerts, and pay and sponsorship watches no longer miss matches past the first 100.
+- The tracker and the feed agree on whether a job is closed, and an old closed status no longer hides a job seen since.
+- The two public feed endpoints reject oversized requests. A filter repeated in the URL gives the same results everywhere.
+- Alert Worker: runs stuck waiting for over a day are found, a failed run without a finish time stops sending reminders after a later success, and each check stays within Cloudflare's 50 requests. A short gap in GitHub's run history no longer alerts; three in a row do.
 
 ## [1.2.0] - 2026-12-28
 

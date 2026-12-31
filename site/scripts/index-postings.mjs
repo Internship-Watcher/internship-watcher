@@ -12,7 +12,7 @@ const feedIds = new Set();
 const boards = new Map();
 let total = 0;
 for (;;) {
-  const { data, error } = await db.from("feed_jobs").select("id,url").gte("first_seen", since)
+  const { data, error } = await db.from("feed_jobs").select("id,url").gte("last_seen", since)
     .order("id").range(total, total + 999);
   if (error) throw error;
   if (!data.length) break;

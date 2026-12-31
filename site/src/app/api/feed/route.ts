@@ -5,9 +5,12 @@ import { createClient } from "@/lib/supabase/server";
 import { ROLE_ID_LENGTH } from "@/lib/feed-groups";
 import { MAX_SHOWN_ROLES, ROLE_CURSOR_OPENING_LIMIT, type RoleCursor, type RolePageRequest } from "@/lib/feed-pagination";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
+import { readBounded } from "@/lib/analytics-collect";
 
 // Per network address: a campus or office NAT can put many readers behind one IP.
 const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
+// The largest request, MAX_SHOWN_ROLES role IDs, is under 200 KB.
+const MAX_BODY_BYTES = 384 * 1024;
 const ROLE_ID = new RegExp(`^[\\w-]{${ROLE_ID_LENGTH}}$`);
 
 function isRoleCursor(raw: unknown): raw is RoleCursor {
@@ -21,7 +24,7 @@ export async function GET(request: NextRequest) {
   const limited = rejectIfLimited(limiter, request);
   if (limited) return limited;
   const params = new URL(request.url).searchParams;
-  const filters = parseFilters(Object.fromEntries(params));
+  const filters = parseFilters(params);
   const id = params.get("after");
   const firstSeen = params.get("seen");
   if ((id !== null || firstSeen !== null) && (filters.forYou || !id || id.length > 512 || !firstSeen || !Number.isFinite(Date.parse(firstSeen)))) {
@@ -47,8 +50,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const limited = rejectIfLimited(limiter, request);
   if (limited) return limited;
-  const filters = parseFilters(Object.fromEntries(new URL(request.url).searchParams));
-  const body: { shown?: unknown; before?: unknown; cursor?: unknown } | null = await request.json().catch(() => null);
+  const filters = parseFilters(new URL(request.url).searchParams);
+  const text = await readBounded(request, MAX_BODY_BYTES).catch(() => "");
+  if (text === null) return new Response(null, { status: 413 });
+  let body: { shown?: unknown; before?: unknown; cursor?: unknown } | null = null;
+  try { body = JSON.parse(text); } catch { /* Not JSON: rejected below. */ }
   const { shown, before, cursor } = body ?? {};
   if (filters.forYou || typeof before !== "number" || !Number.isSafeInteger(before) || before <= 0) {
     return new Response(null, { status: 400 });

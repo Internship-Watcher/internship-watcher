@@ -2,9 +2,12 @@ import json
 import os
 import random
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from time import monotonic, sleep
+from unittest.mock import Mock, patch
 
 import psycopg
 
@@ -28,13 +31,21 @@ class CountingCursor(psycopg.Cursor):
 
 def reference_feed_scan(source, jobs, state, now, present, inactive, excluded, live,
                         checked_at, grace_days):
-    """The original Python feed closure decisions for one source."""
-    if not present and not inactive:
+    """The feed closure rules in plain Python, to compare with the SQL."""
+    live = live if source == "jobright" and checked_at is not None else set()
+    if not present and not inactive and not live:
         return state
     state = state if state is not None else {}
     stamp = now.timestamp()
-    if state.get("checked_at", 0) >= stamp:
-        return state
+    for job_id in jobs.keys() & live:
+        last_seen, closed_at = jobs[job_id]
+        if closed_at is None and last_seen < checked_at:
+            jobs[job_id] = (checked_at, None)
+    prior = dict(state.get("missing", {}))
+    for job_id in prior.keys() & live:
+        prior[job_id] = max(prior[job_id], checked_at.timestamp())
+    if state.get("checked_at", 0) >= stamp or not (present or inactive):
+        return {**state, "missing": prior} if "missing" in state else state
     previous = {job_id: last_seen for job_id, (last_seen, closed_at) in jobs.items()
                 if closed_at is None and job_id.startswith(source + ":")}
     if source != "jobright" and len(previous.keys() & (present | inactive)) < len(previous) * 0.5:
@@ -45,14 +56,13 @@ def reference_feed_scan(source, jobs, state, now, present, inactive, excluded, l
         if closed_at is None and last_seen <= now - timedelta(hours=1):
             jobs[job_id] = (now, None)
     grace = (grace_days if source == "jobright" else 1) * 86400
-    live = live if source == "jobright" else set()
     pending = {}
     for job_id in previous.keys() - present:
-        since = state.get("missing", {}).get(job_id, stamp)
+        since = prior.get(job_id, stamp)
         if previous[job_id].timestamp() > since:
             since = stamp
-        if job_id in live and checked_at is not None:
-            since = max(since, min(stamp, checked_at.timestamp()))
+        if job_id in live:
+            since = max(since, checked_at.timestamp())
         if job_id not in live and (job_id in inactive or stamp - since >= grace):
             if previous[job_id] <= now:
                 jobs[job_id] = (previous[job_id], now)
@@ -75,6 +85,9 @@ class RecordingBoardConnection:
     def __exit__(self, *args):
         pass
 
+    def transaction(self):
+        return nullcontext(self)
+
     def execute(self, statement, params=()):
         self.statements.append(statement)
         if "insert into public.state_docs" in statement:
@@ -91,24 +104,127 @@ class RecordingBoardConnection:
                     and (source, job_id) not in confirmed]
             self.returned_open_rows += len(rows)
             return rows
+        elif "select id, title, location, terms" in statement:
+            return Mock(fetchall=lambda: [(job_id, "Intern", "Remote", []) for job_id in params[0]])
         elif "as sightings" in statement:
             now, ids, sightings = params
             for job_id, sighting in zip(ids, sightings):
                 last_seen, closed = self.jobs[job_id]
                 if closed is None and last_seen == sighting:
                     self.jobs[job_id] = (last_seen, now)
+        elif "set last_seen" in statement:
+            checked_at, source, ids, cutoff = params
+            refreshed = []
+            for job_id, (last_seen, closed) in self.jobs.items():
+                if job_id in ids and job_id.startswith(source + ":") and closed is None and last_seen < cutoff:
+                    self.jobs[job_id] = (checked_at, None)
+                    refreshed.append((job_id,))
+            return refreshed
         elif "update public.jobs" in statement:
             now, close, cutoff = params
             for job_id, (last_seen, closed) in list(self.jobs.items()):
-                if closed is None and job_id in close and last_seen <= cutoff:
+                older = last_seen < cutoff if "and last_seen < %s" in statement else last_seen <= cutoff
+                if closed is None and job_id in close and older:
                     self.jobs[job_id] = (last_seen, now)
         elif "update public.state_docs" in statement:
+            if "as returning_jobs" in statement:
+                boards, laptop_stamp, runner_stamp = params
+                for record in boards.obj:
+                    state = self.states[record["name"]]
+                    observed = laptop_stamp if state.get("laptop") else runner_stamp
+                    if state["checked_at"] < observed:
+                        state["missing"] = {job_id: since for job_id, since in state["missing"].items()
+                                            if job_id not in record["ids"]}
+                return []
             for row in params[0].obj:
                 self.states[row["name"]] = row["value"]
         return []
 
 
+class WorkdayUpsertUnitTests(unittest.TestCase):
+    def test_upsert_locks_all_workday_checkpoints_before_jobs(self):
+        from unittest.mock import MagicMock
+
+        conn = MagicMock()
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        job_ids = ["greenhouse:acme:1", "workday:z/Careers/wd5:/job/A/1", "workday:a/Careers/wd5:/job/A/2"]
+        db.upsert_jobs([{"id": job_id} for job_id in job_ids], now, conn=conn)
+        statements = [call.args[0] for call in conn.execute.call_args_list]
+        self.assertIn("insert into public.state_docs", statements[0])
+        self.assertIn("order by name for update", statements[1])
+        self.assertNotIn("missing' ?|", statements[1])
+        self.assertEqual(conn.execute.call_args_list[1].args[1][0],
+                         ["missing-board:workday:a/Careers/wd5", "missing-board:workday:z/Careers/wd5"])
+
+    def test_upsert_sql_checks_closed_at_before_updating_a_conflict(self):
+        from unittest.mock import MagicMock
+
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.return_value = []
+        db.upsert_jobs([{"id": "greenhouse:example:1"}], now, conn=conn)
+        statement = conn.execute.call_args.args[0].as_string()
+        condition = statement.split("closed_at = null", 1)[1]
+        self.assertRegex(condition, r"where .*public\.jobs\.closed_at\s*<=")
+
+    def test_quick_workday_return_clears_absence_in_upsert_transaction(self):
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        source = "workday:example/Careers/wd5"
+        job_id = source + ":/job/A/1"
+        other = source + ":/job/A/2"
+        key = "missing-board:" + source
+        first_seen = now - timedelta(minutes=20)
+        initial_state = {"checked_at": now.timestamp(), "laptop": True,
+                         "missing": {job_id: {"since": now.timestamp(), "last_seen": first_seen.timestamp()}}}
+
+        class SuppressedUpsert(RecordingBoardConnection):
+            def execute(self, statement, params=()):
+                if not isinstance(statement, str):
+                    self.statements.append(statement.as_string())
+                    return self
+                return super().execute(statement, params)
+
+            def fetchall(self):
+                return []  # Identical listing inside the hourly update window.
+
+        conn = SuppressedUpsert({job_id: (first_seen, None)}, {key: initial_state})
+        with patch.object(db, "connect", return_value=conn):
+            db.upsert_jobs([{"id": job_id}], now + timedelta(minutes=20))
+            db.close_missing_jobs({source}, {other}, now + timedelta(minutes=40),
+                                  workday_checked_at=now + timedelta(minutes=40))
+            db.close_missing_jobs({source}, {other}, now + timedelta(hours=24),
+                                  workday_checked_at=now + timedelta(hours=24))
+        self.assertEqual(conn.jobs[job_id], (first_seen, None))
+
+
 class BoardClosureUnitTests(unittest.TestCase):
+    def test_empty_board_waits_ninety_six_hours_and_nonempty_board_waits_one_day(self):
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        empty, partial = "greenhouse:empty", "greenhouse:partial"
+        jobs = {source + ":gone": (now - timedelta(hours=1), None) for source in (empty, partial)}
+        conn = RecordingBoardConnection(jobs)
+        sources = {"boards": {empty: [], partial: [{"id": partial + ":other", "title": "Intern"}]}}
+        scan = watcher.DiscoveredJobs([], **sources)
+        companies = [{"ats": "greenhouse", "board": board, "name": board} for board in ("empty", "partial")]
+
+        def discover(cfg):
+            for board in ("empty", "partial"):
+                watcher.SOURCE_HEALTH[watcher.board_url("greenhouse", board)] = {"ok": True}
+            return scan
+
+        with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps({"companies": companies})), \
+             patch.object(watcher, "SOURCE_HEALTH", {}), patch.object(watcher, "discover", side_effect=discover), \
+             patch.object(state_db, "load_health", return_value={}), patch.object(state_db, "save_health"), \
+             patch.object(pipeline, "publish_monitor_health", return_value=True), \
+             patch.object(pipeline.time, "time", side_effect=lambda: observed.timestamp()), \
+             patch.multiple(db, connect=lambda: conn, sync_default_top_companies=lambda cfg: None,
+                            upsert_jobs=lambda *args, **kwargs: set(), refresh_feed_snapshot=lambda: None,
+                            read_data_summary=lambda stamp: {"open_jobs": 0}):
+            for hour in (0, 24, 72, 95, 96):
+                observed = now + timedelta(hours=hour)
+                self.assertEqual(pipeline.main(), 0)
+                self.assertEqual(conn.jobs[empty + ":gone"][1], observed if hour == 96 else None)
+                self.assertEqual(conn.jobs[partial + ":gone"][1], now + timedelta(hours=24) if hour else None)
     def test_only_absent_board_jobs_are_returned(self):
         now = datetime(2026, 12, 18, tzinfo=timezone.utc)
         source = "workday:example/Careers/wd5"
@@ -247,6 +363,15 @@ class LaptopBoardClosureTests(unittest.TestCase):
         self.scan(24)
         self.assertIsNone(self.conn.jobs[self.job_id][1])
 
+    def test_live_workday_probe_refreshes_only_at_observation_time(self):
+        old = self.start - timedelta(days=46)
+        self.conn.jobs[self.job_id] = (old, None)
+        self.scan(0, runner_hour=1, capped=True, probe="unknown")
+        self.assertEqual(self.conn.jobs[self.job_id], (old, None))
+        self.scan(0, runner_hour=1, capped=True, probe="live")
+        self.scan(-1, runner_hour=2, capped=True, probe="live")
+        self.assertEqual(self.conn.jobs[self.job_id], (self.start, None))
+
     def test_capped_listing_clears_absence(self):
         self.scan(0)
         self.scan(23, capped=True, listed=True)
@@ -269,7 +394,11 @@ class LaptopBoardClosureTests(unittest.TestCase):
         self.scan(23, runner_hour=26)
         self.assertIsNone(self.conn.jobs[self.job_id][1])
         self.scan(24, runner_hour=27)
-        self.assertEqual(self.conn.jobs[self.job_id][1], self.start + timedelta(hours=27))
+        self.assertEqual(self.conn.jobs[self.job_id][1], self.start + timedelta(hours=24))
+
+    def test_explicit_workday_removal_records_scan_time(self):
+        self.scan(0, runner_hour=1, capped=True, probe="removed")
+        self.assertEqual(self.conn.jobs[self.job_id][1], self.start)
 
     def test_legacy_runner_checkpoint_does_not_count_toward_laptop_grace(self):
         self.conn.states[self.key] = {"checked_at": self.start.timestamp(),
@@ -365,6 +494,29 @@ class JobsDatabaseTests(unittest.TestCase):
         with db.connect() as conn:
             self.assertEqual(set(conn.execute("select id from public.jobs where closed_at = %s", (now,))),
                              {(i,) for i in ids})
+
+    def test_live_check_counts_even_when_the_jobright_scan_cannot_close(self):
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        checked = now - timedelta(minutes=10)
+        live, filtered, unknown = "jobright:ab", "jobright:cd", "jobright:bc"
+        old = (checked - timedelta(days=31)).timestamp()
+        key, seen = "missing-feed:jobright", now - timedelta(days=40)
+        for scan, checkpoint in (({}, now.timestamp() - 60), ({"jobright": {"jobright:ef"}}, now.timestamp())):
+            with self.subTest(scan=scan), db.connect() as conn:
+                conn.execute("delete from public.jobs")
+                conn.execute("delete from public.state_docs")
+                db.upsert_jobs([self.job(id=i) for i in (live, filtered, unknown)], seen, conn=conn)
+                conn.execute("insert into public.state_docs (name, kind, value) values (%s, 'value', %s)",
+                             (key, db.Jsonb({"checked_at": checkpoint,
+                                             "missing": dict.fromkeys((live, filtered, unknown), old)})))
+                db.close_missing_feed_jobs(scan, now, jobright_live_ids={live, filtered},
+                                           jobright_checked_at=checked, live_eligible_ids={live}, conn=conn)
+                self.assertEqual(dict((i, (s, c)) for i, s, c in conn.execute(
+                    "select id, last_seen, closed_at from public.jobs")),
+                    {live: (checked, None), filtered: (seen, None), unknown: (seen, None)})
+                state, = conn.execute("select value from public.state_docs where name = %s", (key,)).fetchone()
+                self.assertEqual(state, {"checked_at": checkpoint, "missing": {
+                    live: checked.timestamp(), filtered: checked.timestamp(), unknown: old}})
 
     def test_malformed_timers_restart_instead_of_closing_or_failing(self):
         now = datetime(2026, 12, 18, tzinfo=timezone.utc)
@@ -516,6 +668,151 @@ class JobsDatabaseTests(unittest.TestCase):
                                            (job["id"],)).fetchone()
                     self.assertEqual(row, (sighting, closed_at))
 
+    def test_quick_workday_return_commits_checkpoint_reset_despite_suppressed_last_seen(self):
+        start = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        source = "workday:example/Careers/wd5"
+        job = self.job(id=source + ":/job/A/1", source="workday")
+        first_seen = start - timedelta(minutes=20)
+        db.upsert_jobs([job], first_seen)
+        db.close_missing_jobs({source}, set(), start, workday_checked_at=start)
+        back = start + timedelta(minutes=20)
+        db.upsert_jobs([job], back, workday_checked_at=back)
+        # Skip the returning scan's closure transaction, as if it failed after the upsert committed.
+        for delay in (timedelta(minutes=40), timedelta(hours=24)):
+            observed = start + delay
+            db.close_missing_jobs({source}, set(), observed, workday_checked_at=observed)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select last_seen, closed_at from public.jobs where id = %s",
+                                          (job["id"],)).fetchone(), (first_seen, None))
+        observed = start + timedelta(hours=24, minutes=40)
+        db.close_missing_jobs({source}, set(), observed, workday_checked_at=observed)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select closed_at from public.jobs where id = %s",
+                                          (job["id"],)).fetchone(), (observed,))
+
+    def test_overlapping_workday_upsert_and_board_closure_do_not_deadlock(self):
+        start = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        workday_source = "workday:example/Careers/wd5"
+        greenhouse = self.job()
+        workday = self.job(id=workday_source + ":/job/A/1", source="workday")
+        end = start + timedelta(days=1)
+        db.upsert_jobs([greenhouse, workday], start - timedelta(hours=1))
+        db.close_missing_jobs({"greenhouse:acme", workday_source}, {workday["id"]}, start)
+
+        with psycopg.connect(TEST_URL) as closer, psycopg.connect(TEST_URL) as upserter, \
+             ThreadPoolExecutor(max_workers=1) as pool:
+            pid = upserter.info.backend_pid
+            closer.execute("set local lock_timeout = '5s'")
+            upserter.execute("set local lock_timeout = '5s'")
+            closer.execute("select name from public.state_docs order by name for update")
+            closer.execute("select id from public.jobs where id = %s for update", (workday["id"],))
+
+            def upsert():
+                try:
+                    db.upsert_jobs([greenhouse, workday], end + timedelta(minutes=1), conn=upserter)
+                    upserter.commit()
+                except BaseException:
+                    upserter.rollback()
+                    raise
+
+            future = pool.submit(upsert)
+            try:
+                deadline = monotonic() + 3
+                while not closer.execute("select pg_blocking_pids(%s)", (pid,)).fetchone()[0]:
+                    if future.done():
+                        future.result()
+                        self.fail("Upsert finished while closure held the Workday locks")
+                    self.assertLess(monotonic(), deadline, "Upsert did not wait for closure")
+                    sleep(0.01)
+                with patch.object(db, "connect", return_value=closer):
+                    db.close_missing_jobs({"greenhouse:acme"}, set(), end)
+            finally:
+                if not closer.closed:
+                    closer.rollback()
+            future.result(timeout=5)
+        with db.connect() as conn:
+            self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs")),
+                             {greenhouse["id"]: None, workday["id"]: None})
+
+    def test_newer_laptop_scan_reopens_a_job_closed_by_an_older_scan(self):
+        start = datetime(2026, 12, 29, 10, tzinfo=timezone.utc)
+        read_at = start + timedelta(minutes=35)
+        for method in ("absence", "probe"):
+            with self.subTest(method=method):
+                source = f"workday:{method}/Careers/wd5"
+                job = self.job(id=source + ":/job/A/1", source="workday")
+                db.upsert_jobs([job], start - timedelta(days=2))
+                if method == "absence":
+                    prior = start - timedelta(days=1)
+                    db.close_missing_jobs({source}, set(), prior, workday_checked_at=prior)
+                    db.close_missing_jobs({source}, set(), read_at, workday_checked_at=start)
+                else:
+                    db.close_confirmed_workday_jobs({job["id"]}, set(), read_at, start)
+                query = "select closed_at from public.jobs where id = %s"
+                db.upsert_jobs([job], read_at, workday_checked_at=start - timedelta(minutes=1))
+                with db.connect() as conn:
+                    self.assertEqual(conn.execute(query, (job["id"],)).fetchone(), (start,))
+                db.upsert_jobs([job], read_at + timedelta(minutes=5), workday_checked_at=start + timedelta(minutes=30))
+                with db.connect() as conn:
+                    self.assertEqual(conn.execute(query, (job["id"],)).fetchone(), (None,))
+
+    def test_empty_board_and_nonempty_board_close_at_different_thresholds(self):
+        start = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        sources = {"greenhouse:empty", "greenhouse:partial"}
+        db.upsert_jobs([self.job(id=source + ":gone") for source in sources], start - timedelta(hours=1))
+        for hour in (0, 24, 72, 95, 96):
+            observed = start + timedelta(hours=hour)
+            db.close_missing_jobs(sources, {"greenhouse:partial:other"}, observed,
+                                  empty_board_sources={"greenhouse:empty"})
+            with db.connect() as conn:
+                self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs")), {
+                    "greenhouse:empty:gone": observed if hour == 96 else None,
+                    "greenhouse:partial:gone": start + timedelta(hours=24) if hour else None,
+                })
+
+    def test_late_upsert_cannot_undo_a_committed_board_closure(self):
+        t0 = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        job = self.job()
+        db.upsert_jobs([job], t0)
+        db.close_missing_jobs({"greenhouse:acme"}, set(), t0)
+        closed = t0 + timedelta(hours=24)
+        db.close_missing_jobs({"greenhouse:acme"}, set(), closed)
+        late = closed - timedelta(minutes=10)
+        db.upsert_jobs([{**job, "title": "Older listing"}], late)
+        db.close_missing_jobs({"greenhouse:acme"}, {job["id"]}, late)
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select title, last_seen, closed_at from public.jobs").fetchone(),
+                             (job["title"], t0, closed))
+        db.upsert_jobs([job], closed + timedelta(minutes=1))
+        with db.connect() as conn:
+            self.assertEqual(conn.execute("select closed_at from public.jobs").fetchone(), (None,))
+
+    def test_board_closure_sql_preserves_sighting_committed_after_selection(self):
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        job, missing = self.job(), self.job(id="greenhouse:acme:456")
+        db.upsert_jobs([job, missing], now - timedelta(days=2))
+        db.close_missing_jobs({"greenhouse:acme"}, set(), now - timedelta(days=1))
+        connect = db.connect
+        with connect() as closing:
+            class InterleavedConnection:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    pass
+
+                def execute(self, statement, params):
+                    if "set closed_at" in statement:
+                        with connect() as sighting:
+                            db.upsert_jobs([job], now + timedelta(seconds=1), conn=sighting)
+                    return closing.execute(statement, params)
+
+            with patch.object(db, "connect", return_value=InterleavedConnection()):
+                db.close_missing_jobs({"greenhouse:acme"}, set(), now)
+        with connect() as conn:
+            self.assertEqual(dict(conn.execute("select id, closed_at from public.jobs")),
+                             {job["id"]: None, missing["id"]: now})
+
     def test_workday_absence_closes_on_time_with_runner_sightings_before_first_read(self):
         start = datetime(2026, 12, 18, tzinfo=timezone.utc)
         source = "workday:example/Careers/wd5"
@@ -527,7 +824,7 @@ class JobsDatabaseTests(unittest.TestCase):
         db.close_missing_jobs({source}, {other["id"]}, now, workday_checked_at=start + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
             closed_at, = conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()
-        self.assertEqual(closed_at, now)
+        self.assertEqual(closed_at, start + timedelta(hours=24))
 
     def test_returns_only_new_ids_and_keeps_first_seen_stable(self):
         first = datetime(2026, 11, 25, tzinfo=timezone.utc)
@@ -790,6 +1087,90 @@ class JobsDatabaseTests(unittest.TestCase):
 
 
 @unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
+class AccountSafeguardsDatabaseTests(unittest.TestCase):
+    stale_user = "00000000-0000-0000-0000-000000000601"
+    other_user = "00000000-0000-0000-0000-000000000602"
+    cap_user = "00000000-0000-0000-0000-000000000603"
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        migrations = root / "supabase/migrations"
+        safeguards = migrations / "20261230000100_account_safeguards.sql"
+        with psycopg.connect(TEST_URL, autocommit=True) as conn:
+            conn.execute("drop schema if exists public cascade")
+            conn.execute("create schema public")
+            conn.execute("drop schema if exists auth cascade")
+            conn.execute("drop role if exists anon")
+            conn.execute("drop role if exists authenticated")
+            conn.execute("drop role if exists service_role")
+            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
+            for migration in sorted(migrations.glob("*.sql")):
+                if migration < safeguards:
+                    with conn.transaction():
+                        conn.execute(migration.read_text())
+            conn.execute("insert into auth.users (id) values (%s), (%s), (%s)",
+                         (cls.stale_user, cls.other_user, cls.cap_user))
+            conn.execute("insert into auth.identities (user_id, provider, provider_id) "
+                         "values (%s, 'discord', 'stale'), (%s, 'discord', 'current')",
+                         (cls.stale_user, cls.other_user))
+            conn.execute("delete from auth.identities where provider_id = 'stale'")
+            with conn.transaction():
+                conn.execute(safeguards.read_text())
+
+    def test_discord_backfill_unlink_and_reassignment(self):
+        with psycopg.connect(TEST_URL) as conn, conn.transaction(force_rollback=True):
+            def discord(user):
+                return conn.execute("select discord_user_id from public.profiles where user_id = %s",
+                                    (user,)).fetchone()[0]
+
+            self.assertIsNone(discord(self.stale_user))
+            self.assertEqual(discord(self.other_user), "current")
+            conn.execute("update auth.identities set user_id = %s where provider_id = 'current'", (self.stale_user,))
+            self.assertIsNone(discord(self.other_user))
+            self.assertEqual(discord(self.stale_user), "current")
+            conn.execute("delete from auth.identities where provider_id = 'current'")
+            self.assertIsNone(discord(self.stale_user))
+            conn.execute("insert into auth.identities (user_id, provider, provider_id) values (%s, 'discord', 'current')",
+                         (self.other_user,))
+            self.assertEqual(discord(self.other_user), "current")
+            # Deleting an account cascades through both tables with the trigger in place.
+            conn.execute("delete from auth.users where id = %s", (self.other_user,))
+            self.assertIsNone(conn.execute("select 1 from public.profiles where user_id = %s",
+                                           (self.other_user,)).fetchone())
+
+    def test_concurrent_company_overrides_stop_at_500(self):
+        insert = "insert into public.user_top_company_overrides values (%s, %s, 'add')"
+        with psycopg.connect(TEST_URL, autocommit=True) as first, psycopg.connect(TEST_URL, autocommit=True) as second:
+            first.execute("insert into public.user_top_company_overrides "
+                          "select %s, 'company-' || i, 'add' from generate_series(1, 499) i", (self.cap_user,))
+            for conn in (first, second):
+                conn.execute("set role authenticated")
+                conn.execute("select set_config('request.jwt.claim.sub', %s, false)", (self.cap_user,))
+            second.execute("set statement_timeout = '5s'")
+            second_pid = second.info.backend_pid
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with first.transaction():
+                    first.execute(insert, (self.cap_user, "concurrent-one"))
+                    pending = pool.submit(second.execute, insert, (self.cap_user, "concurrent-two"))
+                    deadline = monotonic() + 3
+                    while True:
+                        self.assertFalse(pending.done(), "the second insert completed before the first committed")
+                        blockers = first.execute("select pg_blocking_pids(%s)", (second_pid,)).fetchone()[0]
+                        if first.info.backend_pid in blockers:
+                            break
+                        self.assertLess(monotonic(), deadline, "the second insert did not wait on the first")
+                        sleep(0.01)
+                with self.assertRaises(psycopg.errors.ProgramLimitExceeded):
+                    pending.result(timeout=5)
+            self.assertEqual(first.execute("select count(*) from public.user_top_company_overrides").fetchone()[0],
+                             500)
+            first.execute("insert into public.user_top_company_overrides values (%s, 'concurrent-one', 'remove') "
+                          "on conflict (user_id, company) do update set action = excluded.action", (self.cap_user,))
+
+
+@unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
 class WorkdayResultsDatabaseTests(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).resolve().parents[1]
@@ -801,8 +1182,9 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
             conn.execute("drop role if exists authenticated")
             conn.execute("drop role if exists service_role")
             conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
-            for name in ("20261126000000_init.sql", "20261129000000_workday_results.sql"):
-                conn.execute((root / "supabase/migrations" / name).read_text())
+            for migration in sorted((root / "supabase/migrations").glob("*.sql")):
+                with conn.transaction():
+                    conn.execute(migration.read_text())
 
     def results(self):
         board = "nvidia/NVIDIAExternalCareerSite/wd5"
@@ -822,20 +1204,50 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workday_results.read_results_db(TEST_URL, [board], now=datetime.now(timezone.utc) + timedelta(hours=4))
 
-    def test_laptop_role_can_only_touch_workday_results(self):
-        board, data = self.results()
+    def test_laptop_role_public_privilege_allowlist(self):
         with psycopg.connect(TEST_URL, autocommit=True) as conn:
             conn.execute("set role workday_laptop")
+            allowed = conn.execute("""
+                with checked as (
+                    select c.relname, p.privilege,
+                           case when c.relkind = 'S' then has_sequence_privilege(c.oid, p.privilege)
+                                else has_table_privilege(c.oid, p.privilege) end as relation_grant,
+                           case when c.relkind <> 'S' and p.privilege in ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')
+                                then has_any_column_privilege(c.oid, p.privilege)
+                                else false end as column_grant
+                      from pg_class c
+                      join pg_namespace n on n.oid = c.relnamespace
+                      cross join lateral unnest(
+                        case when c.relkind = 'S' then array['SELECT', 'UPDATE', 'USAGE']
+                             else array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']
+                                  || case when current_setting('server_version_num')::int >= 170000
+                                          then array['MAINTAIN'] else array[]::text[] end
+                        end
+                      ) p(privilege)
+                     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+                )
+                select relname, privilege, relation_grant from checked where relation_grant or column_grant
+            """).fetchall()
+            self.assertEqual(set(allowed), {
+                ("workday_results", "SELECT", True),
+                ("workday_results", "INSERT", True),
+                ("workday_results", "UPDATE", True),
+                ("workday_check_candidates", "SELECT", True),
+                ("jobright_check_candidates", "SELECT", True),
+            })
+
             conn.execute("insert into public.workday_results (id, fetched_at, data) values (1, now(), '{}')")
+            self.assertEqual(conn.execute("select id from public.workday_results").fetchall(), [(1,)])
+            self.assertEqual(conn.execute("select board, id from public.workday_check_candidates").fetchall(), [])
+            self.assertEqual(conn.execute("select id from public.jobright_check_candidates").fetchall(), [])
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("select count(*) from public.jobs")
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("select count(*) from public.state_docs")
-            with self.assertRaises(psycopg.Error):
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("delete from public.workday_results")
 
     def test_laptop_role_keeps_newest_results(self):
-        from contextlib import nullcontext
 
         import workday_results
         board, newer = self.results()
