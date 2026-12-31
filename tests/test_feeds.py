@@ -6,6 +6,7 @@ import time
 from unittest.mock import Mock, patch
 
 import watcher
+from jobright_fixture import jobright_readme, jobright_rows
 
 
 class CompanyKeywordTests(unittest.TestCase):
@@ -39,16 +40,16 @@ class FeedSuccessTests(unittest.TestCase):
 
     def test_partial_jobright_failure_keeps_its_jobs_but_is_not_successful(self):
         cfg = {"simplify": {"enabled": False}, "jobright": {"enabled": True, "repos": ["one", "two"]}}
-        today = datetime.now(timezone.utc).strftime("%b %d")
-        row = "| **[Acme](https://acme.example)** | **[SWE Intern](https://jobright.ai/jobs/info/abc123)** | Austin, TX | x | " + today + " |"
+        readme = jobright_readme(jobright_rows(20))
         def fetch(url):
             watcher.SOURCE_HEALTH[url] = {"ok": url.endswith("/one/master/README.md")}
-            return row if watcher.SOURCE_HEALTH[url]["ok"] else None
+            return readme if watcher.SOURCE_HEALTH[url]["ok"] else None
         watcher.SOURCE_HEALTH.clear()
         with patch.object(watcher, "get_text", side_effect=fetch):
             jobs = watcher.discover(cfg)
-        self.assertEqual(len(jobs), 1)
+        self.assertEqual(len(jobs), 20)
         self.assertNotIn("jobright", jobs.feeds)
+        self.assertNotIn("jobright", jobs.feed_present_ids)
 
 
 class FeedFetcherTests(unittest.TestCase):
@@ -97,7 +98,7 @@ class FeedFetcherTests(unittest.TestCase):
 
     def test_jobright_inherits_company_and_ignores_malformed_date(self):
         today = datetime.now(timezone.utc).strftime("%b %d")
-        text = "\n".join([
+        text = jobright_readme([
             "| **[Acme](https://acme.example)** | **[Summer SWE Intern](https://jobright.ai/jobs/info/abc123)** | Dublin, OH | x | " + today + " |",
             "| ↳ | **[Backend Intern](https://jobright.ai/jobs/info/def456)** | Austin, TX | x | " + today + " |",
             "| **[Acme](https://acme.example)** | **[Bad Date Intern](https://jobright.ai/jobs/info/deadbeef)** | Austin, TX | x | Foo 99 |",

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import watcher
 from job_feeds import INVALID_DB_TEXT, board_url, company_board
@@ -208,8 +209,12 @@ def probe_jobright(job_id):
     try:
         response = watcher.requests.get(f'https://jobright.ai/jobs/info/{public_id}',
                                         headers=watcher.HEADERS, timeout=10, allow_redirects=False)
-        if (response.status_code in (403, 429) or response.headers.get('cf-mitigated') == 'challenge'
-                or CHALLENGE_PAGE.search(response.text)):
+        blocked = (response.status_code in (403, 429) or response.headers.get('cf-mitigated') == 'challenge'
+                   or CHALLENGE_PAGE.search(response.text) is not None)
+        if not blocked and response.status_code == 303:
+            redirect = urlsplit(response.headers.get('Location', ''))
+            blocked = redirect.netloc.lower() in ('', 'jobright.ai') and redirect.path == '/_jr/security/challenge'
+        if blocked:
             return 'unknown', max(time.time() + BACKOFF_INITIAL, retry_after(response))
         if response.status_code == 200 and (match := JOBRIGHT_DETAIL.search(response.text)):
             body = json.loads(match[1])

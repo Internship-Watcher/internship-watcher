@@ -9,7 +9,7 @@ import { pageRoles, pageWindow, type Cursor, type RolePageRequest } from "./feed
 import { fetchTracking } from "./feed-tracking";
 import { readFeedIndex } from "./posting-index";
 import { reopenSeen } from "./listing-status";
-import { publicFeed, publicFeedLoadedAt } from "./public-feed";
+import { publicFeed } from "./public-feed";
 import { companyKey } from "./listing-text";
 import { roleRow } from "./feed-row";
 import { PAGE_SIZE } from "./utils";
@@ -38,11 +38,11 @@ export async function latestPage(db: DB, filters: FeedFilters, userId: string | 
   const rows = page.items.map(group => roleRow(group, group.openings[0], context, tracking,
     Math.max(0, (companyCounts.get(companyKey(group.company)) ?? 1) - 1)));
   return { rows, hasMore: page.hasMore, cursor: page.cursor, counts, alternatives, digest: hasActiveFilters(filters) ? null : digest,
-    topCompanies, coverage: coverage(index), updatedAt: publicFeedLoadedAt() };
+    topCompanies, coverage: coverage(index), updatedAt: snapshot.updatedAt ?? null };
 }
 
 function coverage(index: { checked: number; total: number } | null) {
-  return index && { checked: index.checked, total: index.total };
+  return index?.total ? { checked: index.checked, total: index.total } : null;
 }
 
 export async function feedPage(db: DB, filters: FeedFilters, userId: string | null, lastVisit: number | null) {

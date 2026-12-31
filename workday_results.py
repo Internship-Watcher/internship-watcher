@@ -1,14 +1,16 @@
 """Validation for the untrusted laptop results interchange."""
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast, overload
 from urllib.parse import unquote, urlsplit
 
 from job_feeds import INVALID_DB_TEXT
 from compressed_json import compress_json, decompress_json, require_storable_text
 
-MAX_RESULTS_BYTES = 5 * 1024 * 1024
+MAX_RESULTS_BYTES = 7 * 1024 * 1024
+MAX_STORED_RESULTS_BYTES = 5 * 1024 * 1024  # workday_results.data column check
 RESULTS_MAX_AGE = 3 * 3600
 CLOCK_SKEW = 300  # tolerate a laptop clock a few minutes ahead of the runner
 MAX_FIELD_CHARS = 500
@@ -124,12 +126,16 @@ def validate_results(data, boards):
 def check_fresh(data, boards, now=None):
     """Validate untrusted results and reject anything older than RESULTS_MAX_AGE."""
     timestamp = validate_results(data, boards)
-    age = ((now or datetime.now(timezone.utc)) - timestamp).total_seconds()
+    check_timestamp_fresh(timestamp, now or datetime.now(timezone.utc))
+    return data
+
+
+def check_timestamp_fresh(timestamp: datetime, now: datetime) -> None:
+    age = (now - timestamp).total_seconds()
     if age < -CLOCK_SKEW:
-        raise ValueError('Stale results')
+        raise ValueError('Stale results: future timestamp')
     if age >= RESULTS_MAX_AGE:
         raise StaleResultsError(timestamp)
-    return data
 
 
 def _connect(url):
@@ -142,16 +148,52 @@ def _connect(url):
     return psycopg.connect(**params, prepare_threshold=None, connect_timeout=20)
 
 
-def read_results_db(url, boards, now=None):
-    """Read the laptop's latest results from public.workday_results (one row)."""
+@dataclass(frozen=True)
+class UnchangedResults:
+    fetched_at: datetime
+
+
+@overload
+def read_results_db(url, boards, now: datetime | None = None, *,
+                    processed_at: None = None) -> dict[str, Any]: ...
+
+
+@overload
+def read_results_db(url, boards, now: datetime | None = None, *,
+                    processed_at: datetime) -> dict[str, Any] | UnchangedResults: ...
+
+
+def read_results_db(url, boards, now: datetime | None = None, *,
+                    processed_at: datetime | None = None) -> dict[str, Any] | UnchangedResults:
+    """Read the timestamp first and project the payload only when needed."""
+    checked_at = now or datetime.now(timezone.utc)
+    if processed_at is not None and not 0 <= (checked_at - processed_at).total_seconds() < RESULTS_MAX_AGE:
+        processed_at = None
     with _connect(url) as conn:
-        row = conn.execute('select data from public.workday_results where id = 1').fetchone()
+        if processed_at is None:
+            row = conn.execute('select fetched_at, data from public.workday_results where id = 1').fetchone()
+        else:
+            # One statement keeps the timestamp and payload in the same row snapshot
+            # and avoids an extra round trip when the laptop publishes a new scan.
+            row = conn.execute(
+                """select fetched_at, case when fetched_at = %s then null else data end
+                   from public.workday_results where id = 1""", (processed_at,),
+            ).fetchone()
     if row is None:
         raise ValueError('No laptop results')
-    data = decompress_json(row[0], MAX_RESULTS_BYTES)
+    timestamp, payload = row
+    if not isinstance(timestamp, datetime) or timestamp.utcoffset() is None:
+        raise ValueError('Invalid row timestamp')
+    if payload is None and processed_at is not None and timestamp == processed_at:
+        check_timestamp_fresh(timestamp, now or datetime.now(timezone.utc))
+        return UnchangedResults(timestamp)
+    data = decompress_json(payload, MAX_RESULTS_BYTES)
     if len(json.dumps(data)) > MAX_RESULTS_BYTES:
         raise ValueError('Results too large')
-    return check_fresh(data, boards, now)
+    if validate_results(data, boards) != timestamp:
+        raise ValueError('Results timestamp does not match row timestamp')
+    check_timestamp_fresh(timestamp, now or datetime.now(timezone.utc))
+    return cast(dict[str, Any], data)
 
 
 def write_results_db(url, data):
@@ -161,6 +203,10 @@ def write_results_db(url, data):
     if len(raw) > MAX_RESULTS_BYTES:
         raise ValueError('Results too large')
     require_storable_text(data)
+    packed = compress_json(raw.encode('ascii'))
+    # Reserve space for the single key and JSONB headers in the column.
+    if len(packed['zlib_b64']) + 64 > MAX_STORED_RESULTS_BYTES:
+        raise ValueError('Compressed results too large for the database')
     with _connect(url) as conn:
         saved = conn.execute(
             """insert into public.workday_results (id, fetched_at, data)
@@ -171,7 +217,7 @@ def write_results_db(url, data):
                where public.workday_results.fetched_at < excluded.fetched_at
                   -- A row dated in the future came from a wrong laptop clock.
                   or public.workday_results.fetched_at > now() + make_interval(secs => %(skew)s)""",
-            {'fetched_at': data['fetched_at'], 'data': Jsonb(compress_json(raw.encode('ascii'))),
+            {'fetched_at': data['fetched_at'], 'data': Jsonb(packed),
              'skew': CLOCK_SKEW},
         ).rowcount
     if saved == 0:

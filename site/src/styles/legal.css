@@ -1,0 +1,27 @@
+/* Privacy, terms, not found and the footer on every page. */
+body { display: flex; flex-direction: column; }
+main { flex: 1; min-width: 0; }
+
+.site-footer { border-top: 1px solid var(--border); padding: 16px 0; font-size: 14px; color: var(--muted); }
+.site-footer .container { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; width: 100%; }
+.footer-link:hover { color: var(--text); text-decoration: underline; }
+
+.doc-page { max-width: 760px; }
+.doc { padding: 24px; overflow-wrap: anywhere; }
+.doc h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.02em; }
+.doc h2 { margin: 28px 0 8px; font-size: 18px; font-weight: 600; }
+.doc p, .doc ul { margin: 8px 0; }
+.doc ul { list-style: disc; padding-left: 20px; }
+.doc li { margin: 4px 0; }
+.doc a:not(.btn) { color: var(--accent-text); text-decoration: underline; }
+.doc-contact { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 8px; }
+.legal-note { margin: 0; font-size: 14px; color: var(--muted); text-align: center; }
+.legal-note a { color: var(--accent-text); text-decoration: underline; }
+
+@media (max-width: 719px) {
+  /* The footer is the last thing on the page, so it makes the room for the fixed tab bar. */
+  main > .page { padding-bottom: 32px; }
+  .site-footer { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .footer-link { display: inline-block; padding: 8px 0; }
+  .doc { padding: 16px; }
+}

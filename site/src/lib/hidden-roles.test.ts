@@ -23,6 +23,18 @@ test("an older dismissal saved by job identity is still named", () => {
   ]);
 });
 
+test("Settings names hides made through a Jobright copy after it merges", () => {
+  const jobright = job("Woven", "Internship Software", "jobright-copy");
+  const board = {
+    ...job("Woven by Toyota", "Software Intern", "board-copy"),
+    member_identities: ["board-copy", "jobright-copy"],
+    member_role_labels: [{ company: jobright.company, title: jobright.title }],
+  };
+  for (const id of [jobright.identity, roleId(jobright)]) {
+    assert.deepEqual(matchHiddenRoles([id], [board]), [{ id, company: board.company, title: board.title }]);
+  }
+});
+
 test("a restored row goes back into order without changing the input", () => {
   const rows = [{ id: "gone", company: null, title: null }, { id: "a", company: "Acme", title: "Intern" }];
   assert.deepEqual(sortHiddenRoles(rows).map((row) => row.id), ["a", "gone"]);

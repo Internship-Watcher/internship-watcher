@@ -43,6 +43,20 @@ class WorkdayChecksDatabaseTests(unittest.TestCase):
         conn.execute('set role workday_laptop')
         return conn
 
+    def test_processed_timestamp_omits_data_on_the_wire(self):
+        stamp = datetime.now(timezone.utc) - timedelta(minutes=10)
+        results = {'schema': 1, 'fetched_at': stamp.isoformat(), 'boards': {}}
+        with patch.object(workday_results, '_connect', side_effect=lambda url: self.restricted_connection()):
+            workday_results.write_results_db('unused', results)
+            with patch.object(workday_results, 'decompress_json', wraps=workday_results.decompress_json) as decode:
+                self.assertEqual(workday_results.read_results_db('unused', [BOARD], processed_at=stamp),
+                                 workday_results.UnchangedResults(stamp))
+                decode.assert_not_called()
+            later = stamp + timedelta(minutes=1)
+            results['fetched_at'] = later.isoformat()
+            workday_results.write_results_db('unused', results)
+            self.assertEqual(workday_results.read_results_db('unused', [BOARD], processed_at=stamp), results)
+
     def test_candidate_rotation_bound_scope_and_seen_exclusion_as_laptop(self):
         seen = {self.ids[0]}
         with patch.object(workday_results, '_connect', side_effect=lambda url: self.restricted_connection()):

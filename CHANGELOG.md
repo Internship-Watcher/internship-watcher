@@ -8,16 +8,24 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Then apply `20261231000100_user_data_controls.sql`, also before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, and `20270101000400_posting_signals.sql` in order between pipeline runs, before this release reaches `main`: the new pipeline needs them too. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 ### Added
 
+- Internships for Winter, Spring and Summer 2028 are now included, and the season filter lists them.
+- Limits are sized for August to October volume, about twice winter's, and tested at three times today's jobs. The site's shared copy of the list is stored about a third smaller at that size.
+- New Greenhouse, Lever, and Ashby listings can show pay and sponsorship after the pipeline saves them. The twice-daily full scan covers deferred jobs.
+- Site: a Privacy page, a placeholder Terms page, a footer with them and a Report a problem link, a "page not found" page, and link previews with a generated image. The new optional `NEXT_PUBLIC_SITE_URL` sets the address used in previews.
 - Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
 - Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
+- Discord `#alerts` warns when the database reaches 250 MB, half of what Supabase's free plan allows.
 
 ### Changed
 
+- The website keeps one shared copy of the job list for all its servers and downloads only the jobs that changed, so it fits Supabase's free download limit. Watched searches check about every five minutes instead of every minute.
+- The pipeline reuses the laptop's Workday scan until a new scan arrives or the config changes. A scan can now be up to 7 MiB before compression, up from 5.
+- The pipeline counts jobs that have been closed for 30 days each day and can delete them (`delete_old_jobs`, off by default). Page views are deleted after 13 months.
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
@@ -28,7 +36,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - Titles that say "Graduate" are under the Grad tab, and BS/MS roles are under both tabs. A New grad tab says those roles are coming soon.
 - The status page is only for site owners now, and the footer link to it is gone.
 - The status page shows Unknown when its last check is over 30 minutes old.
-- The pipeline downloads far less from Supabase, to stay within the free plan's 5 GB a month: an estimated 1.5 GB, down from about 7.9. The laptop's results and the short link cache are stored compressed, and list and board jobs are compared inside the database. Which jobs open and close is unchanged.
+- The pipeline downloads far less from Supabase, to stay within the free plan's 5 GB a month: an estimated 1.5 GB, down from about 7.9. The laptop's results and the short link cache are stored compressed, and list and board jobs are compared inside the database.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
 - RTX and HP Inc. are searched twice, once filtered to the intern job type and once as before. In a full scan on December 18 the filter found 75 of 77 RTX roles and all 76 HP roles; the capped default search found 29 and 44.
 - Walmart is read to 5 pages instead of 20. Its other internships are in the first three pages; the rest were pharmacy listings.
@@ -36,6 +44,14 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 
 ### Fixed
 
+- The optional posting scan stays within the pipeline time budget and can pick up committed jobs after a feed change-log failure.
+- The posting scan skips invalid results individually, timestamps board replies, and reports all unchecked jobs for the full scan.
+- Pay filters ignore application fees, and sponsorship refusals for interns or this role override general welcomes.
+- A server with a cached feed version can recover from yesterday's checkpoint during an outage.
+- Recently closed copies can protect older listings from cleanup when deleting them would bring back a duplicate.
+- The laptop pauses Jobright detail checks when Jobright redirects to its security challenge.
+- New jobs and closings reach the public feed before uncached short-link lookups begin. If that pass fails, the published feed and health reporting remain available.
+- A job listed by both Jobright and another source shows once when the match is certain (about 340 fewer duplicates on December 30). Saving or hiding either copy still counts. If the company already closed the job, Jobright's copy is hidden too.
 - Company suggestions in Settings cover every company with an open role. They came from 1,000 jobs at most.
 - The feed's Location filter and the locations in Settings treat a state's name and abbreviation alike, so "Texas" and "TX" find the same roles. "CA" also finds Canada, but no longer Chicago.
 - `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.
@@ -43,6 +59,7 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - A known job that a feed lists as active again can reopen, whatever its age. New listings still have an age limit.
 - A malformed listing or status is skipped and reported instead of crashing a run or reopening a closed job, and the rest of that list still loads.
 - An incomplete Jobright list is reported as degraded instead of healthy.
+- A short Jobright list no longer counts as a failed read, which used to stop all Jobright closing. A list is complete when it reaches its end marker.
 - Closing: a Workday job that returns quickly no longer closes on its old timer, and an older observation can't undo a newer closing. Laptop closings use the scan's time, so a newer scan can always reopen a job.
 - Workday listings that answer with the error code `HTTP_404` now close. One failed search, one overlong title or a slow board no longer costs the laptop's whole result, and a job found removed is checked again, using up to half of each run's checks, until the pipeline has closed it.
 - Remote SmartRecruiters jobs keep their country, so `exclude_locations` applies to them.

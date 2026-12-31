@@ -27,9 +27,10 @@ The Discord bot lives in a separate repository, [`avyukthNarra/internship-watche
 Each run:
 
 1. Loads `config.json` and calls `watcher.discover()` to read and filter the company boards and lists.
-2. Turns `go.vansh.nyc` short links into the real posting links.
-3. Saves the jobs, keeping the time each one was first seen, and closes the ones that are gone.
-4. Saves a source-health summary and sends it to the alert Worker.
+2. Applies any stored short-link targets, saves new jobs and closings, and refreshes the public feed. Jobs keep the time each one was first seen.
+3. Resolves remaining short links, saves the results, and refreshes the public feed again if any job URL changed.
+4. Reads the final job counts, saves a source-health summary, and sends it to the alert Worker.
+5. The workflow checks eligible new jobs for [pay and sponsorship](site/README.md#pay-and-sponsorship-filters).
 
 | File | Job |
 | --- | --- |
@@ -37,12 +38,13 @@ Each run:
 | `watcher.py` | Reads boards and lists, and applies the filters |
 | `job_feeds.py` | Board addresses and response checks |
 | `job_utils.py` | Job identity, field cleaning and season matching |
-| `shortlinks.py`, `net_safety.py` | Short links, and the check that a link points to a public address |
+| `cleanup.py` | Daily job and page-view retention |
+| `publish_shortlinks.py`, `shortlinks.py`, `net_safety.py` | Cached URL updates, bounded short-link lookups, and public-address checks |
 | `db.py`, `state_db.py` | Jobs, closings and saved state in Supabase |
 | `source_health.py` | Source health and the run's exit status |
 | `project_config.py` | Checks `config.json` |
 | `workday_fetch.py`, `workday_results.py` | The laptop's Workday scan, and the checks on its results |
-| `publish_postings.py` | Publishes the website's pay and sponsorship data (`postings.yml`, twice a day) |
+| `posting_signals.py`, `publish_postings.py` | Publish incremental posting signals and the twice-daily full scan |
 | `verify_boards.py`, `discover_boards.py` | Check boards, and find new ones |
 
 ### When a job closes
@@ -54,20 +56,22 @@ Each run:
 | SimplifyJobs, vanshb03 | The list marks it inactive, or it is missing for 24 hours |
 | Jobright | Missing for 30 days (`jobright.missing_grace_days`), or for 24 hours if the laptop confirms the page was taken down |
 
-A failed or incomplete read never closes jobs. That includes a SimplifyJobs or vanshb03 list that suddenly loses more than half of its open jobs, and a Jobright repository with fewer than 100 readable rows. A Jobright job the laptop finds still live stays open.
+A failed or incomplete read never closes jobs. That includes a SimplifyJobs or vanshb03 list that suddenly loses more than half of its open jobs. Every Jobright list needs a table header, at least 20 valid rows with no duplicates, and a `TABLE_END` comment after the last row. A Jobright job the laptop finds still live stays open.
 
 ### Short links
 
 vanshb03 posts `go.vansh.nyc` links. The pipeline looks up where each one goes, so the same job from two sources becomes one row. It never opens the employer's page itself.
 
-- **Limits:** 40 requests per run, half a second apart, within 60 seconds. New jobs go first, then older ones the website still shows.
-- **Failures:** retried after 24 hours. A 429 pauses all lookups for 1 to 24 hours.
-- **Storage:** found links are kept for good, compressed, in `state_docs` under `vansh_shortlinks`. If an existing short link is ever pointed somewhere else, its entry has to be removed by hand.
+- **Limits:** 40 requests per run, at least half a second apart, with new requests starting within 60 seconds. New jobs go first, then older unresolved listings in the site's 45-day window.
+- **Retries:** a failed redirect is retried after 24 hours. A 429 pauses all lookups for 1 to 24 hours.
+- **Storage:** each lookup is stored separately in private `state_parts` under `vansh_shortlinks_by_key`. A run reads only the keys it needs and the shared pause. The pipeline imports the legacy `state_docs` cache on first use and picks up any subsequent writes from an older pipeline. To pick up a changed redirect, clear its cached entry and any legacy copy.
 - **Unresolved links:** the job keeps its short link, and duplicates are matched by company, title, location and season instead.
 
 ### Download limit
 
 Supabase's free plan allows 5 GB of downloads a month, and the pipeline runs about 4,300 times a month. Data sent to the database doesn't count; data read from it does. So a pipeline step must not read a whole table or a large document every run: compare in the database and return only the rows or counts needed.
+
+The pipeline checks the laptop scan's timestamp in Supabase. When it matches a fresh scan already processed with the current config, Supabase sends only the timestamp. The pipeline reuses that scan's health observations and waits for new Workday data before updating listings or closure timers.
 
 ## Setup
 
@@ -97,7 +101,14 @@ Filters apply to every source.
 - **`terms`:** seasons to keep. `keep_unknown_terms` decides what happens to jobs without a season, including SimplifyJobs' `N/A`.
 - **`dedup_days`:** must stay at 30, to match the database's feed view.
 
-A job that a filter starts to exclude is treated as missing and closes under the rules above.
+Existing listings can close under the rules above when a filter excludes them.
+
+### Job retention
+
+Once a day the pipeline logs how many jobs have been closed for at least 30 days. With `delete_old_jobs` set to `true` in `config.json` it also deletes them, up to 1,000 a day. It is off by default. `python cleanup.py` prints the count without deleting anything.
+
+Open jobs are never deleted. Closed jobs stay if someone saved, tracked or was notified about them, or if any open job could be another copy of the same one, because deleting the closed copy could bring a duplicate back. "Not interested" choices are stored separately and keep working after the job is deleted.
+Recently closed copies can protect older listings with the same identity from deletion.
 
 ### Company boards
 
@@ -160,4 +171,4 @@ gitleaks git --redact --no-banner --verbose .
 
 - **A board returns 404:** its name probably changed. Check the new one with `verify_boards.py` before editing `config.json`.
 - **No new Workday jobs:** see [`laptop/README.md`](laptop/README.md#troubleshooting).
-- **A run failed:** a run fails on a database error, when it can't send its health summary, or when more than five sources (or at least 10% of them) have been down for 5 hours. The alert Worker reports single sources.
+- **A run failed:** a run fails on a database error, when it can't send its health summary, or when more than five sources (or at least 10% of them) have been down for 5 hours. The alert Worker reports single sources. Errors during the short-link pass leave the jobs, closings and first feed refresh published and still let the pipeline send health.

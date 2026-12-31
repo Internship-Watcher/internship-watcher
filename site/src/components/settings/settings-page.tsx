@@ -31,7 +31,7 @@ type Profile = {
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
-const TERM_SUGGESTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027"] as const;
+const TERM_SUGGESTIONS = ["Summer 2027", "Fall 2027", "Spring 2027", "Winter 2027", "Summer 2028", "Spring 2028", "Winter 2028"] as const;
 const SAVE_ERROR_MSG = "Couldn’t save your changes. Check your connection and try again.";
 
 const emptyPrefs: Preferences = {

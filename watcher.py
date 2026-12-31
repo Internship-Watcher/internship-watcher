@@ -20,7 +20,7 @@ import requests
 
 from job_utils import canonical_url, clean_job, term_matches
 from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
-from workday_results import parse_fetched_at
+from workday_results import UnchangedResults, parse_fetched_at
 
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config.json"
@@ -323,7 +323,8 @@ WORKDAY_MAX_PAGES = 2
 WORKDAY_INTERVAL = 3600
 MAX_RETRY_AFTER = 10  # cap a server-supplied Retry-After on ordinary fetches; keeps a mass 429 inside the 15-minute job timeout (24 threads)
 WORKDAY_MAX_RETRY_AFTER = 6 * 3600  # cap a server-supplied Retry-After
-WORKDAY_RESULTS_LOADER: Callable[[list[str]], dict[str, Any]] | None = None  # callable(boards) -> validated laptop results, set by pipeline.py
+LAPTOP_RESULTS_URL = "workday:laptop-results"
+WORKDAY_RESULTS_LOADER: Callable[[list[str]], dict[str, Any] | UnchangedResults] | None = None
 
 
 def workday_posted_date(value, now=None):
@@ -651,9 +652,11 @@ def fetch_vanshb03(cfg):
     return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg), aged_jobs=aged)
 
 
-# Each upstream repository currently publishes its 100 most recent listings.
-JOBRIGHT_MIN_ROWS_PER_REPO = 100
+JOBRIGHT_MIN_ROWS_PER_REPO = 20
 
+JOBRIGHT_HEADER = re.compile(r"^\s*\|\s*Company\s*\|\s*Job Title\s*\|")
+JOBRIGHT_TABLE_END = re.compile(r"\s*<!--.*\bTABLE_END\b.*-->\s*")
+JOBRIGHT_SEPARATOR = re.compile(r"\s*\|(?:\s*:?-+:?\s*\|)+\s*")
 JOBRIGHT_ROW = re.compile(
     r"^\|\s*(?:\*\*\[(?P<company>.+?)\]\(.*?\)\*\*|↳)\s*"
     r"\|\s*\*\*\[(?P<title>.+?)\]\((?P<url>https://jobright\.ai/jobs/info/(?P<jid>[0-9a-f]+)\S*?)\)\*\*\s*"
@@ -682,12 +685,23 @@ def fetch_jobright(cfg):
         parsed_rows = 0
         repo_ids = set()
         malformed = False
+        table_started = table_ended = False
         for line in text.splitlines():
+            if JOBRIGHT_HEADER.match(line):
+                table_started = True
+                continue
+            if JOBRIGHT_TABLE_END.fullmatch(line):
+                table_ended = table_started
+                continue
             m = JOBRIGHT_ROW.match(line)
             if not m:
-                if "jobright.ai/jobs/info/" in line:
+                if ("jobright.ai/jobs/info/" in line
+                        or (table_started and not table_ended and line.lstrip().startswith("|")
+                            and not JOBRIGHT_SEPARATOR.fullmatch(line))):
                     malformed = True
                 continue
+            if not table_started or table_ended:
+                malformed = True
             company = m["company"] or company  # ↳ rows inherit the company
             if not company or INVALID_DB_TEXT.search(company):
                 malformed = True
@@ -720,7 +734,7 @@ def fetch_jobright(cfg):
                     "date_posted": posted.timestamp(),
                 }
             )
-        if malformed or len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
+        if not table_ended or malformed or len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
             complete = False
             error = (f"Incomplete Jobright snapshot ({len(repo_ids)} distinct valid rows)"
                      if parsed_rows else "No parseable Jobright rows")
@@ -735,7 +749,7 @@ class DiscoveredJobs(list):
     """Filtered jobs plus successful board snapshots, before filtering."""
     def __init__(self, jobs, boards, feeds=None, workday_checks=None, workday_checked_at=None,
                  feed_present_ids=None, feed_inactive_ids=None, feed_title_excluded_ids=None,
-                 jobright_checks=None, *, aged_feed_jobs=()):
+                 jobright_checks=None, *, aged_feed_jobs=(), unchanged_sources=frozenset()):
         super().__init__(jobs)
         self.boards = boards
         self.feeds = feeds or set()
@@ -746,6 +760,7 @@ class DiscoveredJobs(list):
         self.feed_title_excluded_ids = feed_title_excluded_ids or {}
         self.jobright_checks = jobright_checks or {}
         self.aged_feed_jobs = aged_feed_jobs
+        self.unchanged_sources = unchanged_sources
 
 
 def discover(cfg):
@@ -780,20 +795,25 @@ def discover(cfg):
     jobright_enabled = cfg.get("jobright", {}).get("enabled", False)
     laptop = None
     laptop_checked_at = None
+    unchanged_sources = frozenset()
     if use_laptop and (workday or jobright_enabled):
-        laptop_health_url = "workday:laptop-results"
         try:
             loaded = loader([company_board(c) for c in workday])
-            laptop_checked_at = parse_fetched_at(loaded["fetched_at"])
-            laptop = loaded
-            SOURCE_HEALTH[laptop_health_url] = {"ok": True, "last_success": time.time()}
+            if isinstance(loaded, UnchangedResults):
+                unchanged_sources = frozenset([LAPTOP_RESULTS_URL, *(
+                    board_url("workday", company_board(c)) for c in workday
+                )])
+            else:
+                laptop_checked_at = parse_fetched_at(loaded["fetched_at"])
+                laptop = loaded
+                SOURCE_HEALTH[LAPTOP_RESULTS_URL] = {"ok": True, "last_success": time.time()}
         except Exception as exc:  # a missing table, stale row or DB error only skips Workday
             print(f"[warn] Laptop Workday results unavailable: {type(exc).__name__}")
-            previous_laptop = SOURCE_HEALTH.get(laptop_health_url, {})
+            previous_laptop = SOURCE_HEALTH.get(LAPTOP_RESULTS_URL, {})
             unavailable_since = (getattr(exc, "unavailable_since", None)
                                  or previous_laptop.get("laptop_unavailable_since")
                                  or time.time())
-            SOURCE_HEALTH[laptop_health_url] = {
+            SOURCE_HEALTH[LAPTOP_RESULTS_URL] = {
                 "ok": False,
                 "skipped": True,
                 "error": "Laptop Workday results unavailable",
@@ -841,7 +861,8 @@ def discover(cfg):
     with ThreadPoolExecutor(max_workers=24) as executor:
         other_results = list(executor.map(company_jobs, others))
     roles = board_roles(cfg)
-    for company, found in other_results + [workday_jobs(c) for c in workday]:
+    workday_results = [] if unchanged_sources else [workday_jobs(c) for c in workday]
+    for company, found in other_results + workday_results:
         # Non-top boards are broad employers: keep only titles in a configured role.
         wanted = found if company.get("top", True) or roles is None else [
             j for j in found if roles.search((j.get("title") or "").lower())]
@@ -890,4 +911,4 @@ def discover(cfg):
                           feed_present_ids=feed_present_ids, feed_inactive_ids=feed_inactive_ids,
                           feed_title_excluded_ids=feed_title_excluded_ids,
                           jobright_checks=laptop.get("jobright_checks") if laptop and jobright_enabled else None,
-                          aged_feed_jobs=list(eligible(aged)))
+                          aged_feed_jobs=list(eligible(aged)), unchanged_sources=unchanged_sources)

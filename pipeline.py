@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """Fetch matching internships and synchronize them to Supabase."""
-import copy
+import hashlib
 import json
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
 import psycopg
 
+import cleanup
 import db
 import state_db
-import shortlinks
 import watcher
 import workday_results
+from posting_signals import stage_candidates
 from project_config import validate_config
+from publish_shortlinks import VanshShortlinks
 from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
                            open_jobs_history, source_job_counts)
 
@@ -24,7 +27,8 @@ from source_health import (JOB_SOURCE_GROUPS, build_health, health_exit_code,
 CONFIG_PATH = Path(__file__).with_name("config.json")
 # Job-data numbers the alert Worker checks; None means unknown (failed read).
 SOURCE_DATA_FIELDS = ("open_jobs_by_source", "open_jobs_by_source_24h_max")
-DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at", *SOURCE_DATA_FIELDS)
+DATA_FIELDS = ("open_jobs", "open_jobs_24h_max", "newest_first_seen", "postings_snapshot_at", "database_bytes",
+               *SOURCE_DATA_FIELDS)
 
 
 def monitor_source(record):
@@ -43,7 +47,7 @@ def eligible_live_jobs(conn, ids, cfg):
                                    where id = any(%s::text[]) and closed_at is null""", (sorted(ids),)).fetchall()
     except psycopg.Error as exc:
         print(f"Live-check eligibility lookup failed: {type(exc).__name__}", file=sys.stderr)
-        return set()
+        return None
     roles = watcher.board_roles(cfg)
     limited = {watcher.company_board(c) for c in cfg.get("companies", [])
                if c["ats"] == "workday" and c.get("top") is False}
@@ -97,25 +101,67 @@ def main():
     cfg = json.loads(CONFIG_PATH.read_text())
     validate_config(cfg)
 
-    if cfg.get("workday_source") == "laptop":
-        # Workday is fetched by the laptop (GitHub runners are blocked) and read from Supabase.
-        watcher.WORKDAY_RESULTS_LOADER = lambda boards: workday_results.read_results_db(
-            os.environ["DATABASE_URL"], boards)
-
     previous_health = state_db.load_health()
     previous_sources = previous_health.get("sources", {})
     watcher.SOURCE_HEALTH.clear()
     watcher.SOURCE_HEALTH.update(previous_sources)
 
-    all_jobs = watcher.discover(cfg)
+    previous_loader = watcher.WORKDAY_RESULTS_LOADER
+    config_hash = None
+    marker = None
+    processed_at = None
+    previous_workday_matches = 0
+    payload_skipped = False
+    if cfg.get("workday_source") == "laptop":
+        config_hash = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode("ascii")).hexdigest()
+        marker = previous_health.get(state_db.WORKDAY_PROCESSED)
+        if (isinstance(marker, dict) and marker.get("config_hash") == config_hash
+                and type(marker.get("matching_jobs")) is int and marker["matching_jobs"] >= 0):
+            try:
+                processed_at = workday_results.parse_fetched_at(marker.get("fetched_at"))
+                previous_workday_matches = marker["matching_jobs"]
+            except ValueError:
+                pass
+
+        def load_laptop_results(boards):
+            nonlocal payload_skipped
+            url = os.environ["DATABASE_URL"]
+            if (processed_at is not None
+                    and previous_sources.get(watcher.LAPTOP_RESULTS_URL, {}).get("ok") is True
+                    and all(type(previous_sources.get(watcher.board_url("workday", board), {}).get("ok")) is bool
+                            for board in boards)):
+                results = workday_results.read_results_db(url, boards, processed_at=processed_at)
+                payload_skipped = isinstance(results, workday_results.UnchangedResults)
+                return results
+            return workday_results.read_results_db(url, boards)
+
+        watcher.WORKDAY_RESULTS_LOADER = load_laptop_results
+
+    def forget_failed_skip():
+        if payload_skipped:
+            try:
+                state_db.forget_workday_processed(marker)
+            except Exception as exc:
+                print(f"Workday marker reset failed: {type(exc).__name__}", file=sys.stderr)
+
+    try:
+        all_jobs = watcher.discover(cfg)
+    except Exception:
+        forget_failed_skip()
+        raise
+    finally:
+        watcher.WORKDAY_RESULTS_LOADER = previous_loader
+    unchanged_sources = getattr(all_jobs, "unchanged_sources", frozenset())
     current_sources = {
         url: record for url, record in watcher.SOURCE_HEALTH.items()
-        if record is not previous_sources.get(url)
+        if url in unchanged_sources or record is not previous_sources.get(url)
     }
     now = time.time()
 
     write_attempted = False
     sync_failed = False
+    new_ids: set[str] = set()
+    vansh = VanshShortlinks() if cfg.get("vanshb03", {}).get("enabled", False) else None
     try:
         aged = getattr(all_jobs, "aged_feed_jobs", ())
         if aged:
@@ -126,35 +172,31 @@ def main():
                 print(f"Known listing lookup failed: {type(exc).__name__}", file=sys.stderr)
                 known_ids = set()
             all_jobs.extend(job for job in aged if job["id"] in known_ids)
-        if cfg.get("vanshb03", {}).get("enabled", False):
-            cache = state_db.load_shortlinks()
-            previous_cache = copy.deepcopy(cache)
-            stored_jobs = db.load_unresolved_vansh_jobs(now)
-            original_urls = {job["id"]: job["url"] for job in stored_jobs}
-            # Current discoveries first; backfill older visible rows with the
-            # remaining request budget. Do not upsert/reopen historical rows.
-            shortlinks.resolve_jobs([*all_jobs, *stored_jobs], cache)
-            if cache != previous_cache:
-                # Save before job writes: retries reuse successful resolutions.
-                write_attempted = True
-                state_db.save_shortlinks(cache)
-            write_attempted = True
-            db.update_resolved_job_urls(stored_jobs, original_urls)
+        if vansh is not None:
+            vansh.apply_cached(all_jobs)
         write_attempted = True
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
         eligible_ids = {source: set() for source in feed_seen_ids}
+        workday_matches = previous_workday_matches if unchanged_sources else 0
         for job in all_jobs:
             if job.get("feed") in eligible_ids:
                 eligible_ids[job["feed"]].add(job["id"])
+            if config_hash is not None and job.get("feed") == "boards" and job["id"].startswith("workday:"):
+                workday_matches += 1
         jobright_checks = getattr(all_jobs, "jobright_checks", {})
         workday_checks = getattr(all_jobs, "workday_checks", {})
         workday_checked_at = getattr(all_jobs, "workday_checked_at", None)
         jobright_live_ids = {job_id for job_id, status in jobright_checks.items() if status == "live"}
         workday_live_ids = {job_id for job_id, status in workday_checks.items() if status == "live"}
+        laptop_checks_consumed = ("jobright" in feed_seen_ids
+                                  or not any(status in ("live", "removed") for status in jobright_checks.values()))
         # Count prior open rows first and commit their closures with the new listings.
         with db.connect() as conn:
             live_eligible_ids = eligible_live_jobs(conn, jobright_live_ids | workday_live_ids, cfg)
+            if live_eligible_ids is None:
+                laptop_checks_consumed = False
+                live_eligible_ids = set()
             db.close_missing_feed_jobs(feed_seen_ids, now, getattr(all_jobs, "feed_inactive_ids", {}),
                                        jobright_missing_grace_days=cfg.get("jobright", {}).get(
                                            "missing_grace_days", db.DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS),
@@ -172,8 +214,10 @@ def main():
                     # Continue only if the outer transaction survived the savepoint error.
                     if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
                         raise
+                    laptop_checks_consumed = False
                     print(f"Jobright detail closure failed: {type(exc).__name__}", file=sys.stderr)
-            new_ids = db.upsert_jobs(all_jobs, now, conn=conn, workday_checked_at=workday_checked_at)
+            pending_new_ids = db.upsert_jobs(all_jobs, now, conn=conn, workday_checked_at=workday_checked_at)
+        new_ids = pending_new_ids
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {
             source for source in boards
@@ -203,6 +247,8 @@ def main():
         removed = {job_id for job_id, status in workday_checks.items() if status == "removed"}
         if removed:
             db.close_confirmed_workday_jobs(removed, raw_board_seen_ids, now, workday_checked_at)
+        if os.environ.get("DATABASE_URL"):
+            cleanup.run_daily(datetime.fromtimestamp(now, timezone.utc), delete_jobs=cfg.get("delete_old_jobs", False))
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         sync_failed = True
@@ -215,14 +261,27 @@ def main():
                 print(f"Feed snapshot refresh failed: {type(exc).__name__}: {exc}", file=sys.stderr)
                 sync_failed = True
     if sync_failed:
+        if new_ids:
+            stage_candidates(all_jobs, new_ids)
+        forget_failed_skip()
         return 1
+    resolved_urls: dict[str, str] = {}
+    if vansh is not None:
+        try:
+            resolved_urls = vansh.resolve_after_publish(all_jobs, new_ids, now)
+        except Exception as exc:
+            print(f"Shortlink sync failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            sync_failed = True
+            forget_failed_skip()
+
+    stage_candidates(all_jobs, new_ids, resolved_urls)
 
     # Cheap reads after this run's writes; a failure is reported as unknown, never fatal.
     data = db.read_data_summary(now)
     open_jobs_hourly = open_jobs_history(previous_health.get("open_jobs_hourly"), data["open_jobs"], now)
     data["open_jobs_24h_max"] = max((n for _, n in open_jobs_hourly), default=None) if data["open_jobs"] is not None else None
     counts = source_job_counts(data.get("open_jobs_by_source"))
-    if counts is not None and current_sources.get("workday:laptop-results", {}).get("ok") is False:
+    if counts is not None and current_sources.get(watcher.LAPTOP_RESULTS_URL, {}).get("ok") is False:
         counts.pop("workday", None)
     previous_group_history = previous_health.get("open_jobs_by_source_hourly")
     if not isinstance(previous_group_history, dict):
@@ -235,12 +294,14 @@ def main():
             {group: max(n for _, n in group_history[group]) for group in counts} if counts is not None else None
         )
 
+    matching_jobs = len(all_jobs) + (previous_workday_matches if unchanged_sources else 0)
     health = build_health(
         current_sources,
         previous_sources,
         now=now,
-        matching_jobs=len(all_jobs),
+        matching_jobs=matching_jobs,
         new_jobs=len(new_ids),
+        unchanged_sources=unchanged_sources,
     )
     source_records = {
         # skipped/last_attempt/retry_at keep the Workday hourly throttle and block cooldown working.
@@ -262,24 +323,37 @@ def main():
         "open_jobs_hourly": open_jobs_hourly,
         "open_jobs_by_source_hourly": group_history,
     }
+    exit_code = int(sync_failed) or health_exit_code(health)
+    completed_stamp = processed_at if unchanged_sources else workday_checked_at
     try:
-        state_db.save_health(health_doc)
+        if (not exit_code and config_hash is not None and completed_stamp is not None
+                and completed_stamp.timestamp() <= now and laptop_checks_consumed
+                and current_sources.get(watcher.LAPTOP_RESULTS_URL, {}).get("ok") is True):
+            health_doc[state_db.WORKDAY_PROCESSED] = {
+                "fetched_at": completed_stamp.isoformat(), "config_hash": config_hash,
+                "matching_jobs": workday_matches,
+            }
+            monitor_ok = state_db.save_health(health_doc, confirm=lambda: publish_monitor_health(health_doc))
+        else:
+            state_db.save_health(health_doc)
+            monitor_ok = publish_monitor_health(health_doc)
     except Exception as exc:
         print(f"Database pipeline failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        forget_failed_skip()
         return 1
 
-    print(f"Found {len(all_jobs)} matching postings, {len(new_ids)} new.")
+    print(f"Found {matching_jobs} matching postings, {len(new_ids)} new.")
+    sync_status = "shortlink sync failed" if sync_failed else "database sync OK"
     print(
         f"Sources: {health['successful_sources']} OK, {health['failed_sources']} failed "
-        f"({health['stale_failed_sources']} stale); database sync OK."
+        f"({health['stale_failed_sources']} stale); {sync_status}."
     )
     for url, record in sorted(source_records.items()):
         if record.get("skipped"):
             print(f"  SKIPPED: {url} — {record.get('error', 'skipped')}")
         elif not record.get("ok"):
             print(f"  FAILED: {url} — {record.get('error', 'unknown error')}")
-    monitor_ok = publish_monitor_health(health_doc)
-    return health_exit_code(health) or int(not monitor_ok)
+    return exit_code or int(not monitor_ok)
 
 
 if __name__ == "__main__":
