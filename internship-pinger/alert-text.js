@@ -37,6 +37,7 @@ export function discordTime(ms) {
 export const JOB_SOURCE_NAMES = Object.freeze({
   greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", smartrecruiters: "SmartRecruiters",
   oracle: "Oracle", workday: "Workday", simplify: "SimplifyJobs", vanshb03: "vanshb03", hackedrico: "HackedRico", jobright: "Jobright",
+  usajobs: "USAJOBS",
 });
 
 const BOARD_NAMES = new Map([
@@ -54,6 +55,7 @@ export function quietSourceName(source, list) {
       if (owner === "SimplifyJobs") return "SimplifyJobs";
       if (owner === "vanshb03") return "vanshb03";
       if (owner === "HackedRico") return "HackedRico";
+      if (url.hostname === "data.usajobs.gov") return "USAJOBS";
       return `The list at ${url.hostname}`;
     }
     const tenantHost = url.hostname.endsWith(".myworkdayjobs.com") || url.hostname.endsWith(".oraclecloud.com");

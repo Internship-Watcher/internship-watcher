@@ -4924,6 +4924,9 @@
     "enabled": true,
     "max_age_days": 14
   },
+  "usajobs": {
+    "enabled": true
+  },
   "simplify": {
     "enabled": true,
     "include_categories": [
