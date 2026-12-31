@@ -29,7 +29,7 @@ test("every call names the account the page was rendered for", async () => {
   await requests.save(discord, true);
   await requests.off(discord);
   await requests.test("phone");
-  await requests.removeDevice("d1");
+  await requests.db.rpc("remove_alert_device", { p_user: "user-a", p_id: "d1" });
   assert.equal(calls.length, 5);
   for (const [name, args] of calls) assert.equal(args.p_user, "user-a", name);
 });
@@ -65,7 +65,7 @@ test("a schedule edit made while Turn on is waiting doesn't drop it", async () =
   assert.deepEqual(enabled(calls), [null, true, null]);
 });
 
-test("Turn off beats a waiting Turn on, and is repeated after a save already sent", async () => {
+test("Turn off beats a waiting Turn on while a save is in flight", async () => {
   const { requests, calls, hold, settle } = setup();
   hold();
   const first = requests.save(discord, null);
@@ -76,5 +76,42 @@ test("Turn off beats a waiting Turn on, and is repeated after a save already sen
   assert.equal(await on, null);
   await Promise.all([first, off]);
   await settle();
-  assert.deepEqual(enabled(calls), [null, false, false]);
+  assert.deepEqual(enabled(calls), [null, false]);
+});
+
+test("Turn off invalidates a Turn on still registering a phone", async () => {
+  const { requests, calls } = setup();
+  let finishRegistration!: (added: boolean) => void;
+  const registration = new Promise<boolean>(resolve => { finishRegistration = resolve; });
+  const phone = defaultChannel("phone");
+  const enable = requests.save(phone, true, () => registration);
+  await requests.off(phone);
+  finishRegistration(true);
+  assert.equal(await enable, null);
+  assert.deepEqual(enabled(calls), [false]);
+});
+
+test("a timed-out Turn on carries the revision from before Turn off", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let revision = 7;
+  let active = false;
+  let finishEnable!: () => void;
+  const requests = alertRequests("user-a", { rpc: async (_name, args) => {
+    if (args?.p_enabled === true) {
+      await new Promise<void>(resolve => { finishEnable = resolve; });
+      if (args.p_consent_revision === undefined || args.p_consent_revision === revision) active = true;
+    } else {
+      revision++;
+      active = false;
+    }
+    return { data: null, error: null };
+  } }, { timezone: () => "UTC", onSwitched: () => {} });
+  const enabling = requests.save({ ...discord, consentRevision: 7 }, true);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(10_000);
+  assert.ok("error" in (await enabling)!);
+  await requests.off(discord);
+  finishEnable();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(active, false);
 });

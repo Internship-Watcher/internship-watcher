@@ -9,10 +9,11 @@ const limit = createRateLimiter({ limit: 30, windowMs: 60_000 });
 const headers = { "Cache-Control": "private, no-store" };
 
 /** How many roles from the last 7 days the signed-in person's filters would have sent. */
-export async function GET() {
+export async function GET(request: Request) {
   const { db, user, error: authError } = await createViewerClient();
   if (authError && authError.name !== "AuthSessionMissingError") return new Response(null, { status: 502, headers });
   if (!user) return new Response(null, { status: 401, headers });
+  if (new URL(request.url).searchParams.get("viewer") !== user.id) return new Response(null, { status: 409, headers });
   if (limit(user.id)) return new Response(null, { status: 429, headers });
   try {
     const [{ data, error }, companies, snapshot] = await Promise.all([

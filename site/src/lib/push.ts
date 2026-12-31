@@ -140,6 +140,23 @@ export async function registerDevice(db: AlertDb, env: PushEnv, userId: string, 
   return "added";
 }
 
+/** Confirm ownership at removal, then clean up only the browser address that was removed. */
+export async function removeDevice(db: AlertDb, env: PushEnv, userId: string, device: AlertDevice) {
+  const removed = await call(db, "remove_alert_device", {
+    p_user: userId, p_id: device.id, p_endpoint_hash: device.endpointHash,
+  });
+  if (removed !== true) throw new Error("alert_device_changed");
+  const subscription = await (await env.registration(false))?.pushManager.getSubscription();
+  if (!subscription || await endpointHash(subscription.endpoint) !== device.endpointHash) return false;
+  const saved = marker(env);
+  if (saved && (saved.userId !== userId || saved.endpointHash !== device.endpointHash)) return false;
+  if (!await subscription.unsubscribe().catch(() => false)) return false;
+  // Another tab may have taken ownership while the browser was unsubscribing.
+  const current = marker(env);
+  if (current?.userId === userId && current.endpointHash === device.endpointHash) env.storage.removeItem(MARKER);
+  return true;
+}
+
 /** Stops alerts on this browser. Never throws, so signing out can't be blocked by it. */
 export async function forgetThisDevice(db: AlertDb, env: PushEnv, userId: string) {
   const forget = async () => {

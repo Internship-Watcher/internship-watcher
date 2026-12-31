@@ -10,7 +10,7 @@ import {
   type AlertChannel, type AlertDevice, type AlertFrequency, type AlertScope, type AlertSettings, type ChannelSettings,
 } from "@/lib/alerts";
 import {
-  browserPush, currentEndpointHash, forgetThisDevice, phonePlatform, pushSupported, registerDevice, type AlertDb, type Platform,
+  browserPush, currentEndpointHash, phonePlatform, pushSupported, registerDevice, removeDevice, type AlertDb, type Platform,
 } from "@/lib/push";
 import { createClient } from "@/lib/supabase/client";
 
@@ -94,12 +94,12 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
   useEffect(() => {
     if (prefsSaving) return;
     const controller = new AbortController();
-    fetch("/api/alerts/preview", { cache: "no-store", signal: controller.signal })
+    fetch(`/api/alerts/preview?viewer=${encodeURIComponent(userId)}`, { cache: "no-store", signal: controller.signal })
       .then(response => (response.ok ? response.json() as Promise<Preview> : null))
       .then(setPreview)
       .catch(() => { if (!controller.signal.aborted) setPreview(null); });
     return () => controller.abort();
-  }, [filterKey, prefsSaving]);
+  }, [filterKey, prefsSaving, userId]);
 
   function apply(channel: AlertChannel, data: unknown) {
     const parsed = parseAlertSettings(data);
@@ -166,19 +166,15 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
   async function removePhone(phone: AlertDevice) {
     note("phone", { info: "Removing…" });
     try {
-      if (phone.endpointHash === device.hash) {
-        await forgetThisDevice(requests.db, browserPush(), userId);
+      if (await removeDevice(requests.db, browserPush(), userId, phone)) {
         setDevice(current => ({ ...current, hash: null }));
-      }
-      // forgetThisDevice never fails, so this confirms the phone is really gone.
-      if (parseAlertSettings(await requests.load())?.devices.some(item => item.id === phone.id)) {
-        await requests.removeDevice(phone.id);
       }
       await refresh();
       note("phone", { info: `${phone.label} removed.` });
     } catch (error) {
       console.error("Failed to remove a phone", error);
       note("phone", { error: alertErrorMessage(error) });
+      void refresh();
     }
   }
 
@@ -225,8 +221,9 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
     }
 
     async function turnOn(value: ChannelSettings) {
-      if (channel === "phone" && onPhone && device.supported && !thisPhoneSaved && !await addPhone()) return;
-      void save(value, true, `${name} alerts are on.`);
+      const prepare = channel === "phone" && onPhone && device.supported && !thisPhoneSaved ? addPhone : undefined;
+      if (!prepare) note(channel, { info: "Saving…" });
+      finish(channel, await requests.save(value, true, prepare), `${name} alerts are on.`);
     }
 
     const problem = current && ((current.scope === "top" || onlyTopCompanies) && !companies.length

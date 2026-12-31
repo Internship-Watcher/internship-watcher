@@ -26,7 +26,7 @@ create table public.alert_settings (
   quiet_start int not null default 22 check (quiet_start between 0 and 23),
   quiet_end int not null default 8 check (quiet_end between 0 and 23),
   discord_user_id text,
-  dm_channel_id text,
+  consent_revision int not null default 0,
   consented_at timestamptz,
   cursor_at timestamptz,
   next_due_at timestamptz,
@@ -99,11 +99,18 @@ create table public.alert_deliveries (
     check (state in ('queued', 'sending', 'sent', 'unknown', 'failed', 'cancelled')),
   due_at timestamptz not null default now(),
   send_started_at timestamptz,
+  send_endpoint_hash bytea,
   attempts smallint not null default 0,
   unique (batch_id, target)
 );
 create index alert_deliveries_ready_idx on public.alert_deliveries (due_at, id) where state = 'queued';
 create index alert_deliveries_stuck_idx on public.alert_deliveries (send_started_at) where state = 'sending';
+
+create table public.alert_discord_interactions (
+  id text primary key,
+  created_at timestamptz not null default now()
+);
+create index alert_discord_interactions_prune_idx on public.alert_discord_interactions (created_at);
 
 create table public.alert_control (
   id boolean primary key default true check (id),
@@ -123,9 +130,10 @@ alter table public.alert_ledger enable row level security;
 alter table public.alert_batches enable row level security;
 alter table public.alert_deliveries enable row level security;
 alter table public.alert_control enable row level security;
+alter table public.alert_discord_interactions enable row level security;
 
 revoke all on public.alert_settings, public.alert_devices, public.alert_ledger_keys,
-  public.alert_ledger, public.alert_batches, public.alert_deliveries, public.alert_control
+  public.alert_ledger, public.alert_batches, public.alert_deliveries, public.alert_control, public.alert_discord_interactions
   from public, anon, authenticated, service_role, alert_sender;
 revoke all on sequence public.alert_ledger_keys_key_number_seq, public.alert_batches_id_seq,
   public.alert_deliveries_id_seq from public, anon, authenticated, service_role, alert_sender;
@@ -167,7 +175,7 @@ begin
   update public.alert_settings
   set status = 'paused', paused_reason = p_reason, paused_until = p_until, tests_pending = 0,
       worker = null, lease_until = null, claim_kind = null, claim_through = null,
-      dm_channel_id = case when p_reason in ('unlinked', 'account_changed') then null else dm_channel_id end
+      consent_revision = consent_revision + 1
   where user_id = p_user and channel = p_channel and status <> 'off';
   perform public.alert_cancel(p_user, p_channel);
 end;
@@ -208,7 +216,7 @@ language sql stable security definer set search_path = '' set timezone = 'UTC' a
     'discordLinked', exists (select from public.profiles where user_id = caller.id and discord_user_id is not null),
     'channels', (select jsonb_agg(jsonb_build_object(
       'channel', c.channel, 'status', coalesce(s.status, 'off'),
-      'pausedReason', s.paused_reason, 'pausedUntil', s.paused_until,
+      'consentRevision', coalesce(s.consent_revision, 0), 'pausedReason', s.paused_reason, 'pausedUntil', s.paused_until,
       'frequency', coalesce(s.frequency, 'daily'), 'scope', coalesce(s.scope, 'matches'),
       'timezone', coalesce(s.timezone, 'UTC'), 'dailyHour', coalesce(s.daily_hour, 9),
       'quietStart', coalesce(s.quiet_start, 22), 'quietEnd', coalesce(s.quiet_end, 8)
@@ -224,7 +232,8 @@ $$;
 
 -- p_enabled is true for Turn on, false for Turn off and null for a schedule edit, which keeps the status.
 create function public.set_alert_channel(p_user uuid, p_channel text, p_enabled boolean, p_frequency text, p_scope text,
-  p_timezone text, p_daily_hour int, p_quiet_start int, p_quiet_end int) returns jsonb
+  p_timezone text, p_daily_hour int, p_quiet_start int, p_quiet_end int,
+  p_consent_revision int default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
   caller uuid := public.alert_caller(p_user);
@@ -262,6 +271,9 @@ begin
     return public.get_alert_settings(caller);
   end if;
 
+  if p_enabled and p_consent_revision is distinct from existing.consent_revision then
+    raise exception 'alert_consent_changed' using errcode = '22023';
+  end if;
   if p_enabled and p_channel = 'discord' and linked is null then
     raise exception 'alert_discord_not_linked' using errcode = '22023';
   elsif p_enabled and p_channel = 'phone' and not exists (
@@ -279,7 +291,7 @@ begin
       frequency = p_frequency, scope = p_scope, timezone = p_timezone, daily_hour = p_daily_hour,
       quiet_start = p_quiet_start, quiet_end = p_quiet_end,
       discord_user_id = case when p_enabled and p_channel = 'discord' then linked end,
-      dm_channel_id = case when p_enabled and not new_consent then existing.dm_channel_id end,
+      consent_revision = existing.consent_revision + (not p_enabled)::int,
       consented_at = case when new_consent then changed_at else existing.consented_at end,
       cursor_at = case when new_consent then changed_at else existing.cursor_at end,
       next_due_at = case when not p_enabled then null
@@ -385,24 +397,30 @@ begin
 end;
 $$;
 
-create function public.alert_remove_device(p_user uuid, p_id uuid) returns void
+create function public.alert_remove_device(p_user uuid, p_id uuid, p_endpoint_hash bytea default null) returns boolean
 language plpgsql security definer set search_path = '' as $$
 begin
   perform 1 from public.alert_settings where user_id = p_user and channel = 'phone' for update;
-  delete from public.alert_devices where user_id = p_user and id = p_id;
+  delete from public.alert_devices where user_id = p_user and id = p_id
+    and (p_endpoint_hash is null or endpoint_hash = p_endpoint_hash);
   if found then
     perform public.alert_cancel(p_user, 'phone', p_id::text);
     if not exists (select from public.alert_devices where user_id = p_user) then
       perform public.alert_pause_channel(p_user, 'phone', 'no_devices');
     end if;
+    return true;
   end if;
+  return false;
 end;
 $$;
 
-create function public.remove_alert_device(p_user uuid, p_id uuid) returns void
+create function public.remove_alert_device(p_user uuid, p_id uuid, p_endpoint_hash text default null) returns boolean
 language plpgsql security definer set search_path = '' as $$
+declare
+  caller uuid := public.alert_caller(p_user);
 begin
-  perform public.alert_remove_device(public.alert_caller(p_user), p_id);
+  if p_endpoint_hash is not null and p_endpoint_hash !~ '^[0-9a-f]{64}$' then return false; end if;
+  return public.alert_remove_device(caller, p_id, decode(p_endpoint_hash, 'hex'));
 end;
 $$;
 
@@ -428,7 +446,7 @@ begin
 end;
 $$;
 
-create function public.alert_discord_action(p_discord_user_id text, p_action text) returns text
+create function public.alert_discord_action(p_discord_user_id text, p_action text, p_interaction_id text) returns text
 language plpgsql security definer set search_path = '' as $$
 declare
   caller uuid;
@@ -436,31 +454,39 @@ declare
   changed_at timestamptz;
   result text;
 begin
-  if p_action is null or p_action not in ('pause_week', 'resume', 'stop') then
+  if p_action is null or p_action not in ('pause_week', 'resume', 'stop')
+    or p_interaction_id is null or p_interaction_id !~ '^[0-9]{5,25}$' then
     raise exception 'alert_invalid_action' using errcode = '22023';
   end if;
+  insert into public.alert_discord_interactions (id) values (p_interaction_id) on conflict do nothing;
+  if not found then return 'duplicate'; end if;
   select user_id into caller from public.profiles where discord_user_id = p_discord_user_id for share;
   if not found then return 'unknown_user'; end if;
+  if p_action in ('stop', 'pause_week') then
+    insert into public.alert_settings (user_id, channel) values (caller, 'discord') on conflict do nothing;
+  end if;
   select * into existing from public.alert_settings where user_id = caller and channel = 'discord' for update;
   if not found then return 'off'; end if;
-  if existing.status = 'off' then return 'off'; end if;
   changed_at := clock_timestamp();
   if p_action = 'stop' then
     update public.alert_settings set status = 'off', paused_reason = null, paused_until = null,
+      consent_revision = consent_revision + 1,
       worker = null, lease_until = null, claim_kind = null, claim_through = null, tests_pending = 0
     where user_id = caller and channel = 'discord';
     perform public.alert_cancel(caller, 'discord');
     return 'off';
   end if;
-  if existing.discord_user_id is distinct from p_discord_user_id then return existing.status; end if;
   if p_action = 'pause_week' then
-    if existing.status = 'active' or existing.paused_reason = 'user' then
+    if existing.discord_user_id = p_discord_user_id and (existing.status = 'active' or existing.paused_reason = 'user') then
       perform public.alert_pause_channel(caller, 'discord', 'user', changed_at + interval '7 days');
       return 'paused';
     end if;
-    -- Paused for another reason, such as blocked DMs. A week from now it would still be paused.
+    -- Even if there is nothing to pause, invalidate an earlier Turn on.
+    update public.alert_settings set consent_revision = consent_revision + 1
+    where user_id = caller and channel = 'discord';
     return case when existing.status = 'paused' then 'already_paused' else existing.status end;
   end if;
+  if existing.discord_user_id is distinct from p_discord_user_id then return existing.status; end if;
   if existing.status <> 'paused' or existing.paused_reason in ('account_changed', 'unlinked', 'admin') then
     return existing.status;
   end if;
@@ -478,18 +504,18 @@ revoke execute on function public.alert_next_due(timestamptz, text, text, int),
   public.alert_is_quiet(timestamptz, text, int, int), public.alert_cancel(uuid, text, text),
   public.alert_pause_channel(uuid, text, text, timestamptz), public.alert_profile_changed(),
   public.alert_caller(uuid), public.alert_check_push(text, text, text),
-  public.alert_remove_device(uuid, uuid), public.get_alert_settings(uuid),
-  public.set_alert_channel(uuid, text, boolean, text, text, text, int, int, int),
+  public.alert_remove_device(uuid, uuid, bytea), public.get_alert_settings(uuid),
+  public.set_alert_channel(uuid, text, boolean, text, text, text, int, int, int, int),
   public.add_alert_device(uuid, text, text, text, text),
-  public.replace_alert_device(uuid, text, text, text, text), public.remove_alert_device(uuid, uuid),
-  public.request_alert_test(uuid, text), public.alert_discord_action(text, text)
+  public.replace_alert_device(uuid, text, text, text, text), public.remove_alert_device(uuid, uuid, text),
+  public.request_alert_test(uuid, text), public.alert_discord_action(text, text, text)
   from public, anon, authenticated, service_role, alert_sender;
 grant execute on function public.get_alert_settings(uuid),
-  public.set_alert_channel(uuid, text, boolean, text, text, text, int, int, int),
+  public.set_alert_channel(uuid, text, boolean, text, text, text, int, int, int, int),
   public.add_alert_device(uuid, text, text, text, text),
-  public.replace_alert_device(uuid, text, text, text, text), public.remove_alert_device(uuid, uuid),
+  public.replace_alert_device(uuid, text, text, text, text), public.remove_alert_device(uuid, uuid, text),
   public.request_alert_test(uuid, text) to authenticated;
-grant execute on function public.alert_discord_action(text, text) to service_role;
+grant execute on function public.alert_discord_action(text, text, text) to service_role;
 
 create function public.alert_fingerprint(p_key text) returns bytea
 language sql immutable strict security definer set search_path = '' as $$
@@ -581,12 +607,12 @@ begin
     where (s.user_id, s.channel) in (select e.user_id, e.channel from expired e)
     order by s.user_id, s.channel for update skip locked
   ), marked as (
-    update public.alert_deliveries d set state = 'unknown', worker = null, payload = null
+    update public.alert_deliveries d set state = 'unknown', worker = null, payload = null, send_endpoint_hash = null
     from expired e join settings_locked l using (user_id, channel)
     where d.id = e.id and d.state = 'sending' and d.send_started_at <= tick_at - interval '90 seconds'
     returning e.user_id, e.channel, e.kind, e.consented_at
   )
-  update public.alert_settings s set status = 'paused', paused_reason = 'admin',
+  update public.alert_settings s set status = 'paused', paused_reason = 'admin', consent_revision = consent_revision + 1,
     worker = null, lease_until = null, claim_through = null, claim_kind = null
   from marked m where (s.user_id, s.channel) = (m.user_id, m.channel) and m.kind = 'confirm'
     and s.status = 'pending' and s.consented_at = m.consented_at;
@@ -598,6 +624,10 @@ begin
   delete from public.alert_ledger_keys where fingerprint in (
     select fingerprint from public.alert_ledger_keys where touched_on < cutoff
     order by touched_on limit 500 for update skip locked
+  );
+  delete from public.alert_discord_interactions where id in (
+    select id from public.alert_discord_interactions where created_at < tick_at - interval '2 days'
+    order by created_at limit 500 for update skip locked
   );
   delete from public.alert_batches b where b.id in (
     select old.id from public.alert_batches old
@@ -653,26 +683,25 @@ begin
     from due d join public.user_preferences p using (user_id)
   ), recent as materialized (
     select j.id, j.identity, j.company, j.title, j.location, j.terms, j.category,
-           born.first_seen, j.url,
-           -- Another source's copy may already have been sent, so look for every copy's keys.
-           public.alert_job_keys(j) || array(select unnest(public.alert_job_keys(copy)) from public.jobs copy
-                                             where copy.identity = any(f.member_identities)) as keys,
-           coalesce(f.id, 'identity:' || j.identity) as feed_row, public.alert_company_key(j.company) as company_key,
-           f.member_identities,
+           posting.first_seen, j.url, posting.keys,
+           case when cardinality(f.member_identities) > 1 then f.id end as feed_group,
+           public.alert_company_key(j.company) as company_key, f.member_identities,
            array[j.identity, public.alert_dismissal_key(j.company, j.title)]
              || coalesce(f.member_identities, '{}'::text[])
              || array(select public.alert_dismissal_key(label->>'company', label->>'title')
                       from jsonb_array_elements(coalesce(f.member_role_labels, '[]'::jsonb)) label) as dismissal_keys
     from public.jobs j
-    join lateral (
-      select min(copy.first_seen) as first_seen from public.jobs copy where copy.identity = j.identity
-    ) born on born.first_seen > (select min(v.since) from viewers v where v.kind = 'jobs')
     left join lateral (
       select snapshot.id, snapshot.member_identities, snapshot.member_role_labels
       from public.feed_jobs_snapshot snapshot
       where snapshot.member_identities @> array[j.identity]
-      limit 1
+      order by snapshot.id limit 1
     ) f on true
+    join lateral (
+      select min(copy.first_seen) as first_seen, array_agg(k.fingerprint) as keys
+      from public.jobs copy cross join lateral unnest(public.alert_job_keys(copy)) k(fingerprint)
+      where copy.identity = any(coalesce(f.member_identities, array[j.identity]))
+    ) posting on posting.first_seen > (select min(v.since) from viewers v where v.kind = 'jobs')
     where j.first_seen > (select min(v.since) from viewers v where v.kind = 'jobs')
       and j.first_seen <= tick_at and j.closed_at is null and not j.alert_suppressed
   ), book as materialized (
@@ -684,11 +713,9 @@ begin
     select v.user_id, j.identity, public.alert_job_keys(j) as keys
     from (select distinct user_id from viewers where kind = 'jobs') v
     join public.user_jobs u using (user_id) join public.jobs j on j.id = u.job_id
-  ), ranked as (
-    select v.user_id, v.channel, j.id, j.first_seen, j.company_key = any(v.top_names) as top,
-           row_number() over (partition by v.user_id, v.channel, j.identity order by j.first_seen desc, j.id) as by_id,
-           row_number() over (partition by v.user_id, v.channel, j.keys[2] order by j.first_seen desc, j.id) as by_role,
-           row_number() over (partition by v.user_id, v.channel, j.feed_row order by j.first_seen desc, j.id) as by_feed_row
+  ), eligible as (
+    -- The matcher needs every eligible copy. It chooses one matching representative per posting.
+    select v.user_id, v.channel, j.id, j.first_seen, j.company_key = any(v.top_names) as top
     from viewers v join book j on v.kind = 'jobs' and j.first_seen > v.since
     where (not (v.top_only or v.no_filters) or (j.company_key = any(v.top_names) and v.top_only))
       and not exists (
@@ -708,9 +735,10 @@ begin
     -- compares every match with every job, which took 13 seconds at peak.
     select user_id, channel, id, first_seen, top,
            dense_rank() over (order by first_seen desc, id) - 1 as job_index
-    from ranked where by_id = 1 and by_role = 1 and by_feed_row = 1
+    from eligible
   ), shared as materialized (
-    select r.*, row_number() over (order by r.first_seen desc, r.id) - 1 as job_index
+    select r.*, row_number() over (order by r.first_seen desc, r.id) - 1 as job_index,
+           dense_rank() over (order by r.feed_group) as group_index
     from recent r where exists (select from selected j where j.id = r.id)
   ), candidate_lists as materialized (
     select j.user_id, j.channel,
@@ -735,10 +763,11 @@ begin
     'jobs', coalesce((select jsonb_agg(jsonb_build_object(
       'identity', identity, 'company', company, 'title', title, 'location', location, 'terms', terms,
       'category', category, 'firstSeen', first_seen, 'url', url
-    ) order by job_index) from shared), '[]'::jsonb),
+    ) || case when feed_group is null then '{}'::jsonb else jsonb_build_object('group', group_index) end
+    order by job_index) from shared), '[]'::jsonb),
     'claims', coalesce((select jsonb_agg(jsonb_build_object(
       'userId', l.user_id, 'channel', l.channel, 'kind', l.kind, 'discordUserId', l.discord_user_id,
-      'dmChannelId', l.dm_channel_id, 'devices',
+      'devices',
         case when l.channel = 'phone' then coalesce((
           select jsonb_agg(jsonb_build_object('id', d.id, 'endpoint', d.endpoint, 'p256dh', d.p256dh, 'auth', d.auth)
                            order by d.id) from public.alert_devices d where d.user_id = l.user_id
@@ -818,17 +847,26 @@ begin
   end if;
 
   if p_kind = 'jobs' then
-    with candidates as materialized (
-      select j.id, j.identity, j.first_seen, public.alert_job_keys(j) as keys from public.jobs j
+    with picked as materialized (
+      select distinct j.identity from public.jobs j
       where j.identity = any(p_identities) and j.closed_at is null and not j.alert_suppressed
         and j.first_seen > greatest(s.consented_at, s.cursor_at - interval '1 hour')
         and j.first_seen <= p_through
-        and not exists (
-          select from public.jobs older where older.identity = j.identity
-            and older.first_seen <= greatest(s.consented_at, s.cursor_at - interval '1 hour')
-        )
+    ), posting as materialized (
+      select j.identity, coalesce(f.id, 'identity:' || j.identity) as group_id, aliases.keys
+      from picked j
+      left join lateral (
+        select snapshot.id, snapshot.member_identities from public.feed_jobs_snapshot snapshot
+        where snapshot.member_identities @> array[j.identity]
+        order by snapshot.id limit 1
+      ) f on true
+      join lateral (
+        select min(copy.first_seen) as first_seen, array_agg(k.fingerprint) as keys
+        from public.jobs copy cross join lateral unnest(public.alert_job_keys(copy)) k(fingerprint)
+        where copy.identity = any(coalesce(f.member_identities, array[j.identity]))
+      ) aliases on aliases.first_seen > greatest(s.consented_at, s.cursor_at - interval '1 hour')
     ), matched as materialized (
-      select distinct on (j.identity) j.identity, j.keys from candidates j
+      select j.group_id, j.keys from posting j
       where not exists (
         select from public.alert_ledger_keys k
         join public.alert_ledger l on l.user_id = p_user and l.channel = p_channel
@@ -836,9 +874,8 @@ begin
         where k.fingerprint = any(j.keys) and k.touched_on >= today - 35 and l.touched_on >= today - 35
           and get_bit(l.bits, (k.key_number % 2048)::int) = 1
       )
-      order by j.identity, j.first_seen desc, j.id
     )
-    select (select count(distinct keys[2]) from matched), array(
+    select (select count(distinct group_id) from matched), array(
       select distinct k from matched m cross join lateral unnest(m.keys) k
     ) into available, fingerprints;
     select count(distinct k) into requested from unnest(p_identities) k;
@@ -890,7 +927,8 @@ begin
 end;
 $$;
 
-create function public.alert_begin_send(p_worker uuid, p_delivery bigint, p_check_only boolean default false) returns boolean
+create function public.alert_begin_send(p_worker uuid, p_delivery bigint, p_check_only boolean default false,
+  p_endpoint text default null) returns boolean
 language plpgsql security definer set search_path = '' as $$
 declare
   s public.alert_settings;
@@ -899,6 +937,7 @@ declare
   linked text;
   at_time timestamptz;
   claimed bigint;
+  send_hash bytea := sha256(convert_to(p_endpoint, 'UTF8'));
 begin
   select batch.* into b from public.alert_deliveries d join public.alert_batches batch on batch.id = d.batch_id
     where d.id = p_delivery;
@@ -918,19 +957,19 @@ begin
 
   -- Opening a Discord DM sends nothing, so it must not mark the message as sending.
   if p_check_only then
-    return exists (select from public.alert_deliveries d where d.id = p_delivery and d.worker = p_worker
-                     and d.state in ('queued', 'sending') and d.due_at <= at_time);
+    return b.channel = 'discord' and exists (select from public.alert_deliveries d
+      where d.id = p_delivery and d.worker = p_worker and d.state = 'queued' and d.due_at <= at_time);
   end if;
 
   -- Same-nonce retries may repeat the gate inside the current lease. Keep the original start time so they cannot extend that window.
-  update public.alert_deliveries d set state = 'sending',
+  update public.alert_deliveries d set state = 'sending', send_endpoint_hash = send_hash,
     send_started_at = case when d.state = 'queued' then at_time else d.send_started_at end,
     attempts = case when d.state = 'queued' then d.attempts + 1 else d.attempts end
   where d.id = p_delivery and d.worker = p_worker and d.due_at <= at_time
     and (d.state = 'queued' or
          (d.state = 'sending' and b.channel = 'discord' and d.send_started_at > at_time - interval '90 seconds'))
     and (b.channel <> 'phone' or exists (
-      select from public.alert_devices x where x.id::text = d.target and x.user_id = b.user_id
+      select from public.alert_devices x where x.id::text = d.target and x.user_id = b.user_id and x.endpoint_hash = send_hash
     ))
   returning d.id into claimed;
   return claimed is not null;
@@ -947,14 +986,22 @@ declare
   delay_seconds int := 60;
   next_state text;
   same_consent boolean;
+  open_failed boolean := p_detail->'openFailed' = 'true'::jsonb;
+  current_address boolean;
 begin
   select batch.* into b from public.alert_deliveries x join public.alert_batches batch on batch.id = x.batch_id
     where x.id = p_delivery;
   if not found or p_worker is null then return; end if;
   select * into s from public.alert_settings where user_id = b.user_id and channel = b.channel for update;
   if not found then return; end if;
-  select * into d from public.alert_deliveries where id = p_delivery and worker = p_worker and state = 'sending'
-    for update;
+  -- A failed DM open can settle a queued delivery only while its lease is still valid.
+  select * into d from public.alert_deliveries
+  where id = p_delivery and worker = p_worker and (
+    (state = 'sending' and open_failed is not true) or
+    (state = 'queued' and open_failed and b.channel = 'discord' and s.worker = p_worker
+      and s.lease_until > clock_timestamp() and due_at <= at_time
+      and p_outcome in ('retry', 'failed', 'user_blocked', 'not_in_server', 'channel_gone'))
+  ) for update;
   if not found then return; end if;
   if p_outcome is null or p_outcome not in ('sent', 'retry', 'unknown', 'failed', 'user_blocked',
                                             'not_in_server', 'channel_gone', 'device_gone')
@@ -962,15 +1009,22 @@ begin
 
   same_consent := s.consented_at is not distinct from b.consented_at
     and s.status = case when b.kind = 'confirm' then 'pending' else 'active' end;
+  if d.state = 'queued' then d.attempts := d.attempts + 1; end if;
+  current_address := b.channel <> 'phone' or exists (
+    select from public.alert_devices x where x.id::text = d.target and x.user_id = b.user_id
+      and x.endpoint_hash = d.send_endpoint_hash
+  );
   next_state := case
     when p_outcome in ('sent', 'unknown') then p_outcome
+    when not current_address and p_outcome in ('retry', 'device_gone') then 'cancelled'
     when same_consent and d.attempts < 5 and p_outcome in ('retry', 'channel_gone') then 'queued'
     else 'failed' end;
   if p_detail->>'retryAfterSeconds' ~ '^[0-9]{1,7}(\.[0-9]{1,9})?$' then
     delay_seconds := greatest(1, least(21600, ceil((p_detail->>'retryAfterSeconds')::numeric)::int));
   end if;
   update public.alert_deliveries
-  set state = next_state, worker = null,
+  set state = next_state, worker = null, attempts = d.attempts,
+      send_endpoint_hash = null,
       payload = case when next_state = 'queued' then d.payload end,
       due_at = case when next_state = 'queued' then at_time + make_interval(secs => delay_seconds) else d.due_at end,
       send_started_at = case when next_state = 'queued' then null else d.send_started_at end
@@ -980,8 +1034,8 @@ begin
     if p_outcome in ('user_blocked', 'not_in_server') then
       perform public.alert_pause_channel(b.user_id, b.channel,
         case when p_outcome = 'user_blocked' then 'dm_blocked' else 'not_in_server' end);
-    elsif p_outcome = 'device_gone' and b.channel = 'phone' then
-      perform public.alert_remove_device(b.user_id, d.target::uuid);
+    elsif p_outcome = 'device_gone' and b.channel = 'phone' and current_address then
+      perform public.alert_remove_device(b.user_id, d.target::uuid, d.send_endpoint_hash);
     elsif b.kind = 'confirm' and p_outcome = 'sent' then
       update public.alert_settings set status = 'active',
         next_due_at = public.alert_next_due(at_time, s.frequency, s.timezone, s.daily_hour)
@@ -994,9 +1048,6 @@ begin
       update public.alert_settings set
         next_due_at = greatest(next_due_at, public.alert_next_due(at_time, frequency, timezone, daily_hour))
       where user_id = b.user_id and channel = b.channel;
-    end if;
-    if p_outcome = 'channel_gone' and b.channel = 'discord' then
-      update public.alert_settings set dm_channel_id = null where user_id = b.user_id and channel = b.channel;
     end if;
   end if;
 
@@ -1018,7 +1069,7 @@ begin
   select * into ctl from public.alert_control where id;
   if p_worker is null or coalesce(p_limit, 0) <= 0 or not ctl.sends_enabled then return '[]'::jsonb; end if;
   with ready as materialized (
-    select s.user_id, s.channel, s.dm_channel_id, earliest.due_at
+    select s.user_id, s.channel, s.discord_user_id, earliest.due_at
     from public.alert_settings s join public.profiles p using (user_id)
     join lateral (
       select min(d.due_at) as due_at
@@ -1034,7 +1085,7 @@ begin
     order by earliest.due_at, s.user_id, s.channel limit least(p_limit, ctl.max_sends, 1000)
     for update of s skip locked
   ), chosen as materialized (
-    select d.id, b.user_id, b.channel, r.dm_channel_id,
+    select d.id, b.user_id, b.channel, r.discord_user_id,
            case when x.id is not null then jsonb_build_object(
              'id', x.id, 'endpoint', x.endpoint, 'p256dh', x.p256dh, 'auth', x.auth) end as device
     from ready r join public.alert_settings s using (user_id, channel)
@@ -1053,23 +1104,14 @@ begin
   ), reserved as (
     update public.alert_deliveries d set worker = p_worker
     from chosen c join leased l using (user_id, channel) where d.id = c.id
-    returning d.id, d.target, d.nonce, d.payload, d.due_at, c.user_id, c.channel, c.dm_channel_id, c.device
+    returning d.id, d.target, d.nonce, d.payload, d.due_at, c.user_id, c.channel, c.discord_user_id, c.device
   )
   select coalesce(jsonb_agg(jsonb_build_object(
     'deliveryId', id, 'userId', user_id, 'channel', channel, 'target', target, 'payload', payload,
-    'nonce', nonce, 'dmChannelId', dm_channel_id, 'device', device
+    'nonce', nonce, 'discordUserId', discord_user_id, 'device', device
   ) order by due_at, id), '[]'::jsonb)  into reserved_deliveries from reserved;
   return reserved_deliveries;
 end;
-$$;
-
-create function public.alert_set_dm_channel(p_worker uuid, p_user uuid, p_channel_id text) returns void
-language sql security definer set search_path = '' as $$
-  update public.alert_settings s set dm_channel_id = p_channel_id
-  from public.profiles p
-  where s.user_id = p_user and s.channel = 'discord' and s.worker = p_worker and s.lease_until > clock_timestamp()
-    and s.status in ('active', 'pending') and p.user_id = s.user_id and p.discord_user_id = s.discord_user_id
-    and p_channel_id ~ '^[0-9]{1,25}$';
 $$;
 
 create function public.alert_global_pause(p_worker uuid, p_reason text) returns void
@@ -1100,12 +1142,12 @@ revoke execute on function public.alert_fingerprint(text), public.alert_job_keys
   public.alert_allowed(text[], uuid, text),
   public.alert_tick_begin(uuid), public.alert_claim(uuid, int),
   public.alert_create_batch(uuid, uuid, text, text, text[], timestamptz, jsonb),
-  public.alert_begin_send(uuid, bigint, boolean), public.alert_finish(uuid, bigint, text, jsonb),
-  public.alert_retries(uuid, int), public.alert_set_dm_channel(uuid, uuid, text),
+  public.alert_begin_send(uuid, bigint, boolean, text), public.alert_finish(uuid, bigint, text, jsonb),
+  public.alert_retries(uuid, int),
   public.alert_global_pause(uuid, text), public.alert_tick_end(uuid, jsonb)
   from public, anon, authenticated, service_role, alert_sender;
 grant execute on function public.alert_tick_begin(uuid), public.alert_claim(uuid, int),
   public.alert_create_batch(uuid, uuid, text, text, text[], timestamptz, jsonb),
-  public.alert_begin_send(uuid, bigint, boolean), public.alert_finish(uuid, bigint, text, jsonb),
-  public.alert_retries(uuid, int), public.alert_set_dm_channel(uuid, uuid, text),
+  public.alert_begin_send(uuid, bigint, boolean, text), public.alert_finish(uuid, bigint, text, jsonb),
+  public.alert_retries(uuid, int),
   public.alert_global_pause(uuid, text), public.alert_tick_end(uuid, jsonb) to alert_sender;

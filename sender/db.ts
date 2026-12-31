@@ -58,9 +58,9 @@ export function makeDatabase(sql: Sql): Database {
       return row.value;
     },
 
-    async alert_begin_send(worker, delivery, checkOnly = false) {
+    async alert_begin_send(worker, delivery, checkOnly = false, endpoint = "") {
       const [row] = await sql<{ value: boolean }>`
-        select public.alert_begin_send(${worker}::uuid, ${String(delivery)}::bigint, ${String(checkOnly)}::text::boolean) as value`;
+        select public.alert_begin_send(${worker}::uuid, ${String(delivery)}::bigint, ${String(checkOnly)}::text::boolean, nullif(${endpoint}::text, '')) as value`;
       return row.value;
     },
 
@@ -73,10 +73,6 @@ export function makeDatabase(sql: Sql): Database {
       const [row] = await sql<{ value: Delivery[] }>`
         select public.alert_retries(${worker}::uuid, ${limit}::int) as value`;
       return row.value;
-    },
-
-    async alert_set_dm_channel(worker, user, channelId) {
-      await sql`select public.alert_set_dm_channel(${worker}::uuid, ${user}::uuid, ${channelId}::text)`;
     },
 
     async alert_global_pause(worker, reason) {

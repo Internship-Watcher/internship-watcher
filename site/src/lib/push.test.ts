@@ -34,6 +34,7 @@ function fakes(options: { subscribed?: string; devices?: { id: string; endpointH
     calls.push([name, args]);
     if (name === options.failRpc) return { data: null, error: { message: "boom" } };
     if (name === "add_alert_device" && conflicts-- > 0) return { data: null, error: { message: "alert_device_conflict" } };
+    if (name === "remove_alert_device") return { data: true, error: null };
     if (name === "replace_alert_device") return { data: !options.gone, error: null };
     return { data: name === "get_alert_settings" ? { discordLinked: false, channels: [], devices: options.devices ?? [] } : "new-id", error: null };
   } };
@@ -120,4 +121,27 @@ test("a phone removed elsewhere is not added back, and another account drops the
   await syncDevice(other.db, other.env, "user-2");
   assert.equal(other.current(), null);
   assert.equal(other.store.size, 0);
+});
+
+test("a stale settings page cannot unsubscribe another account or a different live address", async () => {
+  const { removeDevice } = await import("./push.ts");
+  const hash = await endpointHash(ENDPOINT);
+  const device = { id: "mine", endpointHash: hash, createdAt: "", label: "Phone" };
+  const stale = fakes({ subscribed: ENDPOINT, failRpc: "remove_alert_device" });
+  stale.store.set("intrn:push:v1", JSON.stringify({ userId: "new-user", endpointHash: hash }));
+  await assert.rejects(removeDevice(stale.db, stale.env, "old-user", device));
+  assert.equal(stale.current(), ENDPOINT);
+  assert.equal(stale.store.size, 1);
+  const moved = fakes({ subscribed: ENDPOINT });
+  moved.store.set("intrn:push:v1", JSON.stringify({ userId: "new-user", endpointHash: hash }));
+  assert.equal(await removeDevice(moved.db, moved.env, "old-user", device), false);
+  assert.equal(moved.current(), ENDPOINT);
+  assert.equal(moved.store.size, 1);
+  const rotated = fakes({ subscribed: ENDPOINT + "-new" });
+  assert.equal(await removeDevice(rotated.db, rotated.env, "old-user", device), false);
+  assert.equal(rotated.current(), ENDPOINT + "-new");
+  const own = fakes({ subscribed: ENDPOINT });
+  own.store.set("intrn:push:v1", JSON.stringify({ userId: "old-user", endpointHash: hash }));
+  assert.equal(await removeDevice(own.db, own.env, "old-user", device), true);
+  assert.deepEqual(own.calls.map(call => call[0]), ["remove_alert_device", "unsubscribe"]);
 });

@@ -26,7 +26,7 @@ function deps(status = "paused") {
   return { value, actions };
 }
 
-const click = (custom_id: string, extra: object = { user: { id: "123456789012345678" } }) => ({ type: 3, data: { custom_id }, ...extra });
+const click = (custom_id: string, extra: object = { user: { id: "123456789012345678" } }) => ({ type: 3, id: "123456789012345679", data: { custom_id }, ...extra });
 
 test("Discord's ping is answered", async () => {
   const response = await handleInteraction(request({ type: 1 }), KEY, deps().value);
@@ -86,4 +86,20 @@ test("unknown buttons, unknown people and database failures get a private reply"
   assert.deepEqual(actions, []);
   assert.match(await content(click("alerts:stop"), value), /couldn’t find/i);
   assert.match(await content(click("alerts:stop"), { now: () => now, act: async () => { throw new Error("down"); } }), /didn’t work/i);
+});
+
+test("signed clicks pass their interaction ID through to the transactional action", async () => {
+  const body = { ...click("alerts:stop"), id: "987654321234567890" };
+  const applied = new Set<string>();
+  let stops = 0;
+  const value = { now: () => now, act: async (_user: string, _action: string, id?: string) => {
+    if (id && applied.has(id)) return "duplicate";
+    stops++;
+    if (id) applied.add(id);
+    return "off";
+  } };
+  await handleInteraction(request(body), KEY, value);
+  assert.deepEqual(await (await handleInteraction(request(body), KEY, value)).json(), { type: 6 });
+  assert.deepEqual([...applied], [body.id]);
+  assert.equal(stops, 1);
 });
