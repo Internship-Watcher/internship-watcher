@@ -57,6 +57,7 @@ class TitleFilterTests(unittest.TestCase):
 
     def test_broad_employers_keep_technical_roles(self):
         roles = watcher.board_roles(CFG)
+        assert roles is not None
         for title in ("Summer 2027 Intern-Cloud Engineering", "Systems Administrator - Summer Intern",
                       "Intern, Compiler Engineer", "Bell Labs RFIC Design Intern", "Reinforcement Learning Engineer Intern",
                       "2027 Electronic Components Lab Undergrad Intern", "Power Engineer Intern",
