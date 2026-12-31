@@ -68,7 +68,7 @@ test("a forged cookie cannot authenticate as its embedded user", async () => {
 test("a refreshed feed reuses prepared entries for unchanged jobs", () => {
   const job = { id: "a", company: "Acme", title: "Software Engineer Intern", location: "Seattle", category: null,
     first_seen: "2026-12-30T00:00:00Z", last_seen: "2026-12-30T00:00:00Z" } as Candidate;
-  assert.equal(prepareFeed([job])[0], prepareFeed([job])[0]);
+  assert.equal(prepareFeed([job]).entries[0], prepareFeed([job]).entries[0]);
 });
 
 test("watch selection returns the same roles without building page summaries", async () => {
