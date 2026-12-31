@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { BRAND } from "./brand.ts";
 import { DISCORD_FEEDBACK_URL, ISSUES_URL } from "./contact.ts";
 import { moduleUrl, reactStub, testHooks } from "./test-hooks.ts";
@@ -8,8 +9,10 @@ import { siteUrl } from "./site-url.ts";
 const hooks = testHooks({
   react: reactStub, "react/jsx-runtime": reactStub,
   "next/link": moduleUrl('export default "a";'),
+  "@/components/app-link": moduleUrl('export default "a";'),
 });
 const { default: NotFound, metadata: notFoundMetadata } = await import("../app/not-found.tsx");
+const { default: AppLink } = await import("../components/app-link.tsx");
 hooks.deregister();
 
 test("the site address prefers the configured URL, then Vercel's, then localhost", () => {
@@ -44,4 +47,25 @@ test("the not-found page is titled and links back to the job list", () => {
   };
   walk(NotFound());
   assert.deepEqual(found, ["/"]);
+});
+
+test("crawlers may read the home page but not every filter combination", async () => {
+  const { default: robots } = await import("../app/robots.ts");
+  const [blocked, everyone] = robots().rules as { userAgent: string | string[]; allow?: string; disallow: string | string[] }[];
+  assert.equal(blocked.disallow, "/");
+  assert.ok(blocked.userAgent.includes("meta-externalagent"));
+  assert.ok(!blocked.userAgent.includes("Googlebot"));
+  assert.equal(everyone.userAgent, "*");
+  assert.equal(everyone.allow, "/");
+  assert.ok(everyone.disallow.includes("/*?"), "each filter link is a new address that a server has to build");
+  assert.ok(everyone.disallow.includes("/api/"));
+  assert.ok(!everyone.disallow.includes("/_next/"), "search engines need the scripts and styles");
+});
+
+test("links don't load pages nobody opened", () => {
+  const source = new URL("../", import.meta.url);
+  const direct = readdirSync(source, { recursive: true, encoding: "utf8" })
+    .filter(file => file.endsWith(".tsx") && readFileSync(new URL(file, source), "utf8").includes('from "next/link"'));
+  assert.deepEqual(direct, ["components/app-link.tsx"], "import Link from @/components/app-link instead");
+  assert.equal(AppLink({ href: "/tracker", children: "Tracker" }).props.prefetch, false);
 });

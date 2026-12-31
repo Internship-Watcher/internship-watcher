@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { InlineConfirm } from "@/components/shared/inline-confirm";
 import { alertFilterProblem, type AlertPrefs } from "@/lib/alert-match";
 import { alertRequests, type Saved } from "@/lib/alert-requests";

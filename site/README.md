@@ -196,6 +196,10 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 
 `/privacy` and `/phone-alerts` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder that nothing links to yet. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
 
+`src/app/robots.ts` asks search engines to skip filter links, account pages and `/api/`, and asks a few heavy crawlers to stay away. Each filter combination is its own address, so without this a crawler could use up the hosting plan. Crawlers can ignore the file: if Vercel's usage page shows a jump, block that crawler's user agent in the Vercel Firewall.
+
+Import `Link` from `@/components/app-link`, not `next/link`: it turns off background loading of linked pages, which would add one or two server renders to every page view.
+
 ## Company icons
 
 The feed, tracker and company settings use the same local icons. Match the employer name in `src/lib/company-domains.json` to a verified company domain. Avoid guessing from recruiting links because multiple employers use the same job boards. Unknown names and image errors fall back to initials.

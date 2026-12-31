@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { BRAND } from "@/lib/brand";
 import { phonePlatform } from "@/lib/push";
 
