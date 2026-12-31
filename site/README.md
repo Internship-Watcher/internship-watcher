@@ -123,6 +123,8 @@ The first page and `GET /api/feed` use the same filters and order. Changing a fi
 
 The tracker opens sorted by last activity. Applied and follow-up dates can be changed or cleared, and **Remove** deletes a role with its notes and status history after asking. The feed's quick unsave never deletes notes.
 
+Each account can hold up to 3,000 tracked jobs, 5 MB of notes and 5,000 **Not interested** roles. Past 10,000 status changes, the oldest are dropped. The database enforces this (`20270101001300_account_limits.sql`).
+
 ## Alerts
 
 **Settings → Alerts** has three cards. Desktop is the existing **Watch search**. Discord and Phone are off until turned on, and say "Coming soon" while their key above is missing or migration `20270101000900_alerts.sql` isn't applied. Matching is shared with the sender in `src/lib/alert-match.ts`. Discord and Phone alerts cover internships only. Their daily estimate uses the last seven days of internships for the account shown in Settings. Desktop watches work in all job tabs. Turn off, Discord Stop, and Pause cancel any earlier Turn on still in progress.
