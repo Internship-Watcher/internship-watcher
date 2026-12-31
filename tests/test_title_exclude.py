@@ -14,7 +14,7 @@ class TitleExcludeTests(unittest.TestCase):
     def test_real_titles_and_guard(self):
         cfg = json.loads(Path('config.json').read_text())
         patterns = [re.compile(p, re.I) for p in cfg['title_exclude']]
-        self.assertEqual(len(patterns), 8)
+        self.assertEqual(len(patterns), 10)
         for title in ('Global Retail Client Experience Intern', 'Product Marketing Intern', 'People Operations Intern', 'Internal Audit Intern', 'Sales Development Representative Intern', 'Legal Intern', 'Events Intern'):
             with self.subTest(title=title):
                 self.assertTrue(any(p.search(title) for p in patterns))

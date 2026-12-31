@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,22 @@ ABOVE_ENTRY_LEVEL = re.compile(
 ENTRY_LEVEL_NUMBER = re.compile(r"\b(?:1|i)\b", re.I)
 # Associate product manager is a new grad role, not a management one.
 PRODUCT_MANAGER = re.compile(r"\b(associate\s+)?(?:technical\s+)?product\s+managers?\b", re.I)
+
+# Internships only open to graduate students. The site applies the same rule in site/src/lib/classify.ts,
+# and both are tested against site/src/lib/graduate-titles.json.
+GRADUATE_TITLE = re.compile(r"\b(?:ph\.?d|doctoral|master['’]?s|m\.?s\.?|mba|graduate)\b", re.I)
+UNDERGRADUATE_TITLE = re.compile(r"\b(?:b\.?s|bachelor['’]?s?|under-?graduates?|undergrads?)\b", re.I)
+NOT_A_GRADUATE_DEGREE = re.compile(
+    r"\b(?:new|recent|college|university)[\s-]+graduate\b"
+    # "Intern - Canton, MS" is a place in Mississippi. "Engineer Intern, MS" is a degree.
+    r"|[-–—(]\s*(?!(?:[\w.]+ )*(?:interns?|internship|co-?op)\b)[a-z.]+(?: [a-z.]+)?, ms\b", re.I)
+
+# SimplifyJobs sometimes lists a job under a longer category name.
+SIMPLIFY_CATEGORY_NAMES = {
+    "software engineering": "Software", "data science, ai & machine learning": "AI/ML/Data",
+    "product management": "Product", "hardware engineering": "Hardware", "quantitative finance": "Quant",
+}
+SIMPLIFY_CATEGORIES = frozenset({"software", "ai/ml/data", "hardware", "quant", "product", "other", ""})
 
 HACKEDRICO_URL = "https://raw.githubusercontent.com/HackedRico/2027-cyber-jobs/main/listings.json"
 
@@ -551,6 +568,23 @@ def new_grad_board_title(title):
     return bool(NEW_GRAD_TITLE.search(title or "") and not new_grad_title_excluded(title))
 
 
+def graduate_only(title):
+    title = title or ""
+    return bool(GRADUATE_TITLE.search(NOT_A_GRADUATE_DEGREE.sub(" ", title)) and not UNDERGRADUATE_TITLE.search(title))
+
+
+def graduate_only_listing(item):
+    """SimplifyJobs lists the degrees a job accepts. An empty list means unknown."""
+    degrees = item.get("degrees")
+    if not isinstance(degrees, list) or not degrees or UNDERGRADUATE_TITLE.search(item.get("title") or ""):
+        return False
+    return not any(str(degree).strip().lower() in ("bachelor's", "associate's") for degree in degrees)
+
+
+def internship_excluded(title, cfg):
+    return title_excluded(title, cfg) or graduate_only(title)
+
+
 def listing_matches(job, cfg):
     title = job["title"]
     if title_excluded(title, cfg) or location_excluded(job.get("location", ""), cfg.get("exclude_locations", [])):
@@ -560,6 +594,8 @@ def listing_matches(job, cfg):
         blocked = _keyword_regex(tuple(exclude))
         return (bool(title and title != "Untitled") and not new_grad_title_excluded(title)
                 and not (blocked and blocked.search(title.lower())))
+    if graduate_only(title):
+        return False
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
     include = cfg.get("include_keywords", ["intern"])
     if job.get("feed") == "usajobs" and matches("intern", include, []):
@@ -572,13 +608,15 @@ def board_roles(cfg):
 
 
 def _excluded_feed_ids(items, source, cfg):
+    drop = ((lambda item: title_excluded(item.get("title"), cfg)) if source in NEW_GRAD_FEED_SOURCES else
+            (lambda item: internship_excluded(item.get("title"), cfg) or graduate_only_listing(item)))
     excluded, kept = set(), set()
     for item in items:
         if (not isinstance(item, dict) or item.get("active") is not True
                 or type(item.get("id")) not in (str, int)):
             continue
         job_id = f"{source}:{item['id']}"
-        (excluded if title_excluded(item.get("title"), cfg) else kept).add(job_id)
+        (excluded if drop(item) else kept).add(job_id)
     return excluded - kept
 
 
@@ -686,6 +724,8 @@ def fetch_simplify(cfg, *, new_grad=False):
                       for name, words in sim.get("category_roles", {}).items() if words}
     category_exclude = {name.lower(): _keyword_regex(tuple(words))
                         for name, words in sim.get("category_exclude", {}).items() if words}
+    roles = board_roles(cfg)
+    unknown_categories = set()
     min_age_days = sim.get("max_age_days", 14)
     cutoff = time.time() - min_age_days * 86400
 
@@ -694,12 +734,20 @@ def fetch_simplify(cfg, *, new_grad=False):
         if j["active"] is not True or j.get("is_visible", True) is not True:
             continue
         company = j.get("company_name", "")
-        category = j.get("category") or ""
+        category = (j.get("category") or "").strip()
+        category = SIMPLIFY_CATEGORY_NAMES.get(category.lower(), category)
         by_company = not company_filter or company_matches(company, company_filter)
         by_category = category.lower() in categories
         if new_grad:
             degrees = j.get("degrees") or []
             if not by_category or (degrees and not any(d.strip().lower() == "bachelor's" for d in degrees)):
+                continue
+        elif graduate_only_listing(j):
+            continue
+        elif category.lower() not in SIMPLIFY_CATEGORIES | categories:
+            # A new name must not hide real jobs, so the title decides until the name is added above.
+            unknown_categories.add(category)
+            if not (by_company or (roles and roles.search(j.get("title", "").lower()))):
                 continue
         elif not (by_company or by_category):
             continue
@@ -722,6 +770,8 @@ def fetch_simplify(cfg, *, new_grad=False):
         }
         (aged if not new_grad and isinstance(j.get("date_posted"), (int, float))
          and j["date_posted"] < cutoff else out).append(job)
+    if unknown_categories:
+        print(f"SimplifyJobs has new category names: {', '.join(sorted(unknown_categories))}", file=sys.stderr)
     return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, source, cfg), aged_jobs=aged)
 
 
@@ -813,7 +863,7 @@ def fetch_hackedrico(cfg):
             inactive.add(job_id)
             continue
         present.add(job_id)
-        (excluded if title_excluded(item["role"], cfg) else kept).add(job_id)
+        (excluded if internship_excluded(item["role"], cfg) else kept).add(job_id)
         (aged if added.date() < cutoff else out)[job_id] = {
             "id": job_id,
             "terms": [],
@@ -939,7 +989,7 @@ def fetch_jobright(cfg):
                 continue
             job_id = f"jobright:{m['jid']}"
             present_ids.add(job_id)
-            (excluded_ids if title_excluded(m["title"], cfg) else kept_ids).add(job_id)
+            (excluded_ids if internship_excluded(m["title"], cfg) else kept_ids).add(job_id)
             repo_ids.add(job_id)
             parsed_rows += 1
             target = aged if (now - posted).days > max_age_days else out
