@@ -36,10 +36,14 @@ export function discordTime(ms) {
 
 export const JOB_SOURCE_NAMES = Object.freeze({
   greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", smartrecruiters: "SmartRecruiters",
-  workday: "Workday", simplify: "SimplifyJobs", vanshb03: "vanshb03", jobright: "Jobright",
+  oracle: "Oracle", workday: "Workday", simplify: "SimplifyJobs", vanshb03: "vanshb03", jobright: "Jobright",
 });
 
-const BOARD_NAMES = new Map([["shieldai", "Shield AI"], ["nvidia", "NVIDIA"]]);
+const BOARD_NAMES = new Map([
+  ["shieldai", "Shield AI"], ["nvidia", "NVIDIA"],
+  ["edbz", "Texas Instruments"], ["egup", "Vertiv"], ["fa-etbx-saasfaprod1", "Navy Federal"],
+  ["fa-evmr-saasfaprod1", "Nokia"],
+]);
 const titleWords = (value) => value.replace(/[-_]+/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
 export function quietSourceName(source, list) {
@@ -51,7 +55,8 @@ export function quietSourceName(source, list) {
       if (owner === "vanshb03") return "vanshb03";
       return `The list at ${url.hostname}`;
     }
-    const slug = url.hostname.endsWith(".myworkdayjobs.com") ? url.hostname.split(".")[0]
+    const tenantHost = url.hostname.endsWith(".myworkdayjobs.com") || url.hostname.endsWith(".oraclecloud.com");
+    const slug = tenantHost ? url.hostname.split(".")[0]
       : url.hostname === "boards-api.greenhouse.io" || url.hostname === "api.smartrecruiters.com"
         ? parts.at(-2) : parts.at(-1);
     return slug ? `${BOARD_NAMES.get(slug.toLowerCase()) ?? titleWords(slug)}'s board` : "The board";

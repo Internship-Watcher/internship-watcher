@@ -99,6 +99,21 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute("set role anon")
             return conn.execute(query, params).fetchall()
 
+    def test_oracle_board_outranks_and_hides_simplify_copy(self):
+        link = "https://edbz.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/25010550"
+        feed = {**self.feed_copy, "id": "simplify:oracle-copy", "url": link}
+        board = {**self.board_copy, "id": "oracle:edbz.fa.us2.oraclecloud.com/CX:25010550",
+                 "url": link, "title": "Renamed Software Intern"}
+        self.assertEqual(job_identity(feed), job_identity(board))
+        db.upsert_jobs([feed], self.feed_seen)
+        db.upsert_jobs([board], self.board_seen)
+        query = "select id, source, terms from public.feed_jobs where identity = %s"
+        params = (job_identity(board),)
+        self.assertEqual(self.anon_rows(query, params), [(board["id"], "oracle", ["Summer 2027"])])
+        with db.connect() as conn:
+            conn.execute("update public.jobs set closed_at = now() where id = %s", (board["id"],))
+        self.assertEqual(self.anon_rows(query, params), [])
+
     def test_smartrecruiters_identity_migration_preserves_history_and_old_writers(self):
         from job_utils import canonical_url
 

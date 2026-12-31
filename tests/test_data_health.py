@@ -61,7 +61,7 @@ class ReadDataSummaryTests(unittest.TestCase):
         with patch.object(db, "connect", return_value=conn):
             counts = db.read_data_summary(NOW).get("open_jobs_by_source")
         self.assertEqual(counts, dict.fromkeys(
-            ("greenhouse", "lever", "smartrecruiters", "simplify", "vanshb03", "jobright"), 0)
+            ("greenhouse", "lever", "smartrecruiters", "oracle", "simplify", "vanshb03", "jobright"), 0)
             | {"ashby": 400, "workday": 412})
         query, params = conn.execute.call_args_list[3].args
         self.assertIn("from public.feed_jobs", query)
