@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { browserPush, forgetThisDevice, type AlertDb } from "@/lib/push";
-import { createClient } from "@/lib/supabase/client";
+import { loadClient } from "@/lib/supabase/lazy-client";
 import { initials } from "@/lib/classify";
 
 export function UserMenu({ userId, name, email }: { userId: string; name: string; email: string }) {
@@ -11,10 +11,17 @@ export function UserMenu({ userId, name, email }: { userId: string; name: string
   const ref = useRef<HTMLDetailsElement>(null);
   const [error, setError] = useState("");
   async function signOut() {
-    // While still signed in, so this device stops getting this account's alerts.
-    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
-    const { error: signOutError } = await createClient().auth.signOut();
-    if (signOutError) { console.error(signOutError); setError("Couldn’t sign out. Try again."); return; }
+    try {
+      const client = await loadClient();
+      // While still signed in, so this device stops getting this account's alerts.
+      await forgetThisDevice(client as unknown as AlertDb, browserPush(), userId);
+      const { error: signOutError } = await client.auth.signOut();
+      if (signOutError) throw signOutError;
+    } catch (failure) {
+      console.error(failure);
+      setError("Couldn’t sign out. Try again.");
+      return;
+    }
     ref.current?.removeAttribute("open");
     router.push("/");
     router.refresh();

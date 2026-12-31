@@ -200,6 +200,8 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 
 Import `Link` from `@/components/app-link`, not `next/link`: it turns off background loading of linked pages, which would add one or two server renders to every page view.
 
+The job list, sign-in page and header get the Supabase browser client through `loadClient` in `src/lib/supabase/lazy-client.ts`, so it downloads only when someone signs in, saves something or is already signed in. `next.config.mjs` stops other sites from showing this one in a frame.
+
 ## Company icons
 
 The feed, tracker and company settings use the same local icons. Match the employer name in `src/lib/company-domains.json` to a verified company domain. Avoid guessing from recruiting links because multiple employers use the same job boards. Unknown names and image errors fall back to initials.

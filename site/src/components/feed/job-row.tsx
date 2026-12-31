@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import Link from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { writeTracking } from "@/lib/feed-tracking";
-import { createClient } from "@/lib/supabase/client";
+import { loadClient } from "@/lib/supabase/lazy-client";
 import { ageLabel, inferCategory } from "@/lib/classify";
 import { ArrowIcon, BookmarkIcon, ChevronIcon, PinIcon } from "@/components/shell/icons";
 import { JobDetails, type DetailNavigation } from "./job-details";
@@ -66,7 +66,7 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
     update(opening, { ...state, status: next, busy: true, error: "" });
     try {
       if (status === "saved" && !next && !version) throw new Error("Unknown tracker version");
-      const { data, error } = await writeTracking(createClient(), userId, trackerId, status === "saved", next, version ?? undefined);
+      const { data, error } = await writeTracking(await loadClient(), userId, trackerId, status === "saved", next, version ?? undefined);
       if (error) throw error;
       update(opening, {
         trackerId: data?.job_id ?? trackerId,
