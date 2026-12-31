@@ -56,9 +56,9 @@ export function makeDatabase(sql: Sql): Database {
       return row.value;
     },
 
-    async alert_begin_send(worker, delivery) {
+    async alert_begin_send(worker, delivery, checkOnly = false) {
       const [row] = await sql<{ value: boolean }>`
-        select public.alert_begin_send(${worker}::uuid, ${String(delivery)}::bigint) as value`;
+        select public.alert_begin_send(${worker}::uuid, ${String(delivery)}::bigint, ${String(checkOnly)}::boolean) as value`;
       return row.value;
     },
 

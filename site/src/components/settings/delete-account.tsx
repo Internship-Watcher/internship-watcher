@@ -50,7 +50,7 @@ export function DeleteAccount({ userId, pauseSaves }: DeleteAccountProps) {
     }
     clearAccountBrowserData(userId);
     // The saved phones went with the account; this stops the browser's own subscription.
-    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush());
+    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
     try {
       await createClient().auth.signOut({ scope: "local" });
     } catch {

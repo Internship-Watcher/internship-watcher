@@ -639,12 +639,12 @@ insert into auth.identities (user_id, provider, provider_id)
   values ('00000000-0000-0000-0000-0000000000aa', 'discord', '1003');
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000aa', false);
-select public.add_alert_device('https://fcm.googleapis.com/fcm/send/rls-a', 'key', 'auth', 'A phone');
+select public.add_alert_device(auth.uid(), 'https://fcm.googleapis.com/fcm/send/rls-a', 'key', 'auth', 'A phone');
 do $$ begin
-  assert jsonb_array_length(public.get_alert_settings()->'channels') = 2;
-  assert jsonb_array_length(public.get_alert_settings()->'devices') = 1;
+  assert jsonb_array_length(public.get_alert_settings(auth.uid())->'channels') = 2;
+  assert jsonb_array_length(public.get_alert_settings(auth.uid())->'devices') = 1;
   begin
-    perform public.add_alert_device('https://fcm.googleapis.com.evil.example/test', 'k', 'a', 'bad');
+    perform public.add_alert_device(auth.uid(), 'https://fcm.googleapis.com.evil.example/test', 'k', 'a', 'bad');
     raise exception 'FAIL: accepted bad push host';
   exception when invalid_parameter_value then null; end;
 end $$;
@@ -653,7 +653,7 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000bb', false);
 do $$ begin
-  assert public.get_alert_settings()->'devices' = '[]'::jsonb, 'B sees none of A phones';
+  assert public.get_alert_settings(auth.uid())->'devices' = '[]'::jsonb, 'B sees none of A phones';
   begin
     perform 1 from public.alert_devices;
     raise exception 'FAIL: browser read another account target';
@@ -678,7 +678,7 @@ do $$ declare rel record; begin
     assert not has_any_column_privilege(current_user, rel.oid, 'SELECT'), rel.relname;
   end loop;
   begin
-    perform public.get_alert_settings();
+    perform public.get_alert_settings('00000000-0000-0000-0000-0000000000aa');
     raise exception 'FAIL: sender called site RPC';
   exception when insufficient_privilege then null; end;
 end $$;

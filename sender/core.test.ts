@@ -67,9 +67,10 @@ class FakeDatabase implements Database {
   async alert_retries(_worker: string, limit: number) {
     return this.rows.filter(row => (row.state === "retry" || row.state === "queued") && row.due <= this.clock).slice(0, limit);
   }
-  async alert_begin_send(_worker: string, deliveryId: string | number) {
+  async alert_begin_send(_worker: string, deliveryId: string | number, checkOnly = false) {
     const row = this.rows.find(row => row.deliveryId === deliveryId);
     if (!this.enabled || !row || !["queued", "retry", "sending"].includes(row.state)) return false;
+    if (checkOnly) return true;
     if (row.state !== "sending") row.started = this.clock;
     row.state = "sending";
     return true;
@@ -241,6 +242,42 @@ test("two channels at 50 and 500 people, three 500-job bursts from 22,750 open j
     const month = db.projectedBytes * 1.15 * 30;
     assert.ok(month < (people === 50 ? 0.3e9 : 1e9));
   }
+});
+
+test("one account's unreadable data is counted and everyone else still gets their alert", async () => {
+  const db = new FakeDatabase();
+  const broken = { ...claim, userId: "broken-user", prefs: null } as unknown as Claim;
+  db.pending = [broken, { ...claim }];
+  let posts = 0;
+  const { tick, logs } = setup(db, async () => { posts++; return new Response(); });
+  await tick();
+  assert.equal(posts, 1);
+  assert.equal((logs[0] as { claimErrors: number }).claimErrors, 1);
+  assert.doesNotMatch(JSON.stringify(logs), /broken-user/);
+});
+
+test("a crash after opening a DM leaves the message queued for the next tick", async () => {
+  const db = new FakeDatabase();
+  db.pending = [{ ...claim, dmChannelId: null }];
+  const saved = db.alert_set_dm_channel;
+  db.alert_create_batch = async (...args) => {
+    const rows = await FakeDatabase.prototype.alert_create_batch.apply(db, args);
+    db.rows[0].dmChannelId = null;
+    return rows;
+  };
+  db.alert_set_dm_channel = async () => { throw new Error("connection lost"); };
+  let posts = 0;
+  const fetch = async (url: string | URL | Request) => {
+    if (String(url).endsWith("/users/@me/channels")) return Response.json({ id: "4321" });
+    posts++;
+    return new Response();
+  };
+  await assert.rejects(setup(db, fetch).tick(), /^Error: tick_failed$/);
+  assert.equal(db.rows[0].state, "queued");
+  db.alert_set_dm_channel = saved;
+  await setup(db, fetch).tick();
+  assert.equal(posts, 1);
+  assert.equal(db.rows[0].state, "sent");
 });
 
 test("a send budget leaves excess phone devices queued without duplicating the other targets", async () => {

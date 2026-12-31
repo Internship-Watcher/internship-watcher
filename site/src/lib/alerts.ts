@@ -47,9 +47,10 @@ export function parseAlertSettings(data: unknown): AlertSettings | null {
   };
 }
 
-export function setChannelArgs(settings: ChannelSettings, enabled: boolean, timezone: string) {
+/** `enabled` is null for a schedule edit, which never turns a channel on or off. */
+export function setChannelArgs(userId: string, settings: ChannelSettings, enabled: boolean | null, timezone: string) {
   return {
-    p_channel: settings.channel, p_enabled: enabled, p_frequency: settings.frequency, p_scope: settings.scope,
+    p_user: userId, p_channel: settings.channel, p_enabled: enabled, p_frequency: settings.frequency, p_scope: settings.scope,
     p_timezone: timezone, p_daily_hour: settings.dailyHour, p_quiet_start: settings.quietStart, p_quiet_end: settings.quietEnd,
   };
 }
@@ -154,6 +155,7 @@ const ERRORS: [RegExp, string][] = [
   [/no.devices?|device.required/i, "Add a phone first, then turn this on."],
   [/test.(limit|rate)|too.many.tests|rate.limit/i, "That’s the limit of 3 tests an hour. Try again later."],
   [/host|endpoint/i, "This browser’s alert service isn’t supported."],
+  [/device.conflict/i, "This browser’s alerts belong to another account. Try again."],
   [/test.unavailable/i, "A test can only be sent once alerts are on and set up."],
 ];
 

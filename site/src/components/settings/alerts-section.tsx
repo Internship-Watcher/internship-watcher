@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { InlineConfirm } from "@/components/shared/inline-confirm";
 import { alertFilterProblem, type AlertPrefs } from "@/lib/alert-match";
+import { alertRequests, type Saved } from "@/lib/alert-requests";
 import {
   alertErrorMessage, defaultChannel, describeSchedule, describeWhat, hourLabel, parseAlertSettings, pausedNotice, perDayText,
-  setChannelArgs, type AlertChannel, type AlertDevice, type AlertFrequency, type AlertScope, type AlertSettings, type ChannelSettings,
+  type AlertChannel, type AlertDevice, type AlertFrequency, type AlertScope, type AlertSettings, type ChannelSettings,
 } from "@/lib/alerts";
 import {
   browserPush, currentEndpointHash, forgetThisDevice, phonePlatform, pushSupported, registerDevice, type AlertDb, type Platform,
@@ -15,25 +16,8 @@ import { createClient } from "@/lib/supabase/client";
 
 const NAMES = { discord: "Discord", phone: "Phone" } as const;
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
-const TIMEOUT_MS = 10_000;
 
-const alertDb = () => createClient() as unknown as AlertDb;
 const browserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-
-/** A request that hangs must not hold up the next one, such as turning alerts off. */
-async function rpc(name: string, args?: Record<string, unknown>) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const { data, error } = await Promise.race([
-      Promise.resolve(alertDb().rpc(name, args)),
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), TIMEOUT_MS); }),
-    ]);
-    if (error) throw error;
-    return data;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /** The database functions aren't there until their migration is applied. */
 function notBuiltYet(error: unknown) {
@@ -67,15 +51,19 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
   const [notes, setNotes] = useState<Record<AlertChannel, Note>>({ discord: {}, phone: {} });
   const [adding, setAdding] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
-  const chains = useRef<Record<AlertChannel, Promise<unknown>>>({ discord: Promise.resolve(), phone: Promise.resolve() });
-  const latest = useRef<Record<AlertChannel, number>>({ discord: 0, phone: 0 });
-  const waiting = useRef<Record<AlertChannel, number>>({ discord: 0, phone: 0 });
+  const [switched, setSwitched] = useState(false);
+  // One per page: it belongs to the account this page was rendered for.
+  const [requests] = useState(() => alertRequests(
+    userId,
+    { rpc: (name, args) => (createClient() as unknown as AlertDb).rpc(name, args) },
+    { timezone: browserTimezone, onSwitched: () => setSwitched(true) },
+  ));
 
   const note = (channel: AlertChannel, value: Note) => setNotes(current => ({ ...current, [channel]: value }));
 
   const refresh = useCallback(async () => {
     try {
-      const parsed = parseAlertSettings(await rpc("get_alert_settings"));
+      const parsed = parseAlertSettings(await requests.load());
       if (!parsed) throw new Error("Unexpected alert settings");
       setSettings(parsed);
       setLoad("ready");
@@ -83,7 +71,7 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
       console.error("Failed to load alert settings", error);
       setLoad(notBuiltYet(error) ? "unbuilt" : "failed");
     }
-  }, []);
+  }, [requests]);
 
   useEffect(() => { void refresh(); }, [refresh, reloadKey]);
 
@@ -121,55 +109,34 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
     } else void refresh();
   }
 
-  /** Sends one channel's settings, after any earlier save of it. */
-  function save(next: ChannelSettings, enabled: boolean, done = "Saved") {
-    const { channel } = next;
-    const turn = ++latest.current[channel];
-    waiting.current[channel]++;
-    note(channel, { info: "Saving…" });
-    chains.current[channel] = chains.current[channel].then(async () => {
-      try {
-        if (turn !== latest.current[channel]) return;
-        const data = await rpc("set_alert_channel", setChannelArgs(next, enabled, browserTimezone()));
-        if (turn !== latest.current[channel]) return;
-        apply(channel, data);
-        note(channel, { info: done });
-      } catch (error) {
-        console.error("Failed to save alert settings", error);
-        if (turn !== latest.current[channel]) return;
-        note(channel, { error: alertErrorMessage(error) });
-        void refresh();
-      } finally {
-        waiting.current[channel]--;
-      }
-    });
+  function finish(channel: AlertChannel, saved: Saved, done: string, failed = "") {
+    if (!saved) return;
+    if ("data" in saved) {
+      apply(channel, saved.data);
+      note(channel, { info: done });
+    } else {
+      console.error("Failed to save alert settings", saved.error);
+      note(channel, { error: failed + alertErrorMessage(saved.error) });
+      if (!failed) void refresh();
+    }
   }
 
-  /** Off goes out at once, whatever else is loading, broken or still saving. */
+  /** `enabled` is true from Turn on and null from a schedule edit. */
+  async function save(next: ChannelSettings, enabled: true | null, done = "Saved") {
+    note(next.channel, { info: "Saving…" });
+    finish(next.channel, await requests.save(next, enabled), done);
+  }
+
   async function turnOff(current: ChannelSettings) {
-    const { channel } = current;
-    const turn = ++latest.current[channel];
-    const send = () => rpc("set_alert_channel", setChannelArgs(current, false, browserTimezone()));
-    // An earlier save could land after this one and switch alerts back on, so say it again afterwards.
-    if (waiting.current[channel]) chains.current[channel] = chains.current[channel].then(send).catch(() => {});
-    note(channel, { info: "Turning off…" });
-    try {
-      const data = await send();
-      if (turn !== latest.current[channel]) return;
-      apply(channel, data);
-      note(channel, { info: `${NAMES[channel]} alerts are off.` });
-    } catch (error) {
-      console.error("Failed to turn alerts off", error);
-      if (turn !== latest.current[channel]) return;
-      note(channel, { error: `${NAMES[channel]} alerts may still be on. ${alertErrorMessage(error)}` });
-    }
+    const name = NAMES[current.channel];
+    note(current.channel, { info: "Turning off…" });
+    finish(current.channel, await requests.off(current), `${name} alerts are off.`, `${name} alerts may still be on. `);
   }
 
   function change(current: ChannelSettings, patch: Partial<ChannelSettings>) {
     const next = { ...current, ...patch };
     setSettings(value => value && { ...value, channels: { ...value.channels, [next.channel]: next } });
-    // Saving a paused channel would restart or cancel it; its choices go with "Turn on again".
-    if (next.status !== "paused") save(next, next.status !== "off");
+    void save(next, null);
   }
 
   /** Runs from a tap, so the browser allows the permission prompt. */
@@ -178,7 +145,7 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
     note("phone", {});
     try {
       const env = browserPush();
-      if (await registerDevice(alertDb(), env, userId, publicKey) === "denied") {
+      if (await registerDevice(requests.db, env, userId, publicKey) === "denied") {
         note("phone", { error: "Notifications are blocked for this site. Allow them in your phone’s settings, then try again." });
         return false;
       }
@@ -200,12 +167,12 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
     note("phone", { info: "Removing…" });
     try {
       if (phone.endpointHash === device.hash) {
-        await forgetThisDevice(alertDb(), browserPush());
+        await forgetThisDevice(requests.db, browserPush(), userId);
         setDevice(current => ({ ...current, hash: null }));
       }
       // forgetThisDevice never fails, so this confirms the phone is really gone.
-      if (parseAlertSettings(await rpc("get_alert_settings"))?.devices.some(item => item.id === phone.id)) {
-        await rpc("remove_alert_device", { p_id: phone.id });
+      if (parseAlertSettings(await requests.load())?.devices.some(item => item.id === phone.id)) {
+        await requests.removeDevice(phone.id);
       }
       await refresh();
       note("phone", { info: `${phone.label} removed.` });
@@ -218,7 +185,7 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
   async function sendTest(channel: AlertChannel) {
     note(channel, { info: "Sending…" });
     try {
-      await rpc("request_alert_test", { p_channel: channel });
+      await requests.test(channel);
       note(channel, { info: "Test queued. It can take a few minutes to arrive." });
     } catch (error) {
       console.error("Failed to request a test alert", error);
@@ -259,7 +226,7 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
 
     async function turnOn(value: ChannelSettings) {
       if (channel === "phone" && onPhone && device.supported && !thisPhoneSaved && !await addPhone()) return;
-      save(value, true, `${name} alerts are on.`);
+      void save(value, true, `${name} alerts are on.`);
     }
 
     const problem = current && ((current.scope === "top" || onlyTopCompanies) && !companies.length
@@ -335,7 +302,6 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
             </div>
             <p className="st-note muted">
               Times are in {timezone}. Pick the same quiet hour twice for none.
-              {current.status === "paused" && " Changes here are saved when you turn alerts on again."}
             </p>
 
             {current.status === "active" && (
@@ -378,6 +344,12 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
         <p className="st-section-sub">Everything is off until you turn it on. Alerts use what you’re looking for, below.</p>
       </div>
 
+      {switched ? (
+        <div>
+          <p className="error-text st-note" role="alert">You switched accounts in another tab. Reload to manage alerts for this one.</p>
+          <button type="button" className="btn" onClick={() => window.location.reload()}>Reload</button>
+        </div>
+      ) : <>
       {load === "failed" && (
         <div>
           <p className="error-text st-note" role="alert">Couldn’t load your alert settings. You can still turn alerts off.</p>
@@ -395,6 +367,7 @@ export function AlertsSection({ userId, prefs, onlyTopCompanies, companies, pref
 
       {card("discord")}
       {card("phone")}
+      </>}
     </section>
   );
 }

@@ -8,7 +8,7 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000600_alerts.sql`, `20270101000700_board_closing.sql`, and `20270101000800_oracle_board_source.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
+Apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.
 
 After the migration and a successful run of the updated pipeline, enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The switch defaults to off, so the laptop omits `link_checks` until the reader is ready. The old pipeline rejects results that contain the new key.
 

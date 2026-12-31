@@ -50,12 +50,13 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
   async function deliver(item: Delivery, claimDeadline: number) {
     const { deliveryId, userId, payload } = item;
     let started: number | undefined;
-    const gate = async (countSend: boolean) => {
+    // Opening a DM only checks. Marking it as sending there would lose the message if the run stopped before posting.
+    const gate = async (countSend: boolean, checkOnly = false) => {
       if (!hasRoom() || now() >= claimDeadline || (started !== undefined && now() - started >= NONCE_WINDOW)) {
         return false;
       }
       const checkedAt = now();
-      const allowed = await db.alert_begin_send(worker, deliveryId);
+      const allowed = await db.alert_begin_send(worker, deliveryId, checkOnly);
       if (allowed && countSend) {
         started ??= checkedAt;
         attempted++;
@@ -71,7 +72,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
         if (!discordUserId) {
           if (await gate(false)) result = { outcome: "failed", code: "discord_missing_recipient" };
         } else {
-          const opened = await discord.open(discordUserId, () => gate(false));
+          const opened = await discord.open(discordUserId, () => gate(false, true));
           channel = "channelId" in opened ? opened.channelId ?? null : null;
           result = opened.result;
           // A DM channel open cannot deliver a message and can be retried safely.
@@ -111,17 +112,24 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
 
   async function createAndSend(claim: Claim, jobs: Job[], claimDeadline: number) {
     if ((claim.channel === "discord" && !discord) || (claim.channel === "phone" && !push)) return;
-    const matches = matchedJobs(claim, jobs);
-    const identities = matches.map(job => job.identity);
+    let identities: string[];
     const deliveries: Target[] = [];
-    if (claim.kind !== "jobs" || matches.length) {
-      if (claim.channel === "discord") {
-        const payload = { ...renderDiscord(claim.kind, matches, site, buttons), discordUserId: claim.discordUserId };
-        deliveries.push({ target: "discord", payload });
-      } else {
-        const payload = renderPhone(claim.kind, matches);
-        deliveries.push(...claim.devices.map(device => ({ target: device.id, payload })));
+    try {
+      const matches = matchedJobs(claim, jobs);
+      identities = matches.map(job => job.identity);
+      if (claim.kind !== "jobs" || matches.length) {
+        if (claim.channel === "discord") {
+          const payload = { ...renderDiscord(claim.kind, matches, site, buttons), discordUserId: claim.discordUserId };
+          deliveries.push({ target: "discord", payload });
+        } else {
+          const payload = renderPhone(claim.kind, matches);
+          deliveries.push(...claim.devices.map(device => ({ target: device.id, payload })));
+        }
       }
+    } catch {
+      // One account's unreadable data must not stop everyone after it. Its lease ends with the run.
+      summary.claimErrors = (summary.claimErrors ?? 0) + 1;
+      return;
     }
 
     const batch = await db.alert_create_batch(worker, claim.userId, claim.channel, claim.kind, identities, claim.through, deliveries);

@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 export function PushSync({ userId }: { userId: string }) {
   useEffect(() => {
     if (!pushSupported()) return;
+    // The account this page was rendered for; the database refuses it if another is signed in by now.
     syncDevice(createClient() as unknown as AlertDb, browserPush(), userId)
       .catch(error => console.error("Failed to update phone alerts", error));
   }, [userId]);

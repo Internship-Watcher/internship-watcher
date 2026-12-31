@@ -280,7 +280,7 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
   async function signOut() {
     setAccountError("");
     // While still signed in, so this phone stops getting this account's alerts.
-    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush());
+    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
     const { error } = await createClient().auth.signOut();
     if (error) {
       console.error("Failed to sign out", error);

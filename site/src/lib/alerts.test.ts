@@ -20,8 +20,9 @@ test("settings always list both channels, with the agreed defaults", () => {
 
 test("saving a channel sends every argument, with the browser's time zone", () => {
   const channel = { ...defaultChannel("discord"), frequency: "hourly" as const, scope: "top" as const };
-  assert.deepEqual(setChannelArgs(channel, true, "America/Chicago"), {
-    p_channel: "discord", p_enabled: true, p_frequency: "hourly", p_scope: "top", p_timezone: "America/Chicago",
+  assert.equal(setChannelArgs("user-1", channel, null, "America/Chicago").p_enabled, null);
+  assert.deepEqual(setChannelArgs("user-1", channel, true, "America/Chicago"), {
+    p_user: "user-1", p_channel: "discord", p_enabled: true, p_frequency: "hourly", p_scope: "top", p_timezone: "America/Chicago",
     p_daily_hour: 9, p_quiet_start: 22, p_quiet_end: 8,
   });
 });
@@ -89,5 +90,6 @@ test("database error codes become plain sentences", () => {
   assert.match(alertErrorMessage({ message: "alert_test_rate_limit" }), /3 tests an hour/);
   assert.match(alertErrorMessage({ message: "alert_test_unavailable" }), /once alerts are on/);
   assert.match(alertErrorMessage({ message: "alert_invalid_push_endpoint" }), /isn’t supported/);
+  assert.match(alertErrorMessage({ message: "alert_device_conflict" }), /another account/);
   assert.equal(alertErrorMessage(new Error("boom")), "That didn’t work. Check your connection and try again.");
 });

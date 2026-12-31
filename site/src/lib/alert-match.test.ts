@@ -26,6 +26,17 @@ test("uses the recommendation term policy for listed and unknown terms", () => {
   assert.equal(isAlertMatch({ ...job, terms: ["Not listed", "TBD"] }, { ...prefs, keepUnknownTerms: true }), true);
 });
 
+test("unreadable preference entries never throw or widen what a person gets", () => {
+  const broken = [null] as unknown as string[];
+  for (const field of ["roles", "categories", "locations", "terms"] as const) {
+    assert.equal(isAlertMatch(job, { ...prefs, [field]: broken }), false, field);
+    assert.equal(isAlertMatch({ ...job, top: true }, { ...prefs, [field]: broken }), false, field);
+    assert.equal(isAlertMatch(job, { ...prefs, [field]: [...broken, ...(prefs[field] ?? [])] }), field !== "categories", field);
+  }
+  assert.equal(isAlertMatch(job, { ...prefs, excludeRoles: [null, "engineer"] as unknown as string[] }), false);
+  assert.equal(isAlertMatch({ ...job, terms: broken }, { ...prefs, keepUnknownTerms: true }), true);
+});
+
 test("an empty positive filter set needs top companies, and exclusions still apply", () => {
   const empty = { ...prefs, roles: [" "], locations: [], terms: [], categories: [] };
   assert.equal(alertFilterProblem(empty, "matches", false), "no_filters");

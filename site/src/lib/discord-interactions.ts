@@ -65,6 +65,11 @@ export async function handleInteraction(request: Request, publicKey: string | un
   try {
     const status = await deps.act(userId, action);
     if (status === "unknown_user") return privately("We couldn’t find an account for your Discord. Check Settings on the site.");
+    if (action === "pause_week" && status !== "paused") {
+      return privately(status === "pending" ? "Alerts are still waiting for confirmation, so nothing was paused."
+        : status === "off" ? "Discord alerts are already off."
+        : "Nothing was paused. Check your alerts in Settings on the site.");
+    }
     return privately(DONE[action]);
   } catch {
     return privately("That didn’t work. Try again, or change your alerts in Settings on the site.");

@@ -85,8 +85,8 @@ async function call(db: AlertDb, name: string, args?: Record<string, unknown>) {
   return data;
 }
 
-async function savedDevices(db: AlertDb): Promise<AlertDevice[]> {
-  return parseAlertSettings(await call(db, "get_alert_settings"))?.devices ?? [];
+async function savedDevices(db: AlertDb, userId: string): Promise<AlertDevice[]> {
+  return parseAlertSettings(await call(db, "get_alert_settings", { p_user: userId }))?.devices ?? [];
 }
 
 function marker(env: PushEnv): { userId: string; endpointHash: string } | null {
@@ -100,10 +100,10 @@ function marker(env: PushEnv): { userId: string; endpointHash: string } | null {
 
 const remember = (env: PushEnv, userId: string, hash: string) => env.storage.setItem(MARKER, JSON.stringify({ userId, endpointHash: hash }));
 
-async function save(db: AlertDb, env: PushEnv, subscription: Subscription) {
+function address(subscription: Subscription) {
   const { keys } = subscription.toJSON();
   if (!keys?.p256dh || !keys.auth) throw new Error("subscription has no keys");
-  await call(db, "add_alert_device", { p_endpoint: subscription.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth, p_label: deviceLabel(env.userAgent) });
+  return { p_endpoint: subscription.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth };
 }
 
 export async function currentEndpointHash(env: PushEnv) {
@@ -124,14 +124,24 @@ export async function registerDevice(db: AlertDb, env: PushEnv, userId: string, 
     await subscription.unsubscribe();
     subscription = null;
   }
-  subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-  await save(db, env, subscription);
+  const subscribe = () => registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const add = (value: Subscription) => call(db, "add_alert_device", { p_user: userId, ...address(value), p_label: deviceLabel(env.userAgent) });
+  subscription ??= await subscribe();
+  try {
+    await add(subscription);
+  } catch (error) {
+    if (!(error as { message?: string }).message?.includes("alert_device_conflict")) throw error;
+    // Another account holds this address under other keys: get a new one, once.
+    await subscription.unsubscribe();
+    subscription = await subscribe();
+    await add(subscription);
+  }
   remember(env, userId, await endpointHash(subscription.endpoint));
   return "added";
 }
 
 /** Stops alerts on this browser. Never throws, so signing out can't be blocked by it. */
-export async function forgetThisDevice(db: AlertDb, env: PushEnv) {
+export async function forgetThisDevice(db: AlertDb, env: PushEnv, userId: string) {
   const forget = async () => {
     env.storage.removeItem(MARKER);
     const subscription = await (await env.registration(false))?.pushManager.getSubscription();
@@ -139,8 +149,8 @@ export async function forgetThisDevice(db: AlertDb, env: PushEnv) {
     const hash = await endpointHash(subscription.endpoint);
     // First, because it works offline: the push service then rejects anything still sent here.
     await subscription.unsubscribe().catch(() => {});
-    const device = (await savedDevices(db)).find(item => item.endpointHash === hash);
-    if (device) await call(db, "remove_alert_device", { p_id: device.id });
+    const device = (await savedDevices(db, userId)).find(item => item.endpointHash === hash);
+    if (device) await call(db, "remove_alert_device", { p_user: userId, p_id: device.id });
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
@@ -163,18 +173,8 @@ export async function syncDevice(db: AlertDb, env: PushEnv, userId: string) {
   if (!subscription || env.permission() !== "granted") return;
   const hash = await endpointHash(subscription.endpoint);
   if (hash === saved.endpointHash) return;
-  const devices = await savedDevices(db);
-  const old = devices.find(device => device.endpointHash === saved.endpointHash);
-  if (devices.some(device => device.endpointHash === hash)) return remember(env, userId, hash);
-  // Removed from Settings elsewhere: leave it removed.
-  if (!old) return env.storage.removeItem(MARKER);
-  // Add before removing, because removing the last phone pauses phone alerts.
-  try {
-    await save(db, env, subscription);
-    await call(db, "remove_alert_device", { p_id: old.id });
-  } catch {
-    await call(db, "remove_alert_device", { p_id: old.id });
-    await save(db, env, subscription);
-  }
-  remember(env, userId, hash);
+  const swapped = await call(db, "replace_alert_device", { p_user: userId, p_old_hash: saved.endpointHash, ...address(subscription) });
+  // False means the old one is gone: already swapped by the worker, or removed in Settings, which stays removed.
+  if (swapped === true || (await savedDevices(db, userId)).some(device => device.endpointHash === hash)) return remember(env, userId, hash);
+  env.storage.removeItem(MARKER);
 }

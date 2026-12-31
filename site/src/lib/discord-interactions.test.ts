@@ -65,6 +65,15 @@ test("the two buttons act on the signed user and reply only to them", async () =
   assert.deepEqual(actions, [["123456789012345678", "pause_week"], ["987654321098765432", "stop"]]);
 });
 
+test("Pause only says paused when something was paused", async () => {
+  const say = async (status: string) => ((await (await handleInteraction(request(click("alerts:pause_week")), KEY, deps(status).value)).json()) as
+    { data: { content: string } }).data.content;
+  assert.match(await say("paused"), /^Paused for a week/);
+  assert.match(await say("pending"), /waiting for confirmation/);
+  assert.match(await say("off"), /already off/);
+  for (const status of ["pending", "off", "active"]) assert.doesNotMatch(await say(status), /^Paused/);
+});
+
 test("unknown buttons, unknown people and database failures get a private reply", async () => {
   const content = async (body: unknown, value: InteractionDeps) => {
     const reply = await (await handleInteraction(request(body), KEY, value)).json() as { data: { flags: number; content: string } };

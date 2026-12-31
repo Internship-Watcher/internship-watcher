@@ -34,7 +34,7 @@ class WorkdayChecksDatabaseTests(unittest.TestCase):
                 conn.execute((ROOT / 'supabase/migrations' / name).read_bytes())
             # The alerts migration needs the whole schema; these tests need only its columns.
             conn.execute("""alter table public.jobs add column posted_at timestamptz,
-                            add column alert_suppressed boolean not null default false""")
+                            add column alert_suppressed boolean not null default true""")
         self.first = datetime.now(timezone.utc) - timedelta(hours=2)
         jobs = [{'id': f'workday:{BOARD}:/job/A/{i:03}', 'company': 'NVIDIA', 'title': 'Intern',
                  'url': f'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/{i:03}'}

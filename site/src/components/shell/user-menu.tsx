@@ -6,13 +6,13 @@ import { browserPush, forgetThisDevice, type AlertDb } from "@/lib/push";
 import { createClient } from "@/lib/supabase/client";
 import { initials } from "@/lib/classify";
 
-export function UserMenu({ name, email }: { name: string; email: string }) {
+export function UserMenu({ userId, name, email }: { userId: string; name: string; email: string }) {
   const router = useRouter();
   const ref = useRef<HTMLDetailsElement>(null);
   const [error, setError] = useState("");
   async function signOut() {
     // While still signed in, so this device stops getting this account's alerts.
-    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush());
+    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
     const { error: signOutError } = await createClient().auth.signOut();
     if (signOutError) { console.error(signOutError); setError("Couldn’t sign out. Try again."); return; }
     ref.current?.removeAttribute("open");

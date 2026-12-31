@@ -20,7 +20,7 @@ export type AlertPrefs = {
 };
 
 function clean(values: readonly string[] | null): string[] {
-  return (values ?? []).map(value => value.trim().replace(/\s+/g, " ")).filter(Boolean);
+  return (values ?? []).filter(value => typeof value === "string").map(value => value.trim().replace(/\s+/g, " ")).filter(Boolean);
 }
 
 function phrase(value: string): RegExp {
@@ -34,8 +34,14 @@ export function alertFilterProblem(prefs: AlertPrefs, scope: "matches" | "top", 
     ? null : "no_filters";
 }
 
+/** A filter was saved but none of it can be read. Ignoring it would send jobs the person never asked for. */
+function unreadable(values: readonly unknown[] | null) {
+  return Boolean(values?.length) && values!.every(value => typeof value !== "string");
+}
+
 /** Compile once per preference set when matching a batch or preview. */
 export function alertMatcher(prefs: AlertPrefs): (job: AlertJob) => boolean {
+  if ([prefs.roles, prefs.categories, prefs.locations, prefs.terms].some(unreadable)) return () => false;
   const excluded = clean(prefs.excludeRoles).map(phrase);
   const roles = clean(prefs.roles).map(phrase);
   const categories = new Set(clean(prefs.categories).map(value => value.toLowerCase()));

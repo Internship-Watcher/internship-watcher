@@ -6,8 +6,8 @@ The **Send job alerts** workflow follows a successful **Supabase Job Pipeline** 
 
 ## Set up and roll out
 
-1. In this folder, run `npm install` with Node 22.18 or later to complete the lockfile if needed. Review and commit the result so the live workflow can install with `npm ci`.
-2. Apply `20270101000600_alerts.sql` after the earlier migrations. Give the `alert_sender` login a password through your database admin setup and save its TLS connection URL as `ALERT_DATABASE_URL` in the GitHub `production` environment.
+1. Use Node 22.18 or later. The live workflow installs the locked packages with `npm ci`.
+2. Apply `20270101000900_alerts.sql` after the earlier migrations. Give the `alert_sender` login a password through your database admin setup and save its TLS connection URL as `ALERT_DATABASE_URL` in the GitHub `production` environment.
 3. Run the updated pipeline so new jobs carry alert suppression flags. Deploy the updated site to Vercel. Set `SITE_URL` in GitHub to the deployed HTTPS site.
 4. For Discord, add the bot to the server with zero guild permissions and save its token as `DISCORD_BOT_TOKEN` in the GitHub `production` environment. To enable Pause and Stop buttons, set `DISCORD_APP_PUBLIC_KEY` in Vercel, set the Discord app’s interactions URL to `https://your-site/api/discord/interactions`, and set `DISCORD_BUTTONS` to `true` in GitHub.
 5. For phone alerts, generate one VAPID key pair. Save the private key as `VAPID_PRIVATE_KEY` in the GitHub `production` environment. Set `VAPID_PUBLIC_KEY` and `VAPID_SUBJECT` in GitHub and set the matching `NEXT_PUBLIC_VAPID_PUBLIC_KEY` in Vercel. Use a contact address such as `mailto:alerts@example.org` for the subject. Redeploy Vercel after changing its variables.

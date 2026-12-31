@@ -1,16 +1,15 @@
 // Server side of a phone whose push address changed while no page was open.
 import { isSameOrigin } from "./account-delete.ts";
-import { parseAlertSettings } from "./alerts.ts";
 import { readBounded } from "./analytics-collect.ts";
 import { endpointHash, type AlertDb } from "./push.ts";
 
 const MAX_BODY_BYTES = 8192;
 
-export type DeviceDeps = { signedIn: () => Promise<boolean>; db: AlertDb };
+export type DeviceDeps = { userId: () => Promise<string | null>; db: AlertDb };
 
 const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function replaceDevice(request: Request, { signedIn, db }: DeviceDeps): Promise<Response> {
+export async function replaceDevice(request: Request, { userId, db }: DeviceDeps): Promise<Response> {
   if (!isSameOrigin(request)) return reply(403);
   let body: Record<string, unknown>;
   try {
@@ -23,20 +22,14 @@ export async function replaceDevice(request: Request, { signedIn, db }: DeviceDe
   const { oldEndpoint, endpoint, p256dh, auth } = body ?? {};
   if (typeof oldEndpoint !== "string" || typeof endpoint !== "string" || typeof p256dh !== "string" || typeof auth !== "string") return reply(400);
 
-  const call = async (name: string, args?: Record<string, unknown>) => {
-    const { data, error } = await db.rpc(name, args);
-    if (error) throw error;
-    return data;
-  };
   try {
-    if (!await signedIn()) return reply(401);
-    const hash = await endpointHash(oldEndpoint);
-    const old = parseAlertSettings(await call("get_alert_settings"))?.devices.find(device => device.endpointHash === hash);
-    // Only a phone they already have is replaced; this route never adds one.
-    if (!old) return reply(204);
-    await call("add_alert_device", { p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth, p_label: old.label });
-    await call("remove_alert_device", { p_id: old.id });
-    return reply(204);
+    const user = await userId();
+    if (!user) return reply(401);
+    // Only a phone they already have is changed; the database never adds one here.
+    const { error } = await db.rpc("replace_alert_device", {
+      p_user: user, p_old_hash: await endpointHash(oldEndpoint), p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth,
+    });
+    return reply(error ? 502 : 204);
   } catch {
     return reply(502);
   }

@@ -1,6 +1,7 @@
+-- The pipeline releases the new jobs worth alerting on. Anything written without that decision stays quiet.
 alter table public.jobs
   add column posted_at timestamptz,
-  add column alert_suppressed boolean not null default false;
+  add column alert_suppressed boolean not null default true;
 
 create index jobs_alert_source_idx on public.jobs (id collate "C");
 
@@ -189,7 +190,19 @@ $$;
 create trigger alert_profile_changed after update of discord_user_id on public.profiles
   for each row execute function public.alert_profile_changed();
 
-create function public.get_alert_settings() returns jsonb
+-- A Settings page can outlive a sign-in change in another tab. Refuse it rather than change the new account.
+create function public.alert_caller(p_user uuid) returns uuid
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'alert_sign_in_required' using errcode = '42501'; end if;
+  if p_user is distinct from auth.uid() then
+    raise exception 'alert_account_changed' using errcode = '42501';
+  end if;
+  return p_user;
+end;
+$$;
+
+create function public.get_alert_settings(p_user uuid) returns jsonb
 language sql stable security definer set search_path = '' set timezone = 'UTC' as $$
   select jsonb_build_object(
     'discordLinked', exists (select from public.profiles where user_id = caller.id and discord_user_id is not null),
@@ -206,21 +219,21 @@ language sql stable security definer set search_path = '' set timezone = 'UTC' a
       'id', d.id, 'label', d.label, 'createdAt', d.created_at, 'endpointHash', encode(d.endpoint_hash, 'hex')
     ) order by d.created_at, d.id) from public.alert_devices d where d.user_id = caller.id), '[]'::jsonb)
   )
-  from (select auth.uid() as id) caller;
+  from (select public.alert_caller(p_user) as id) caller;
 $$;
 
-create function public.set_alert_channel(p_channel text, p_enabled boolean, p_frequency text, p_scope text,
+-- p_enabled is true for Turn on, false for Turn off and null for a schedule edit, which keeps the status.
+create function public.set_alert_channel(p_user uuid, p_channel text, p_enabled boolean, p_frequency text, p_scope text,
   p_timezone text, p_daily_hour int, p_quiet_start int, p_quiet_end int) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
-  caller uuid := auth.uid();
+  caller uuid := public.alert_caller(p_user);
   linked text;
   existing public.alert_settings;
   changed_at timestamptz;
   new_consent boolean;
 begin
-  if caller is null then raise exception 'alert_sign_in_required' using errcode = '42501'; end if;
-  if p_channel is null or p_channel not in ('discord', 'phone') or p_enabled is null
+  if p_channel is null or p_channel not in ('discord', 'phone')
     or p_frequency is null or p_frequency not in ('instant', 'hourly', 'daily')
     or p_scope is null or p_scope not in ('matches', 'top')
     or p_daily_hour is null or p_daily_hour not between 0 and 23
@@ -235,6 +248,19 @@ begin
   insert into public.alert_settings (user_id, channel) values (caller, p_channel) on conflict do nothing;
   select * into existing from public.alert_settings where user_id = caller and channel = p_channel for update;
   changed_at := clock_timestamp();
+
+  if p_enabled is null then
+    update public.alert_settings
+    set frequency = p_frequency, scope = p_scope, timezone = p_timezone, daily_hour = p_daily_hour,
+        quiet_start = p_quiet_start, quiet_end = p_quiet_end,
+        next_due_at = case when existing.status = 'active' and (p_frequency, p_timezone, p_daily_hour)
+             is distinct from (existing.frequency, existing.timezone, existing.daily_hour)
+          then public.alert_next_due(changed_at, p_frequency, p_timezone, p_daily_hour)
+          else existing.next_due_at end,
+        claim_kind = null, claim_through = null
+    where user_id = caller and channel = p_channel;
+    return public.get_alert_settings(caller);
+  end if;
 
   if p_enabled and p_channel = 'discord' and linked is null then
     raise exception 'alert_discord_not_linked' using errcode = '22023';
@@ -269,20 +295,15 @@ begin
   where user_id = caller and channel = p_channel;
   if not p_enabled or new_consent then perform public.alert_cancel(caller, p_channel); end if;
 
-  return public.get_alert_settings();
+  return public.get_alert_settings(caller);
 end;
 $$;
 
-create function public.add_alert_device(p_endpoint text, p_p256dh text, p_auth text, p_label text) returns uuid
-language plpgsql security definer set search_path = '' as $$
+create function public.alert_check_push(p_endpoint text, p_p256dh text, p_auth text) returns bytea
+language plpgsql immutable security definer set search_path = '' as $$
 declare
-  caller uuid := auth.uid();
   host text := lower(substring(p_endpoint from '(?i)^https://([^/?#]+)'));
-  fingerprint bytea;
-  previous_user uuid;
-  result uuid;
 begin
-  if caller is null then raise exception 'alert_sign_in_required' using errcode = '42501'; end if;
   if host is null or length(p_endpoint) > 2048 or p_endpoint ~ '[[:space:][:cntrl:]#]'
     or strpos(p_endpoint, chr(92)) > 0
     or (host not in ('fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com')
@@ -291,14 +312,28 @@ begin
   if p_p256dh is null or length(p_p256dh) not between 1 and 256
     or p_auth is null or length(p_auth) not between 1 and 128
   then raise exception 'alert_invalid_push_keys' using errcode = '22023'; end if;
+  return sha256(convert_to(p_endpoint, 'UTF8'));
+end;
+$$;
 
-  fingerprint := sha256(convert_to(p_endpoint, 'UTF8'));
+create function public.add_alert_device(p_user uuid, p_endpoint text, p_p256dh text, p_auth text, p_label text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  caller uuid := public.alert_caller(p_user);
+  fingerprint bytea := public.alert_check_push(p_endpoint, p_p256dh, p_auth);
+  previous public.alert_devices;
+  result uuid;
+begin
   perform pg_advisory_xact_lock(hashtextextended('alert_device:' || encode(fingerprint, 'hex'), 0));
   perform 1 from public.profiles where user_id = caller for key share;
   if not found then raise exception 'alert_sign_in_required' using errcode = '42501'; end if;
   insert into public.alert_settings (user_id, channel) values (caller, 'phone') on conflict do nothing;
-  select user_id into previous_user from public.alert_devices where endpoint_hash = fingerprint;
-  perform 1 from public.alert_settings where channel = 'phone' and user_id in (caller, previous_user)
+  select * into previous from public.alert_devices where endpoint_hash = fingerprint;
+  -- Two accounts can share a browser. Its keys prove this is that browser and not a copied address.
+  if previous.user_id <> caller and (previous.p256dh, previous.auth) is distinct from (p_p256dh, p_auth) then
+    raise exception 'alert_device_conflict' using errcode = '22023';
+  end if;
+  perform 1 from public.alert_settings where channel = 'phone' and user_id in (caller, previous.user_id)
     order by user_id for update;
 
   if not exists (select from public.alert_devices where user_id = caller and endpoint_hash = fingerprint)
@@ -311,13 +346,42 @@ begin
     set user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label,
         created_at = case when alert_devices.user_id = excluded.user_id then alert_devices.created_at else now() end
   returning id into result;
-  if previous_user is not null and previous_user <> caller then
-    perform public.alert_cancel(previous_user, 'phone', result::text);
-    if not exists (select from public.alert_devices where user_id = previous_user) then
-      perform public.alert_pause_channel(previous_user, 'phone', 'no_devices');
+  if previous.user_id <> caller then
+    perform public.alert_cancel(previous.user_id, 'phone', result::text);
+    if not exists (select from public.alert_devices where user_id = previous.user_id) then
+      perform public.alert_pause_channel(previous.user_id, 'phone', 'no_devices');
     end if;
   end if;
   return result;
+end;
+$$;
+
+-- The browser can rotate a phone's push address in the background. False means that phone was removed.
+create function public.replace_alert_device(p_user uuid, p_old_hash text, p_endpoint text, p_p256dh text, p_auth text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  caller uuid := public.alert_caller(p_user);
+  fingerprint bytea := public.alert_check_push(p_endpoint, p_p256dh, p_auth);
+  old_id uuid;
+  existing public.alert_devices;
+begin
+  perform pg_advisory_xact_lock(hashtextextended('alert_device:' || encode(fingerprint, 'hex'), 0));
+  perform 1 from public.alert_settings where user_id = caller and channel = 'phone' for update;
+  select id into old_id from public.alert_devices
+    where user_id = caller and encode(endpoint_hash, 'hex') = p_old_hash for update;
+  if not found then return false; end if;
+  select * into existing from public.alert_devices where endpoint_hash = fingerprint for update;
+  if existing.user_id <> caller then
+    raise exception 'alert_device_conflict' using errcode = '22023';
+  elsif existing.id <> old_id then
+    -- An open page already registered the new address, so only the old one is left over.
+    delete from public.alert_devices where id = old_id;
+    perform public.alert_cancel(caller, 'phone', old_id::text);
+    old_id := existing.id;
+  end if;
+  update public.alert_devices set endpoint = p_endpoint, endpoint_hash = fingerprint, p256dh = p_p256dh, auth = p_auth
+    where id = old_id;
+  return true;
 end;
 $$;
 
@@ -335,22 +399,20 @@ begin
 end;
 $$;
 
-create function public.remove_alert_device(p_id uuid) returns void
+create function public.remove_alert_device(p_user uuid, p_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.uid() is null then raise exception 'alert_sign_in_required' using errcode = '42501'; end if;
-  perform public.alert_remove_device(auth.uid(), p_id);
+  perform public.alert_remove_device(public.alert_caller(p_user), p_id);
 end;
 $$;
 
-create function public.request_alert_test(p_channel text) returns void
+create function public.request_alert_test(p_user uuid, p_channel text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
-  caller uuid := auth.uid();
+  caller uuid := public.alert_caller(p_user);
   requests int;
   requested_at timestamptz := clock_timestamp();
 begin
-  if caller is null then raise exception 'alert_sign_in_required' using errcode = '42501'; end if;
   if p_channel is null or p_channel not in ('discord', 'phone') then
     raise exception 'alert_invalid_channel' using errcode = '22023';
   end if;
@@ -414,15 +476,18 @@ $$;
 revoke execute on function public.alert_next_due(timestamptz, text, text, int),
   public.alert_is_quiet(timestamptz, text, int, int), public.alert_cancel(uuid, text, text),
   public.alert_pause_channel(uuid, text, text, timestamptz), public.alert_profile_changed(),
-  public.alert_remove_device(uuid, uuid), public.get_alert_settings(),
-  public.set_alert_channel(text, boolean, text, text, text, int, int, int),
-  public.add_alert_device(text, text, text, text), public.remove_alert_device(uuid),
-  public.request_alert_test(text), public.alert_discord_action(text, text)
+  public.alert_caller(uuid), public.alert_check_push(text, text, text),
+  public.alert_remove_device(uuid, uuid), public.get_alert_settings(uuid),
+  public.set_alert_channel(uuid, text, boolean, text, text, text, int, int, int),
+  public.add_alert_device(uuid, text, text, text, text),
+  public.replace_alert_device(uuid, text, text, text, text), public.remove_alert_device(uuid, uuid),
+  public.request_alert_test(uuid, text), public.alert_discord_action(text, text)
   from public, anon, authenticated, service_role, alert_sender;
-grant execute on function public.get_alert_settings(),
-  public.set_alert_channel(text, boolean, text, text, text, int, int, int),
-  public.add_alert_device(text, text, text, text), public.remove_alert_device(uuid),
-  public.request_alert_test(text) to authenticated;
+grant execute on function public.get_alert_settings(uuid),
+  public.set_alert_channel(uuid, text, boolean, text, text, text, int, int, int),
+  public.add_alert_device(uuid, text, text, text, text),
+  public.replace_alert_device(uuid, text, text, text, text), public.remove_alert_device(uuid, uuid),
+  public.request_alert_test(uuid, text) to authenticated;
 grant execute on function public.alert_discord_action(text, text) to service_role;
 
 create function public.alert_fingerprint(p_key text) returns bytea
@@ -587,7 +652,11 @@ begin
     from due d join public.user_preferences p using (user_id)
   ), recent as materialized (
     select j.id, j.identity, j.company, j.title, j.location, j.terms, j.category,
-           born.first_seen, j.url, public.alert_job_keys(j) as keys, public.alert_company_key(j.company) as company_key,
+           born.first_seen, j.url,
+           -- Another source's copy may already have been sent, so look for every copy's key.
+           public.alert_job_keys(j) || array(select public.alert_fingerprint('identity:' || member)
+                                             from unnest(f.member_identities) member) as keys,
+           coalesce(f.id, 'identity:' || j.identity) as feed_row, public.alert_company_key(j.company) as company_key,
            f.member_identities,
            array[j.identity, public.alert_dismissal_key(j.company, j.title)]
              || coalesce(f.member_identities, '{}'::text[])
@@ -598,7 +667,7 @@ begin
       select min(copy.first_seen) as first_seen from public.jobs copy where copy.identity = j.identity
     ) born on born.first_seen > (select min(v.since) from viewers v where v.kind = 'jobs')
     left join lateral (
-      select snapshot.member_identities, snapshot.member_role_labels
+      select snapshot.id, snapshot.member_identities, snapshot.member_role_labels
       from public.feed_jobs_snapshot snapshot
       where snapshot.member_identities @> array[j.identity]
       limit 1
@@ -617,7 +686,8 @@ begin
   ), ranked as (
     select v.user_id, v.channel, j.id, j.first_seen, j.company_key = any(v.top_names) as top,
            row_number() over (partition by v.user_id, v.channel, j.identity order by j.first_seen desc, j.id) as by_id,
-           row_number() over (partition by v.user_id, v.channel, j.keys[2] order by j.first_seen desc, j.id) as by_role
+           row_number() over (partition by v.user_id, v.channel, j.keys[2] order by j.first_seen desc, j.id) as by_role,
+           row_number() over (partition by v.user_id, v.channel, j.feed_row order by j.first_seen desc, j.id) as by_feed_row
     from viewers v join book j on v.kind = 'jobs' and j.first_seen > v.since
     where (not (v.top_only or v.no_filters) or (j.company_key = any(v.top_names) and v.top_only))
       and not exists (
@@ -637,7 +707,7 @@ begin
     -- compares every match with every job, which took 13 seconds at peak.
     select user_id, channel, id, first_seen, top,
            dense_rank() over (order by first_seen desc, id) - 1 as job_index
-    from ranked where by_id = 1 and by_role = 1
+    from ranked where by_id = 1 and by_role = 1 and by_feed_row = 1
   ), shared as materialized (
     select r.*, row_number() over (order by r.first_seen desc, r.id) - 1 as job_index
     from recent r where exists (select from selected j where j.id = r.id)
@@ -814,7 +884,7 @@ begin
 end;
 $$;
 
-create function public.alert_begin_send(p_worker uuid, p_delivery bigint) returns boolean
+create function public.alert_begin_send(p_worker uuid, p_delivery bigint, p_check_only boolean default false) returns boolean
 language plpgsql security definer set search_path = '' as $$
 declare
   s public.alert_settings;
@@ -840,8 +910,13 @@ begin
     or (b.channel = 'discord' and (linked is null or linked is distinct from s.discord_user_id))
   then return false; end if;
 
-  -- Discord's preflight and same-nonce retries may repeat the gate inside the
-  -- current lease. Keep the original start time so they cannot extend that window.
+  -- Opening a Discord DM sends nothing, so it must not mark the message as sending.
+  if p_check_only then
+    return exists (select from public.alert_deliveries d where d.id = p_delivery and d.worker = p_worker
+                     and d.state in ('queued', 'sending') and d.due_at <= at_time);
+  end if;
+
+  -- Same-nonce retries may repeat the gate inside the current lease. Keep the original start time so they cannot extend that window.
   update public.alert_deliveries d set state = 'sending',
     send_started_at = case when d.state = 'queued' then at_time else d.send_started_at end,
     attempts = case when d.state = 'queued' then d.attempts + 1 else d.attempts end
@@ -907,6 +982,12 @@ begin
       where user_id = b.user_id and channel = b.channel;
     elsif b.kind = 'confirm' and next_state <> 'queued' then
       perform public.alert_pause_channel(b.user_id, b.channel, 'admin');
+    end if;
+    if b.kind = 'jobs' and p_outcome = 'sent' then
+      -- A retry can land after the next slot has passed. Skip that slot so two digests don't arrive together.
+      update public.alert_settings set
+        next_due_at = greatest(next_due_at, public.alert_next_due(at_time, frequency, timezone, daily_hour))
+      where user_id = b.user_id and channel = b.channel;
     end if;
     if p_outcome = 'channel_gone' and b.channel = 'discord' then
       update public.alert_settings set dm_channel_id = null where user_id = b.user_id and channel = b.channel;
@@ -1001,7 +1082,7 @@ begin
   update public.alert_control set last_tick_at = clock_timestamp(), last_summary = (
     select coalesce(jsonb_object_agg(key, value), '{}'::jsonb) from jsonb_each(
       case when jsonb_typeof(p_summary) = 'object' then p_summary else '{}'::jsonb end
-    ) where key in ('claims', 'matched', 'blocked', 'sent', 'retry', 'unknown', 'failed', 'user_blocked',
+    ) where key in ('claims', 'claimErrors', 'matched', 'blocked', 'sent', 'retry', 'unknown', 'failed', 'user_blocked',
                     'not_in_server', 'channel_gone', 'device_gone', 'disabled', 'error')
       and (jsonb_typeof(value) in ('number', 'boolean') or (key = 'error' and value = '"tick_failed"'::jsonb))
   ) where id;
@@ -1013,12 +1094,12 @@ revoke execute on function public.alert_fingerprint(text), public.alert_job_keys
   public.alert_allowed(text[], uuid, text),
   public.alert_tick_begin(uuid), public.alert_claim(uuid, int),
   public.alert_create_batch(uuid, uuid, text, text, text[], timestamptz, jsonb),
-  public.alert_begin_send(uuid, bigint), public.alert_finish(uuid, bigint, text, jsonb),
+  public.alert_begin_send(uuid, bigint, boolean), public.alert_finish(uuid, bigint, text, jsonb),
   public.alert_retries(uuid, int), public.alert_set_dm_channel(uuid, uuid, text),
   public.alert_global_pause(uuid, text), public.alert_tick_end(uuid, jsonb)
   from public, anon, authenticated, service_role, alert_sender;
 grant execute on function public.alert_tick_begin(uuid), public.alert_claim(uuid, int),
   public.alert_create_batch(uuid, uuid, text, text, text[], timestamptz, jsonb),
-  public.alert_begin_send(uuid, bigint), public.alert_finish(uuid, bigint, text, jsonb),
+  public.alert_begin_send(uuid, bigint, boolean), public.alert_finish(uuid, bigint, text, jsonb),
   public.alert_retries(uuid, int), public.alert_set_dm_channel(uuid, uuid, text),
   public.alert_global_pause(uuid, text), public.alert_tick_end(uuid, jsonb) to alert_sender;

@@ -49,6 +49,7 @@ export type Summary = Partial<Record<Outcome, number>> & {
   claims?: number;
   matched?: number;
   blocked?: number;
+  claimErrors?: number;
   error?: "tick_failed";
 };
 
@@ -57,7 +58,7 @@ export interface Database {
   alert_claim(worker: string, limit: number): Promise<{ jobs: Job[]; claims: Claim[] }>;
   alert_create_batch(worker: string, user: string, channel: Channel, kind: Kind, identities: string[], through: string,
     deliveries: Target[]): Promise<Prepared[]>;
-  alert_begin_send(worker: string, delivery: DeliveryId): Promise<boolean>;
+  alert_begin_send(worker: string, delivery: DeliveryId, checkOnly?: boolean): Promise<boolean>;
   alert_finish(worker: string, delivery: DeliveryId, outcome: Outcome, detail: Detail): Promise<void>;
   alert_retries(worker: string, limit: number): Promise<Delivery[]>;
   alert_set_dm_channel(worker: string, user: string, channelId: string): Promise<void>;

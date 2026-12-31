@@ -3,15 +3,15 @@ import { countRecentMatches } from "@/lib/alerts";
 import { userCompanies } from "@/lib/feed-server";
 import { publicFeed } from "@/lib/public-feed";
 import { createRateLimiter } from "@/lib/rate-limit";
-import { createClient } from "@/lib/supabase/server";
+import { createViewerClient } from "@/lib/supabase/server";
 
 const limit = createRateLimiter({ limit: 30, windowMs: 60_000 });
 const headers = { "Cache-Control": "private, no-store" };
 
 /** How many roles from the last 7 days the signed-in person's filters would have sent. */
 export async function GET() {
-  const db = await createClient();
-  const { data: { user } } = await db.auth.getUser();
+  const { db, user, error: authError } = await createViewerClient();
+  if (authError && authError.name !== "AuthSessionMissingError") return new Response(null, { status: 502, headers });
   if (!user) return new Response(null, { status: 401, headers });
   if (limit(user.id)) return new Response(null, { status: 429, headers });
   try {

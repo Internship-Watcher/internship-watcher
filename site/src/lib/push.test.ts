@@ -8,7 +8,8 @@ const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KH
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
 const ENDPOINT = "https://fcm.googleapis.com/fcm/send/abc";
 
-function fakes(options: { subscribed?: string; devices?: { id: string; endpointHash: string }[]; failRpc?: string; permission?: NotificationPermission } = {}) {
+function fakes(options: { subscribed?: string; devices?: { id: string; endpointHash: string }[]; failRpc?: string; permission?: NotificationPermission; conflicts?: number; gone?: boolean } = {}) {
+  let conflicts = options.conflicts ?? 0;
   const calls: [string, unknown][] = [];
   const store = new Map<string, string>();
   let subscription: ReturnType<typeof make> | null = options.subscribed ? make(options.subscribed) : null;
@@ -32,6 +33,8 @@ function fakes(options: { subscribed?: string; devices?: { id: string; endpointH
   const db = { rpc: async (name: string, args?: unknown) => {
     calls.push([name, args]);
     if (name === options.failRpc) return { data: null, error: { message: "boom" } };
+    if (name === "add_alert_device" && conflicts-- > 0) return { data: null, error: { message: "alert_device_conflict" } };
+    if (name === "replace_alert_device") return { data: !options.gone, error: null };
     return { data: name === "get_alert_settings" ? { discordLinked: false, channels: [], devices: options.devices ?? [] } : "new-id", error: null };
   } };
   return { env, db, calls, store, current: () => subscription?.endpoint ?? null };
@@ -58,7 +61,7 @@ test("adding a phone asks first, then saves the subscription", async () => {
   const { env, db, calls, store } = fakes();
   assert.equal(await registerDevice(db, env, "user-1", "-_8A"), "added");
   assert.deepEqual(calls.map(call => call[0]), ["ask", "add_alert_device"]);
-  assert.deepEqual(calls[1][1], { p_endpoint: ENDPOINT, p_p256dh: "p", p_auth: "a", p_label: "Android (Chrome)" });
+  assert.deepEqual(calls[1][1], { p_user: "user-1", p_endpoint: ENDPOINT, p_p256dh: "p", p_auth: "a", p_label: "Android (Chrome)" });
   assert.equal(JSON.parse(store.get("intrn:push:v1")!).userId, "user-1");
 });
 
@@ -71,23 +74,38 @@ test("a refused permission saves nothing", async () => {
 test("signing out unsubscribes this browser and removes only this device", async () => {
   const hash = await endpointHash(ENDPOINT);
   const { env, db, calls, current } = fakes({ subscribed: ENDPOINT, devices: [{ id: "other", endpointHash: "0" }, { id: "mine", endpointHash: hash }] });
-  await forgetThisDevice(db, env);
+  await forgetThisDevice(db, env, "user-1");
   assert.equal(current(), null);
-  assert.deepEqual(calls.filter(call => call[0] === "remove_alert_device"), [["remove_alert_device", { p_id: "mine" }]]);
+  assert.deepEqual(calls.filter(call => call[0] !== "unsubscribe"),
+    [["get_alert_settings", { p_user: "user-1" }], ["remove_alert_device", { p_user: "user-1", p_id: "mine" }]]);
 });
 
 test("this browser is still unsubscribed when the database cannot be reached", async () => {
   const { env, db, current } = fakes({ subscribed: ENDPOINT, failRpc: "get_alert_settings" });
-  await forgetThisDevice(db, env);
+  await forgetThisDevice(db, env, "user-1");
   assert.equal(current(), null);
 });
 
-test("a changed subscription replaces the saved one, adding before removing", async () => {
+test("a subscription another account holds is made again, once", async () => {
+  const first = fakes({ subscribed: ENDPOINT, conflicts: 1 });
+  assert.equal(await registerDevice(first.db, first.env, "user-1", "-_8A"), "added");
+  assert.deepEqual(first.calls.map(call => call[0]), ["ask", "add_alert_device", "unsubscribe", "add_alert_device"]);
+
+  const still = fakes({ conflicts: 2 });
+  await assert.rejects(registerDevice(still.db, still.env, "user-1", "-_8A"), { message: "alert_device_conflict" });
+  assert.equal(still.calls.filter(call => call[0] === "add_alert_device").length, 2);
+});
+
+test("a changed subscription is swapped in one step, and a removed phone stays removed", async () => {
   const oldHash = await endpointHash("https://fcm.googleapis.com/fcm/send/old");
-  const { env, db, calls, store } = fakes({ subscribed: ENDPOINT, devices: [{ id: "old", endpointHash: oldHash }] });
-  store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: oldHash }));
-  await syncDevice(db, env, "user-1");
-  assert.deepEqual(calls.map(call => call[0]), ["get_alert_settings", "add_alert_device", "remove_alert_device"]);
+  for (const gone of [false, true]) {
+    const { env, db, calls, store } = fakes({ subscribed: ENDPOINT, gone });
+    store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: oldHash }));
+    await syncDevice(db, env, "user-1");
+    assert.deepEqual(calls[0], ["replace_alert_device", { p_user: "user-1", p_old_hash: oldHash, p_endpoint: ENDPOINT, p_p256dh: "p", p_auth: "a" }]);
+    assert.deepEqual(calls.map(call => call[0]), gone ? ["replace_alert_device", "get_alert_settings"] : ["replace_alert_device"]);
+    assert.equal(store.size, gone ? 0 : 1);
+  }
 });
 
 test("a phone removed elsewhere is not added back, and another account drops the subscription", async () => {
