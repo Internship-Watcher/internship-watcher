@@ -79,7 +79,7 @@ powershell -ExecutionPolicy Bypass -File laptop\install_task.ps1 -NoPassword
 
 1. Apply `20270101000500_workday_link_candidates.sql` after the earlier migrations.
 2. Deploy the updated pipeline and verify a successful run.
-3. Enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The laptop picks up the settings on its next run. It omits `link_checks` unless both are on, because the old pipeline rejects any payload containing that key.
+3. Enable the vanshb03 feed and set `"workday_link_checks": true` in `config.json` on `main`. The laptop picks up the settings on its next run. It omits `link_checks` unless both are on, because the old pipeline rejects any payload containing that key. A job closed by a dead link stays closed for 14 days unless the list corrects the link. Turning the switch off lets the list reopen it on the next run.
 
 Turning the switch off or disabling vanshb03 makes the pipeline ignore published link checks. Holds already recorded expire on their original dates.
 

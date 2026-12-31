@@ -234,7 +234,8 @@ def main():
                         raise
                     laptop_checks_consumed = False
                     print(f"Jobright detail closure failed: {type(exc).__name__}", file=sys.stderr)
-            pending_new_ids = db.upsert_jobs(all_jobs, now, conn=conn, workday_checked_at=workday_checked_at)
+            pending_new_ids = db.upsert_jobs(all_jobs, now, conn=conn, workday_checked_at=workday_checked_at,
+                                             workday_link_checks=workday_link_checks_enabled(cfg))
         new_ids = pending_new_ids
         boards = getattr(all_jobs, "boards", {})
         board_sources_ok = {

@@ -68,7 +68,7 @@ def _ensure_board_checkpoints(conn, keys):
                     on conflict do nothing""", (keys,))
 
 
-def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
+def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_checks=False):
     """Upsert in batches and return new IDs. The caller owns a supplied connection."""
     now = _timestamp(now)
     rows_by_id = {}
@@ -115,12 +115,16 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
           category = excluded.category,
           {update_posted_at}
           last_seen = greatest(public.jobs.last_seen, excluded.last_seen),
-          closed_at = null
+          closed_at = null,
+          workday_link_removed_at = null
         where (public.jobs.closed_at is null or public.jobs.closed_at <=
                coalesce(case when excluded.source = 'workday' then %s::timestamptz end, excluded.last_seen))
           {check_kind}
-          and (excluded.source <> 'vanshb03' or public.jobs.workday_link_removed_at is null
-               or public.jobs.workday_link_removed_at <= excluded.last_seen - interval '14 days')
+          -- A dead link holds a listing closed only while checks are on and the list still gives that link.
+          -- Resolved short links stay cached, so an unresolved one is a new link.
+          and (excluded.source <> 'vanshb03' or public.jobs.workday_link_removed_at is null or {release_links}
+               or public.jobs.workday_link_removed_at <= excluded.last_seen - interval '14 days'
+               or excluded.url <> public.jobs.url)
           and (public.jobs.identity is distinct from excluded.identity
            or public.jobs.company is distinct from excluded.company
            or public.jobs.title is distinct from excluded.title
@@ -175,6 +179,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
             query = statement.format(values=values_sql, alert_columns=alert_columns,
+                                     release_links=sql.SQL("false" if workday_link_checks else "true"),
                                      kind_column=sql.SQL(", kind" if write_kind else ""),
                                      check_kind=sql.SQL("and public.jobs.kind = excluded.kind" if write_kind else ""),
                                      update_posted_at=update_posted_at, check_posted_at=check_posted_at)

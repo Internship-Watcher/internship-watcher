@@ -485,9 +485,9 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             self.assertEqual(pipeline.main(), 0)
             self.assertEqual(saved(), held)
 
-            config['workday_link_checks'] = False
             observed = applied + timedelta(days=14, minutes=-1)
             data['fetched_at'] = observed.isoformat()
+            data['link_checks'] = {}
             self.assertEqual(pipeline.main(), 0)
             self.assertEqual(saved(), held)
 
@@ -495,15 +495,34 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             data.pop('link_checks')
             data['fetched_at'] = observed.isoformat()
             self.assertEqual(pipeline.main(), 0)
-            reopened = {**opened, dead: (None, applied), already_closed: (None, applied)}
-            self.assertEqual(saved(), reopened)
+            self.assertEqual(saved(), opened)
 
-            config['workday_link_checks'] = True
             observed += timedelta(minutes=1)
             data['fetched_at'] = observed.isoformat()
             data['link_checks'] = {dead: {'url': url, 'status': 'removed'}}
             self.assertEqual(pipeline.main(), 0)
-            self.assertEqual(saved(), {**reopened, dead: (observed, observed)})
+            self.assertEqual(saved(), {**opened, dead: (observed, observed)})
+
+    def test_a_dead_link_stops_holding_a_job_closed_once_fixed_or_switched_off(self):
+        now = datetime.now(timezone.utc) + timedelta(hours=2)
+        dead = 'https://acme.wd1.myworkdayjobs.com/site/job/dead_1'
+        fixed = 'https://acme.wd1.myworkdayjobs.com/site/job/fixed_2'
+
+        def closed_after(url, checks_on):
+            job = {**self.feed_copy, 'id': 'vanshb03:hold', 'source': 'vanshb03', 'url': dead}
+            with db.connect() as conn:
+                conn.execute("delete from public.jobs where id = 'vanshb03:hold'")
+                db.upsert_jobs([job], now - timedelta(days=1), conn=conn)
+                db._close_confirmed_workday_links({'vanshb03:hold': dead}, now, conn)
+                db.upsert_jobs([{**job, 'url': url}], now + timedelta(days=1), conn=conn, workday_link_checks=checks_on)
+                row = conn.execute("""select closed_at is not null, workday_link_removed_at is not null
+                                      from public.jobs where id = 'vanshb03:hold'""").fetchone()
+            return row
+
+        self.assertEqual(closed_after(dead, True), (True, True))
+        self.assertEqual(closed_after('https://go.vansh.nyc/abc', True), (False, False))  # a new, unresolved link
+        self.assertEqual(closed_after(fixed, True), (False, False))
+        self.assertEqual(closed_after(dead, False), (False, False))
 
     def test_malformed_board_row_does_not_sweep_open_jobs_or_block_good_upserts(self):
         now = datetime.now(timezone.utc) + timedelta(hours=2)
