@@ -30,14 +30,19 @@ function before(hit: WatchHit, cursor: WatchCursor) {
   return time < at || (time === at && hit.id <= cursor.id);
 }
 
+/** Earliest timestamp a newer posting index can revisit behind the cursor. */
+export function lateWatchFrom(since: number, indexAt: number | null, indexUpdated: number | null, fullUpdated: number | null) {
+  if (indexAt === null || indexUpdated === null || !(indexUpdated > indexAt)) return null;
+  // Incremental scans can advance indexAt while an older job waits for the backup scan.
+  const lookback = fullUpdated !== null && fullUpdated > indexAt ? FULL_SCAN_LOOKBACK_MS : INDEX_SLACK_MS;
+  return Math.max(since, indexAt - lookback);
+}
+
 /** One page of late matches, resuming after `after`. */
 export function lateWatchHits(hits: WatchHit[], since: number, cursor: WatchCursor | null, indexAt: number | null, indexUpdated: number,
   after: WatchCursor | null = null, fullUpdated: number | null = null) {
-  if (!cursor || indexAt === null || !(indexUpdated > indexAt)) return { late: [], lateMore: false };
-  // Incremental scans can advance indexAt while an older job waits for the
-  // backup scan. Let a new full scan revisit those jobs within its validity window.
-  const lookback = fullUpdated !== null && fullUpdated > indexAt ? FULL_SCAN_LOOKBACK_MS : INDEX_SLACK_MS;
-  const from = Math.max(since, indexAt - lookback);
+  const from = lateWatchFrom(since, indexAt, indexUpdated, fullUpdated);
+  if (!cursor || from === null) return { late: [], lateMore: false };
   const late = hits.filter(hit => Date.parse(hit.firstSeen) > from && before(hit, cursor) && !(after && before(hit, after)))
     .sort((a, b) => Date.parse(a.firstSeen) - Date.parse(b.firstSeen) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { late: late.slice(0, LIMIT), lateMore: late.length > LIMIT };

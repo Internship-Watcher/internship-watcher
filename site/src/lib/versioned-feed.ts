@@ -1,9 +1,12 @@
 import { cleanListing } from "./listing-text.ts";
 import type { Candidate } from "./recommendation-types.ts";
-import { cacheSlot, PUBLIC_CHECK_MS, type SharedRead } from "./shared-public-cache.ts";
+import { cacheSlot, type SharedRead } from "./shared-public-cache.ts";
 
-export type PublicFeedSnapshot = { jobs: Candidate[]; companies: string[]; updatedAt?: number };
-type Head = { version: number; updatedAt: number };
+import { feedHeadAt, validateFeedHead, type FeedHead as Head } from "./publication-heads.ts";
+
+export { validateFeedHead } from "./publication-heads.ts";
+
+export type PublicFeedSnapshot = { jobs: Candidate[]; companies: string[]; updatedAt?: number; version?: number };
 export type FeedUpdate = Head & { jobs: Candidate[]; removed: string[]; companies?: string[]; reset?: boolean };
 type FeedState = PublicFeedSnapshot & Head;
 type FeedSource = {
@@ -16,14 +19,6 @@ type FeedSource = {
 
 const CHECKPOINT_MS = 24 * 60 * 60_000;
 const LEGACY_MS = 60 * 60_000;
-
-export function validateFeedHead(head: Head) {
-  if (!head || !Number.isSafeInteger(head.version) || head.version < 0 ||
-      !Number.isSafeInteger(head.updatedAt) || head.updatedAt <= 0) {
-    throw new Error("Invalid public feed publication");
-  }
-  return head;
-}
 
 const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === "string");
@@ -65,16 +60,19 @@ export function normalizeFeedCompanies(names: string[]) {
 }
 
 function merge(update: FeedUpdate, base?: FeedState): FeedState {
-  const jobs = new Map(base?.jobs.map(job => [job.id, job]));
-  for (const id of update.removed) jobs.delete(id);
-  for (const job of update.jobs) jobs.set(job.id, cleanListing(job));
-  if (!jobs.size) throw new Error("Empty public feed update");
+  const changed = new Map(update.jobs.map(job => [job.id, cleanListing(job)]));
+  const removed = new Set(update.removed);
+  const unchanged = base?.jobs.filter(job => !changed.has(job.id) && !removed.has(job.id)) ?? [];
+  const jobs = [...unchanged, ...changed.values()];
+  if (!jobs.length) throw new Error("Empty public feed update");
   return {
     version: update.version, updatedAt: update.updatedAt,
     companies: update.companies ? normalizeFeedCompanies(update.companies) : base!.companies,
-    jobs: [...jobs.values()].sort((a, b) => Date.parse(b.first_seen) - Date.parse(a.first_seen) ||
-      (a.first_seen < b.first_seen ? 1 : a.first_seen > b.first_seen ? -1 : 0) ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    jobs: jobs.map(job => ({ job, time: Date.parse(job.first_seen) }))
+      .sort((a, b) => b.time - a.time ||
+        (a.job.first_seen < b.job.first_seen ? 1 : a.job.first_seen > b.job.first_seen ? -1 : 0) ||
+        (a.job.id < b.job.id ? -1 : a.job.id > b.job.id ? 1 : 0))
+      .map(({ job }) => job),
   };
 }
 
@@ -93,10 +91,7 @@ export function createFeedLoader({ now = Date.now, shared, head, read, fallback 
       .catch(() => full(`feed-checkpoint:${day - 1}`).then(value => merge(value)));
     let tip: Head | null;
     try {
-      tip = await shared(`feed-head:${cacheSlot(at, PUBLIC_CHECK_MS)}`, async () => {
-        const value = await head();
-        return value && validateFeedHead(value);
-      });
+      tip = await feedHeadAt(shared, at, head);
     } catch (error) {
       if (current || legacy) throw error;
       return checkpoint().catch(() => { throw error; });

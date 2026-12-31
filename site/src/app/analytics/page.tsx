@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { createPageClient } from "@/lib/supabase/server";
 import { analyticsSummary, productMetrics, type Totals } from "@/lib/ops-data";
 import { RANGES, delta, fillBuckets, formatBucket, formatCount, formatDuration, formatPercent, parseRange, rangeWindow, sessionDelta, sessionValue, type Delta } from "@/lib/ops";
 import { queryText } from "@/lib/utils";
@@ -18,7 +18,7 @@ function Metric({ label, value, change, compare }: { label: string; value: strin
 
 export default async function Analytics({ searchParams }: { searchParams: Promise<{ range?: string | string[] }> }) {
   const range = parseRange(queryText((await searchParams).range));
-  const db = await createClient();
+  const db = await createPageClient();
   const { data: { user } } = await db.auth.getUser();
   if (!user) redirect(`/login?next=${encodeURIComponent(`/analytics?range=${range}`)}`);
 

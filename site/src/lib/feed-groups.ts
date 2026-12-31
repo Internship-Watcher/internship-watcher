@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import { companyKey } from "./listing-text.ts";
 import type { Candidate } from "./recommendation-types.ts";
 
@@ -19,7 +19,7 @@ export function roleId(job: RoleLabel) {
   if (!id) {
     const normalized = job.title.toLowerCase().replace(/\p{P}+/gu, " ").trim().split(/\s+/)
       .map(word => Object.hasOwn(SAME_WORD, word) ? SAME_WORD[word] : word).join(" ");
-    id = createHash("sha256").update(JSON.stringify([companyKey(job.company), normalized])).digest("base64url").slice(0, ROLE_ID_LENGTH);
+    id = hash("sha256", JSON.stringify([companyKey(job.company), normalized]), "base64url").slice(0, ROLE_ID_LENGTH);
     roleIds.set(job, id);
   }
   return id;

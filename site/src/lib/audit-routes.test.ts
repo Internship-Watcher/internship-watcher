@@ -14,7 +14,8 @@ const feedModule = moduleUrl(
 const clientModule = moduleUrl(`export const createClient = async () => ({
   auth: { getUser: async () => ({ data: { user: null }, error: null }) },
   from: () => ({ select: () => ({ filter: () => ({ data: [], error: null }) }) }),
-});`);
+});
+export const createViewerClient = async () => ({ db: await createClient(), user: null, error: null });`);
 // The real status and signal merging, fed from a local snapshot.
 const indexModule = moduleUrl(`
   import { feedIndex } from ${JSON.stringify(new URL("./posting-index.ts", import.meta.url).href)};

@@ -1,5 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
-import type { Database } from "./database.types";
+import { loadFeedHead, publicDataClient } from "./publication-heads.ts";
 import { prepareFeed } from "./feed-selection.ts";
 import { cleanListing } from "./listing-text.ts";
 import type { Candidate } from "./recommendation-types";
@@ -45,8 +44,11 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
     return request;
   };
 
-  async function publicFeed(): Promise<PublicFeedSnapshot> {
+  async function publicFeed(minVersion?: number): Promise<PublicFeedSnapshot> {
     const age = snapshot ? now() - loadedAt : Infinity;
+    if (snapshot && minVersion !== undefined && (snapshot.version ?? -1) < minVersion) {
+      return refresh().catch(() => snapshot!);
+    }
     if (snapshot && age < freshMs) return snapshot;
     if (snapshot && age <= MAX_STALE_MS) {
       if (!inFlight && now() >= retryAt) void refresh().catch(() => {});
@@ -61,18 +63,7 @@ export function createPublicFeedCache(load: Loader, now: () => number = Date.now
   return publicFeed;
 }
 
-function configuredClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) throw new Error("Missing public Supabase configuration");
-  // This client has no cookie adapter and keeps no auth session. Only public views/tables are queried.
-  return createClient<Database>(url, key, {
-    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-}
-
-async function loadJobs(db: ReturnType<typeof configuredClient>, cutoff: string) {
+async function loadJobs(db: ReturnType<typeof publicDataClient>, cutoff: string) {
   const jobs = new Map<string, Candidate>();
   let after: Pick<Candidate, "id" | "first_seen"> | undefined;
   for (;;) {
@@ -92,7 +83,7 @@ async function loadJobs(db: ReturnType<typeof configuredClient>, cutoff: string)
   }
 }
 
-async function loadCompanies(db: ReturnType<typeof configuredClient>) {
+async function loadCompanies(db: ReturnType<typeof publicDataClient>) {
   const companyNames: string[] = [];
   let after: string | undefined;
   for (;;) {
@@ -107,7 +98,7 @@ async function loadCompanies(db: ReturnType<typeof configuredClient>) {
 }
 
 async function loadSnapshot(): Promise<PublicFeedSnapshot> {
-  const db = configuredClient();
+  const db = publicDataClient();
   const cutoff = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
   const [jobs, companies] = await Promise.all([loadJobs(db, cutoff), loadCompanies(db)]);
   return { jobs, companies };
@@ -115,16 +106,9 @@ async function loadSnapshot(): Promise<PublicFeedSnapshot> {
 
 const loadPublishedFeed = createFeedLoader({
   shared: readSharedPublic,
-  head: async () => {
-    const { data, error, status } = await configuredClient().rpc("feed_change_head")
-      .abortSignal(AbortSignal.timeout(5000));
-    if (status === 404 && (!error?.code || error.code === "PGRST202" || error.code === "42883")) return null;
-    if (error) throw new Error(`Could not check public feed version: ${error.message}`);
-    if (!data) throw new Error("Missing public feed publication");
-    return data as unknown as Pick<FeedUpdate, "version" | "updatedAt">;
-  },
+  head: loadFeedHead,
   read: async since => {
-    const { data, error } = await configuredClient().rpc("read_feed_changes", { since_version: since })
+    const { data, error } = await publicDataClient().rpc("read_feed_changes", { since_version: since })
       .abortSignal(AbortSignal.timeout(10_000));
     if (error) throw new Error(`Could not load public feed changes: ${error.message}`);
     return data as unknown as FeedUpdate;
@@ -139,6 +123,6 @@ const cachedPublicFeed = shared.__internshipWatcherPublicFeedCache ??= createPub
   return snapshot;
 }, Date.now, PUBLIC_CHECK_MS);
 
-export function publicFeed(): Promise<PublicFeedSnapshot> {
-  return cachedPublicFeed();
+export function publicFeed(minVersion?: number): Promise<PublicFeedSnapshot> {
+  return cachedPublicFeed(minVersion);
 }
