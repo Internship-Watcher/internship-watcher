@@ -343,13 +343,16 @@ class AlertsDatabaseTests(unittest.TestCase):
         self.job("simplify:1", identity="workday:acme:1", title="Product Intern - Security", source="simplify")
         self.job("simplify:2", identity="workday:acme:2", title="Product Intern - Security", source="simplify")
         self.feed_row("workday:acme:1")
-        for _ in range(3):
+        sent = []
+        for _ in range(2):
             result = self.claim()
+            sent.append(self.candidates(result))
             if result["claims"]:
-                self.batch(result["claims"][0], self.candidates(result))
-                self.conn.execute("update public.alert_deliveries set state = 'sent'")
+                delivery = self.batch(result["claims"][0], sent[-1])
+                self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery))
+                self.rpc("alert_finish", WORKER, delivery, "sent", Jsonb({}))
             self.make_due()
-        self.assertEqual(self.conn.execute("select count(*) from public.alert_batches where kind = 'jobs'").fetchone(), (1,))
+        self.assertEqual(sent, [["workday:acme:2"], []])
 
     def test_opening_a_dm_checks_without_marking_the_message(self):
         self.activate()
