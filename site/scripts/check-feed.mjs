@@ -73,7 +73,7 @@ try {
   const controls = page.locator(".feed-controls");
   if (await controls.getAttribute("aria-busy") !== "false") throw new Error("Feed controls did not settle after initial load");
   const initialTabs = page.locator(".degree-tabs .degree-tab");
-  if (await initialTabs.count() !== 2) throw new Error("Expected two degree tabs on the latest feed");
+  if (await initialTabs.count() !== 3) throw new Error("Expected three degree tabs on the latest feed");
   let activeLevel = levelForUrl(page.url());
   const selectedLevel = await page.locator(".degree-tabs .degree-tab[aria-current='page']").evaluate((anchor) => new URL(anchor.href).searchParams.get("level") === "grad" ? "grad" : "bs");
   if (selectedLevel !== activeLevel) throw new Error(`Initial URL level (${activeLevel}) does not match selected tab (${selectedLevel})`);
@@ -83,7 +83,7 @@ try {
   for (let index = 0; index < 6; index += 1) {
     activeLevel = activeLevel === "bs" ? "grad" : "bs";
     step = `degree ${index + 1}: ${activeLevel}`;
-    const anchor = page.locator(".degree-tabs .degree-tab").nth(activeLevel === "grad" ? 1 : 0);
+    const anchor = page.locator(".degree-tabs .degree-tab").nth(activeLevel === "grad" ? 2 : 0);
     const href = new URL(await anchor.getAttribute("href"), page.url()).href;
     const started = performance.now();
     await anchor.click({ timeout });

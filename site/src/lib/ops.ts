@@ -56,7 +56,7 @@ export function heatmapGrid(rows: { dow: number; hour: number; visitors: number 
 }
 
 export type ComponentState = "operational" | "degraded" | "outage" | "unknown";
-export type StatusComponent = { id: string; name: string; state: ComponentState; lastRunAt: string | null; lastSuccessAt: string | null; stale: boolean; detail: string };
+type StatusComponent = { id: string; name: string; state: ComponentState; lastRunAt: string | null; lastSuccessAt: string | null; stale: boolean; detail: string };
 export type StatusSnapshot = { generatedAt: string | null; lastCheckAt: string | null; components: StatusComponent[] };
 
 const STATES: ComponentState[] = ["operational", "degraded", "outage", "unknown"];

@@ -2867,8 +2867,6 @@
     ],
     "max_age_days": 7
   },
-  "smtp_host": "smtp.gmail.com",
-  "smtp_port": 587,
   "terms": [
     "Fall 2026",
     "Winter 2027",
@@ -2876,11 +2874,8 @@
     "Summer 2027",
     "Fall 2027"
   ],
-  "site_export_days": 45,
   "keep_unknown_terms": true,
   "dedup_days": 30,
-  "max_discord_per_run": 50,
-  "follow_up_days": 14,
   "alert_channels": [
     {
       "name": "swe",
@@ -3085,7 +3080,6 @@
       ]
     }
   ],
-  "profiles": {},
   "workday_source": "laptop",
   "title_exclude": [
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:retail|store|merchandis\\w*|fashion)\\b",

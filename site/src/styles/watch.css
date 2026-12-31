@@ -7,16 +7,16 @@
 /* Floats over the list so reading position never shifts. */
 .watch-banner { position: fixed; z-index: 60; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   width: max-content; max-width: calc(100vw - 24px); display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px;
-  border: 1px solid var(--accent-text); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 13px;
+  border: 1px solid var(--accent-text); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 15px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
 .watch-banner-text { min-width: 0; display: flex; flex-direction: column; }
-.watch-preview { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+.watch-preview { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
 
-.watch-indicator { display: inline-flex; align-items: center; height: 30px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; }
+.watch-indicator { display: inline-flex; align-items: center; height: 30px; border: 1px solid var(--border); border-radius: 999px; font-size: 14px; }
 .watch-link { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; color: var(--text); white-space: nowrap; }
 .watch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .watch-count { color: var(--accent-text); font-weight: 600; }
-.watch-stop { border: 0; background: none; color: var(--muted); width: 26px; height: 28px; border-radius: 999px; font-size: 15px; line-height: 1; }
+.watch-stop { border: 0; background: none; color: var(--muted); width: 26px; height: 28px; border-radius: 999px; font-size: 17px; line-height: 1; }
 .watch-stop:hover { color: var(--text); background: var(--raised); }
 
 @media (max-width: 719px) {

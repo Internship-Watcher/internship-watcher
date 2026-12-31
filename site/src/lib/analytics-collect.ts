@@ -11,8 +11,8 @@ export function classifyAgent(ua: string) {
 // Only these page templates are recorded. A path is user-controlled text and can carry an email or
 // token in any segment, so anything else is stored as one fixed label. Add a template here, with
 // variable segments written as :name, when a new dynamic page ships.
-export const ROUTES = ['/', '/tracker', '/settings', '/status', '/analytics', '/login'];
-export const UNKNOWN_ROUTE = '/other';
+const ROUTES = ['/', '/tracker', '/settings', '/status', '/analytics', '/login'];
+const UNKNOWN_ROUTE = '/other';
 const MAX_BODY_BYTES = 2048;
 
 export function sanitizePath(value: unknown): string | null {

@@ -17,22 +17,31 @@ import state_db
 import watcher
 
 
-TEST_URL = os.environ.get("TEST_DATABASE_URL")
+TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 
 
 class CountingCursor(psycopg.Cursor):
     """Count result tuples buffered by libpq, even when Python never fetches them."""
+    returned_rows = 0
 
     def execute(self, *args, **kwargs):
         super().execute(*args, **kwargs)
-        self.connection.returned_rows += self.pgresult.ntuples
+        if self.pgresult is not None:
+            CountingCursor.returned_rows += self.pgresult.ntuples
         return self
+
+
+def stored_value(conn, name):
+    row = conn.execute("select value from public.state_docs where name = %s", (name,)).fetchone()
+    assert row is not None
+    return row[0]
 
 
 def reference_feed_scan(source, jobs, state, now, present, inactive, excluded, live,
                         checked_at, grace_days):
     """The feed closure rules in plain Python, to compare with the SQL."""
     live = live if source == "jobright" and checked_at is not None else set()
+    live_stamp = checked_at.timestamp() if checked_at is not None else 0  # only used for live IDs
     if not present and not inactive and not live:
         return state
     state = state if state is not None else {}
@@ -43,7 +52,7 @@ def reference_feed_scan(source, jobs, state, now, present, inactive, excluded, l
             jobs[job_id] = (checked_at, None)
     prior = dict(state.get("missing", {}))
     for job_id in prior.keys() & live:
-        prior[job_id] = max(prior[job_id], checked_at.timestamp())
+        prior[job_id] = max(prior[job_id], live_stamp)
     if state.get("checked_at", 0) >= stamp or not (present or inactive):
         return {**state, "missing": prior} if "missing" in state else state
     previous = {job_id: last_seen for job_id, (last_seen, closed_at) in jobs.items()
@@ -62,7 +71,7 @@ def reference_feed_scan(source, jobs, state, now, present, inactive, excluded, l
         if previous[job_id].timestamp() > since:
             since = stamp
         if job_id in live:
-            since = max(since, checked_at.timestamp())
+            since = max(since, live_stamp)
         if job_id not in live and (job_id in inactive or stamp - since >= grace):
             if previous[job_id] <= now:
                 jobs[job_id] = (previous[job_id], now)
@@ -448,8 +457,8 @@ class JobsDatabaseTests(unittest.TestCase):
             conn.execute("drop role if exists anon")
             conn.execute("drop role if exists authenticated")
             conn.execute("drop role if exists service_role")
-            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
-            conn.execute((root / "supabase/migrations/20261126000000_init.sql").read_text())
+            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_bytes())
+            conn.execute((root / "supabase/migrations/20261126000000_init.sql").read_bytes())
 
     @staticmethod
     def job(**changes):
@@ -465,9 +474,9 @@ class JobsDatabaseTests(unittest.TestCase):
         db.upsert_jobs([self.job(id=job_id) for job_id in ids], now - timedelta(days=3))
         db.close_missing_feed_jobs({"simplify": set(ids[1:])}, now - timedelta(days=1))
         with psycopg.connect(TEST_URL, cursor_factory=CountingCursor) as conn:
-            conn.returned_rows = 0
+            CountingCursor.returned_rows = 0
             db.close_missing_feed_jobs({"simplify": set(ids[1:])}, now, conn=conn)
-            self.assertLessEqual(conn.returned_rows, 3)
+            self.assertLessEqual(CountingCursor.returned_rows, 3)
             self.assertEqual(conn.execute("select id from public.jobs where closed_at = %s",
                                           (now,)).fetchall(), [(ids[0],)])
 
@@ -478,8 +487,7 @@ class JobsDatabaseTests(unittest.TestCase):
         with db.connect() as conn:
             db.upsert_jobs([self.job(id=i) for i in ids], now, conn=conn)
             db.close_missing_feed_jobs(present, now, title_excluded_ids=excluded, conn=conn)
-            state, = conn.execute("select value from public.state_docs "
-                                  "where name = 'missing-feed:simplify'").fetchone()
+            state = stored_value(conn, "missing-feed:simplify")
             self.assertEqual(state["missing"], dict.fromkeys(ids[:3], now.timestamp()))
             later = now + timedelta(days=1)
             db.close_missing_feed_jobs(present, later, title_excluded_ids=excluded, conn=conn)
@@ -514,7 +522,7 @@ class JobsDatabaseTests(unittest.TestCase):
                 self.assertEqual(dict((i, (s, c)) for i, s, c in conn.execute(
                     "select id, last_seen, closed_at from public.jobs")),
                     {live: (checked, None), filtered: (seen, None), unknown: (seen, None)})
-                state, = conn.execute("select value from public.state_docs where name = %s", (key,)).fetchone()
+                state = stored_value(conn, key)
                 self.assertEqual(state, {"checked_at": checkpoint, "missing": {
                     live: checked.timestamp(), filtered: checked.timestamp(), unknown: old}})
 
@@ -530,8 +538,7 @@ class JobsDatabaseTests(unittest.TestCase):
         with db.connect() as conn:
             self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null")
                              .fetchone(), (0,))
-            state, = conn.execute("select value from public.state_docs "
-                                  "where name = 'missing-feed:simplify'").fetchone()
+            state = stored_value(conn, "missing-feed:simplify")
         self.assertEqual(state["missing"], dict.fromkeys(ids[:2], now.timestamp()))
 
     def test_ids_postgres_cannot_store_do_not_stop_closing(self):
@@ -545,8 +552,7 @@ class JobsDatabaseTests(unittest.TestCase):
         with db.connect() as conn:
             self.assertEqual(conn.execute("select id from public.jobs where closed_at = %s", (now,)).fetchall(),
                              [("simplify:2",)])
-            state, = conn.execute("select value from public.state_docs where name = %s",
-                                  (f"missing-board:{board}",)).fetchone()
+            state = stored_value(conn, f"missing-board:{board}")
         self.assertEqual(state["missing"], {f"{board}:1": now.timestamp()})
 
     def test_board_closing_returns_only_absent_jobs_at_scale(self):
@@ -559,9 +565,9 @@ class JobsDatabaseTests(unittest.TestCase):
         with patch.object(db, "connect", return_value=psycopg.connect(TEST_URL,
                                                                       cursor_factory=CountingCursor)) as connect:
             conn = connect.return_value
-            conn.returned_rows = 0
+            CountingCursor.returned_rows = 0
             db.close_missing_jobs({source}, set(ids[1:]), now)
-            self.assertEqual(conn.returned_rows, 2)  # checkpoint plus one absent job
+            self.assertEqual(CountingCursor.returned_rows, 2)  # checkpoint plus one absent job
         with db.connect() as conn:
             self.assertEqual(conn.execute("select id from public.jobs where closed_at = %s",
                                           (now,)).fetchall(), [(ids[0],)])
@@ -573,9 +579,9 @@ class JobsDatabaseTests(unittest.TestCase):
         added = self.job(id="greenhouse:acme:new")
         db.upsert_jobs(jobs, now)
         with psycopg.connect(TEST_URL, cursor_factory=CountingCursor) as conn:
-            conn.returned_rows = 0
+            CountingCursor.returned_rows = 0
             self.assertEqual(db.upsert_jobs([*jobs, added], refreshed_at, conn=conn), {added["id"]})
-            self.assertEqual(conn.returned_rows, 1)
+            self.assertEqual(CountingCursor.returned_rows, 1)
             self.assertEqual(conn.execute("select count(*) from public.jobs where first_seen = %s "
                                           "and last_seen = %s", (now, refreshed_at)).fetchone(), (3000,))
 
@@ -718,7 +724,7 @@ class JobsDatabaseTests(unittest.TestCase):
             future = pool.submit(upsert)
             try:
                 deadline = monotonic() + 3
-                while not closer.execute("select pg_blocking_pids(%s)", (pid,)).fetchone()[0]:
+                while not closer.execute("select pg_blocking_pids(%s)", (pid,)).fetchall()[0][0]:
                     if future.done():
                         future.result()
                         self.fail("Upsert finished while closure held the Workday locks")
@@ -823,7 +829,7 @@ class JobsDatabaseTests(unittest.TestCase):
         now = start + timedelta(hours=25)
         db.close_missing_jobs({source}, {other["id"]}, now, workday_checked_at=start + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
-            closed_at, = conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()
+            (closed_at,), = conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchall()
         self.assertEqual(closed_at, start + timedelta(hours=24))
 
     def test_returns_only_new_ids_and_keeps_first_seen_stable(self):
@@ -862,7 +868,7 @@ class JobsDatabaseTests(unittest.TestCase):
         ids = {job["id"] for job in jobs}
         self.assertEqual(db.upsert_jobs(jobs, datetime(2026, 11, 25, tzinfo=timezone.utc)), ids)
         with psycopg.connect(TEST_URL) as conn:
-            count = conn.execute("select count(*) from public.jobs").fetchone()[0]
+            count = conn.execute("select count(*) from public.jobs").fetchall()[0][0]
         self.assertEqual(count, 1001)
 
     def test_last_seen_only_advances_after_one_hour_when_fields_are_unchanged(self):
@@ -872,7 +878,7 @@ class JobsDatabaseTests(unittest.TestCase):
         db.upsert_jobs([job], first + timedelta(minutes=59))
         with psycopg.connect(TEST_URL) as conn:
             recent = conn.execute("select last_seen from public.jobs where id = %s",
-                                  (job["id"],)).fetchone()[0]
+                                  (job["id"],)).fetchall()[0][0]
         self.assertEqual(recent, first)
 
         db.upsert_jobs([job], first + timedelta(hours=1, seconds=1))
@@ -937,7 +943,7 @@ class JobsDatabaseTests(unittest.TestCase):
         db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now)
         with psycopg.connect(TEST_URL) as conn:
             self.assertIsNone(conn.execute("select closed_at from public.jobs where id = %s",
-                                           ("greenhouse:acme:123",)).fetchone()[0])
+                                           ("greenhouse:acme:123",)).fetchall()[0][0])
         db.close_missing_jobs({"greenhouse:acme"}, {"greenhouse:acme:4"}, now + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
             rows = dict(conn.execute("select id, closed_at from public.jobs").fetchall())
@@ -956,10 +962,10 @@ class JobsDatabaseTests(unittest.TestCase):
         db.close_missing_jobs(source, set(), now + timedelta(hours=25))
         db.close_missing_jobs(set(), set(), now + timedelta(hours=51))
         with psycopg.connect(TEST_URL) as conn:
-            self.assertIsNone(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()[0])
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchall()[0][0])
         db.close_missing_jobs(source, set(), now + timedelta(hours=52))
         with psycopg.connect(TEST_URL) as conn:
-            self.assertEqual(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchone()[0], now + timedelta(hours=52))
+            self.assertEqual(conn.execute("select closed_at from public.jobs where id = %s", (job["id"],)).fetchall()[0][0], now + timedelta(hours=52))
 
     def test_successful_feed_closes_missing_and_guards_large_drops(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)
@@ -967,15 +973,15 @@ class JobsDatabaseTests(unittest.TestCase):
         db.upsert_jobs(jobs, now)
         db.close_missing_feed_jobs({"simplify": {"simplify:0"}}, now)
         with psycopg.connect(TEST_URL) as conn:
-            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchall()[0][0], 0)
         db.close_missing_feed_jobs({"simplify": set()}, now)
         with psycopg.connect(TEST_URL) as conn:
-            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchall()[0][0], 0)
         partial = {"simplify": {"simplify:0", "simplify:1"}}
         db.close_missing_feed_jobs(partial, now)
         db.close_missing_feed_jobs(partial, now + timedelta(hours=23, minutes=59))
         with psycopg.connect(TEST_URL) as conn:
-            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchone()[0], 0)
+            self.assertEqual(conn.execute("select count(*) from public.jobs where closed_at is not null").fetchall()[0][0], 0)
         db.close_missing_feed_jobs(partial, now + timedelta(hours=24))
         with psycopg.connect(TEST_URL) as conn:
             closed = {row[0] for row in conn.execute("select id from public.jobs where closed_at is not null")}
@@ -991,10 +997,10 @@ class JobsDatabaseTests(unittest.TestCase):
         db.close_missing_feed_jobs(partial, now + timedelta(hours=25))
         db.close_missing_feed_jobs({}, now + timedelta(hours=51))
         with psycopg.connect(TEST_URL) as conn:
-            self.assertIsNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchone()[0])
+            self.assertIsNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchall()[0][0])
         db.close_missing_feed_jobs(partial, now + timedelta(hours=52))
         with psycopg.connect(TEST_URL) as conn:
-            self.assertIsNotNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchone()[0])
+            self.assertIsNotNone(conn.execute("select closed_at from public.jobs where id='vanshb03:2'").fetchall()[0][0])
 
     def test_raw_presence_keeps_old_and_filtered_jobs_and_only_closes_explicit_inactive_immediately(self):
         import time
@@ -1104,11 +1110,11 @@ class AccountSafeguardsDatabaseTests(unittest.TestCase):
             conn.execute("drop role if exists anon")
             conn.execute("drop role if exists authenticated")
             conn.execute("drop role if exists service_role")
-            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
+            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_bytes())
             for migration in sorted(migrations.glob("*.sql")):
                 if migration < safeguards:
                     with conn.transaction():
-                        conn.execute(migration.read_text())
+                        conn.execute(migration.read_bytes())
             conn.execute("insert into auth.users (id) values (%s), (%s), (%s)",
                          (cls.stale_user, cls.other_user, cls.cap_user))
             conn.execute("insert into auth.identities (user_id, provider, provider_id) "
@@ -1116,13 +1122,13 @@ class AccountSafeguardsDatabaseTests(unittest.TestCase):
                          (cls.stale_user, cls.other_user))
             conn.execute("delete from auth.identities where provider_id = 'stale'")
             with conn.transaction():
-                conn.execute(safeguards.read_text())
+                conn.execute(safeguards.read_bytes())
 
     def test_discord_backfill_unlink_and_reassignment(self):
         with psycopg.connect(TEST_URL) as conn, conn.transaction(force_rollback=True):
             def discord(user):
                 return conn.execute("select discord_user_id from public.profiles where user_id = %s",
-                                    (user,)).fetchone()[0]
+                                    (user,)).fetchall()[0][0]
 
             self.assertIsNone(discord(self.stale_user))
             self.assertEqual(discord(self.other_user), "current")
@@ -1157,14 +1163,14 @@ class AccountSafeguardsDatabaseTests(unittest.TestCase):
                     deadline = monotonic() + 3
                     while True:
                         self.assertFalse(pending.done(), "the second insert completed before the first committed")
-                        blockers = first.execute("select pg_blocking_pids(%s)", (second_pid,)).fetchone()[0]
+                        blockers = first.execute("select pg_blocking_pids(%s)", (second_pid,)).fetchall()[0][0]
                         if first.info.backend_pid in blockers:
                             break
                         self.assertLess(monotonic(), deadline, "the second insert did not wait on the first")
                         sleep(0.01)
                 with self.assertRaises(psycopg.errors.ProgramLimitExceeded):
                     pending.result(timeout=5)
-            self.assertEqual(first.execute("select count(*) from public.user_top_company_overrides").fetchone()[0],
+            self.assertEqual(first.execute("select count(*) from public.user_top_company_overrides").fetchall()[0][0],
                              500)
             first.execute("insert into public.user_top_company_overrides values (%s, 'concurrent-one', 'remove') "
                           "on conflict (user_id, company) do update set action = excluded.action", (self.cap_user,))
@@ -1181,10 +1187,10 @@ class WorkdayResultsDatabaseTests(unittest.TestCase):
             conn.execute("drop role if exists anon")
             conn.execute("drop role if exists authenticated")
             conn.execute("drop role if exists service_role")
-            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_text())
+            conn.execute((root / "supabase/tests/local_auth_stub.sql").read_bytes())
             for migration in sorted((root / "supabase/migrations").glob("*.sql")):
                 with conn.transaction():
-                    conn.execute(migration.read_text())
+                    conn.execute(migration.read_bytes())
 
     def results(self):
         board = "nvidia/NVIDIAExternalCareerSite/wd5"

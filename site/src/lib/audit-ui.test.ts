@@ -11,11 +11,16 @@ const feedModule = moduleUrl("export const data = { jobs: [] }; export const pub
 const indexModule = moduleUrl(
   "export const state = { index: null }; export const readFeedIndex = async () => ({ index: state.index, closed: [] });",
 );
+const serverModule = moduleUrl(`export const viewer = { user: null, owner: false };
+  export const createClient = async () => ({ auth: { getUser: async () => ({ data: { user: viewer.user } }) },
+    rpc: async name => name === "is_site_owner" ? { data: viewer.owner, error: null } : { data: null, error: { message: "unexpected " + name } } });`);
 const hooks = testHooks({
   react: reactStub, "react/jsx-runtime": reactStub,
-  "next/navigation": moduleUrl("export const useRouter = () => ({ refresh() {} });"),
+  "next/navigation": moduleUrl(`export const useRouter = () => ({ refresh() {} });
+    export const redirect = to => { throw new Error("redirect " + to); };
+    export const notFound = () => { throw new Error("not found"); };`),
   "@/lib/public-feed": feedModule, "@/lib/posting-index": indexModule,
-  "@/lib/supabase/server": moduleUrl("export const createClient = async () => { throw new Error('unused'); };"),
+  "@/lib/supabase/server": serverModule,
 });
 const { SearchWatch } = await import("../components/feed/search-watch.tsx");
 const { default: Status } = await import("../app/status/page.tsx");
@@ -23,6 +28,7 @@ const { GET } = await import("../app/api/feed/watch/route.ts");
 const { effects } = await import(reactStub) as { effects: (() => unknown)[] };
 const { data: snapshot } = await import(feedModule) as { data: { jobs: unknown[] } };
 const { state } = await import(indexModule) as { state: { index: unknown } };
+const { viewer } = await import(serverModule) as { viewer: { user: object | null; owner: boolean } };
 hooks.deregister();
 
 const store = new Map<string, string>();
@@ -119,7 +125,25 @@ test("#14 a pay watch drains every late match before moving past the newer index
   }
 });
 
+test("only a signed-in site owner can open the status page", async () => {
+  const realFetch = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = async () => { fetched++; return Response.json({}); };
+  try {
+    Object.assign(viewer, { user: null, owner: false });
+    await assert.rejects(async () => Status(), /redirect \/login\?next=%2Fstatus/);
+    Object.assign(viewer, { user: { id: "someone" }, owner: false });
+    await assert.rejects(async () => Status(), /not found/);
+    assert.equal(fetched, 0);
+    viewer.owner = true;
+    await Status();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("#26 an old operational status shows as unknown", async () => {
+  Object.assign(viewer, { user: { id: "owner" }, owner: true });
   const realFetch = globalThis.fetch;
   const text = async (node: unknown): Promise<string> => {
     if (Array.isArray(node)) return (await Promise.all(node.map(text))).join(" ");

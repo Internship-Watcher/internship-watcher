@@ -20,7 +20,7 @@ export function FeedControls({ filters, bs, grad, indexed, signedIn, openSearch,
         {pending && <><span className="feed-controls-spinner" aria-hidden="true" /><span>Updating results</span></>}
       </div>
       <DegreeTabs filters={filters} bs={bs} grad={grad} />
-      <FilterBar indexed={indexed} signedIn={signedIn} filters={filters} openSearch={openSearch} onChange={change} pending={pending} />
+      {filters.level !== "new" && <FilterBar indexed={indexed} signedIn={signedIn} filters={filters} openSearch={openSearch} onChange={change} pending={pending} />}
     </div>
   );
 }

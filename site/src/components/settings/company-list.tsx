@@ -1,85 +1,39 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { CompanyMark } from "@/components/feed/company-mark";
-import { createClient } from "@/lib/supabase/client";
-
-export type EffectiveCompany = {
-  name: string;
-  isDefault: boolean;
-  isAdded: boolean;
-};
+import { suggestCompanies } from "@/lib/companies";
 
 type CompanyListProps = {
-  companies: EffectiveCompany[];
+  companies: string[];
+  /** Every company with an open role, for suggestions. */
+  known: string[];
   busy: boolean;
-  hasOverrides: boolean;
-  onRemove: (item: EffectiveCompany) => Promise<void>;
+  onRemove: (company: string) => Promise<boolean>;
   onAdd: (company: string) => Promise<boolean>;
-  onReset: () => Promise<void>;
 };
 
 export function CompanyList({
   companies,
+  known,
   busy,
-  hasOverrides,
   onRemove,
   onAdd,
-  onReset,
 }: CompanyListProps) {
   const [search, setSearch] = useState("");
   const [addInput, setAddInput] = useState("");
   const [addError, setAddError] = useState("");
-  const [seenCompanies, setSeenCompanies] = useState<string[]>([]);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const fetchedSeenRef = useRef(false);
-  const fetchingSeenRef = useRef(false);
   const listboxId = useId();
 
   const query = search.trim().toLowerCase();
   const filtered = query
-    ? companies.filter((item) => item.name.toLowerCase().includes(query))
+    ? companies.filter((name) => name.toLowerCase().includes(query))
     : companies;
 
-  const effectiveLower = new Set(companies.map((c) => c.name.toLowerCase()));
-  const addQuery = addInput.trim().toLowerCase();
-  const suggestions = seenCompanies
-    .filter((name) => !effectiveLower.has(name.toLowerCase()))
-    .filter((name) => !addQuery || name.toLowerCase().includes(addQuery))
-    .slice(0, 10);
+  const suggestions = suggestCompanies(known, companies, addInput);
   const showDropdown = dropdownOpen && suggestions.length > 0;
-
-  async function ensureSeenCompaniesLoaded() {
-    if (fetchedSeenRef.current || fetchingSeenRef.current) return;
-    fetchingSeenRef.current = true;
-    try {
-      const { data, error } = await createClient()
-        .from("feed_jobs")
-        .select("company")
-        .limit(5000);
-      if (error) {
-        console.error("Failed to load company suggestions", error);
-        return;
-      }
-      const seenMap = new Map<string, string>();
-      for (const row of data ?? []) {
-        const clean = row.company?.trim();
-        if (!clean) continue;
-        const lower = clean.toLowerCase();
-        if (!seenMap.has(lower)) seenMap.set(lower, clean);
-      }
-      const sorted = [...seenMap.values()].sort((a, b) =>
-        a.localeCompare(b, undefined, { sensitivity: "base" }),
-      );
-      setSeenCompanies(sorted);
-      fetchedSeenRef.current = true;
-    } catch (err) {
-      console.error("Failed to load company suggestions", err);
-    } finally {
-      fetchingSeenRef.current = false;
-    }
-  }
 
   async function submitCompany(rawName: string) {
     const trimmed = rawName.trim();
@@ -147,20 +101,20 @@ export function CompanyList({
         {filtered.length === 0 ? (
           <div className="st-list-empty">
             {companies.length === 0
-              ? "No companies yet. Turn on a preset or add one below."
+              ? "No companies yet. Add one below, or star one in the feed."
               : "No matching companies."}
           </div>
         ) : (
-          filtered.map((item) => (
-            <div className="st-company-row" key={item.name}>
-              <CompanyMark company={item.name} />
-              <span className="st-company-name">{item.name}</span>
-              {item.isAdded && <span className="tag">Added</span>}
+          filtered.map((name) => (
+            <div className="st-company-row" key={name}>
+              <CompanyMark company={name} />
+              <span className="st-company-name">{name}</span>
               <button
                 type="button"
                 className="btn"
                 disabled={busy}
-                onClick={() => void onRemove(item)}
+                aria-label={`Remove ${name}`}
+                onClick={() => void onRemove(name)}
               >
                 Remove
               </button>
@@ -190,7 +144,6 @@ export function CompanyList({
             aria-controls={listboxId}
             onFocus={() => {
               setDropdownOpen(true);
-              void ensureSeenCompaniesLoaded();
             }}
             onBlur={() => {
               setDropdownOpen(false);
@@ -233,20 +186,6 @@ export function CompanyList({
           {addError}
         </p>
       )}
-
-      <div className="st-companies-foot">
-        <button
-          type="button"
-          className="btn"
-          disabled={busy || !hasOverrides}
-          onClick={() => void onReset()}
-        >
-          Reset to default
-        </button>
-        <span className="muted" style={{ fontSize: 12 }}>
-          New default companies stay in sync automatically.
-        </span>
-      </div>
     </div>
   );
 }

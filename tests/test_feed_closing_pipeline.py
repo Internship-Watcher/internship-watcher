@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from io import StringIO
 import json
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import psycopg
 
@@ -119,7 +119,7 @@ class FeedClosingPipelineTests(unittest.TestCase):
         scans[1].feed_present_ids = {"simplify": {"simplify:filtered"}}
         cfg = {"companies": [], "simplify": {"enabled": True}, "jobright": {"missing_grace_days": 21}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
-             patch.object(watcher, "validate_config"), \
+             patch.object(pipeline, "validate_config"), \
              patch.object(watcher, "discover", side_effect=scans), \
              patch.object(pipeline.state_db, "load_health", return_value={}), \
              patch.object(pipeline.state_db, "save_health"), \
@@ -154,7 +154,7 @@ class RawFeedPresenceTests(unittest.TestCase):
                     "url": "https://example.com/" + i, "terms": ["Summer 2027"], **fields}
         raw = [row("badurl", url="https://[broken"), row("badterms", terms=[2027]), row("good")]
         def get(url, **kwargs):
-            return unittest.mock.Mock(status_code=200, headers={}, json=lambda: raw if url == "feed" else [])
+            return Mock(status_code=200, headers={}, json=lambda: raw if url == "feed" else [])
         with patch.object(watcher.requests, "get", side_effect=get):
             result = watcher.discover(cfg)
         self.assertEqual({j["id"] for j in result}, {"simplify:good"})
@@ -170,7 +170,7 @@ class RawFeedPresenceTests(unittest.TestCase):
                     base = {"active": True, "title": "Software Intern", "url": "https://example.com/job"}
                     rows = [{**base, "id": "bad", "date_posted": time.time() - age, "locations": None},
                             {**base, "id": "good", "date_posted": time.time(), "locations": ["Remote"]}]
-                    response = unittest.mock.Mock(status_code=200, headers={}, json=lambda: rows)
+                    response = Mock(status_code=200, headers={}, json=lambda: rows)
                     with patch.object(watcher.requests, "get", return_value=response):
                         result = watcher.discover({"simplify": {"enabled": False},
                                                   source: {"enabled": True, "url": "feed"}})
@@ -212,7 +212,7 @@ class RawFeedPresenceTests(unittest.TestCase):
                listing("company", company_name="Other"),
                listing("keep"), listing("inactive", active=False),
                listing("hidden", is_visible=False)]
-        response = unittest.mock.Mock(status_code=200, headers={}, json=lambda: raw)
+        response = Mock(status_code=200, headers={}, json=lambda: raw)
         with patch.object(watcher.requests, "get", return_value=response):
             result = watcher.discover(cfg)
         self.assertEqual({j["id"] for j in result}, {"simplify:keep"})
@@ -456,7 +456,7 @@ class FeedSnapshotTests(unittest.TestCase):
         scan.workday_checked_at = 1
         calls = MagicMock()
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
-             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.object(pipeline, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
              patch.object(pipeline.state_db, "load_health", return_value={}), patch.object(pipeline.state_db, "save_health"), \
              patch.object(pipeline.db, "sync_default_top_companies", calls.companies), \
              patch.object(pipeline.db, "connect", calls.transaction), \

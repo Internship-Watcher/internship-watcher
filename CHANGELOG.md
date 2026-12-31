@@ -8,10 +8,12 @@ For semver here, a major bump means a breaking change to `config.json`, the stat
 
 ## [Unreleased]
 
-Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
+Rollout: apply migration `20261230000100_account_safeguards.sql` between pipeline runs, before this reaches `main` (the released site keeps working with it). Then apply `20261231000100_user_data_controls.sql`, also before the site code reaches `main`. Deploy the alert Worker after the first pipeline run. The laptop picks up its changes from `main` by itself. No new secret.
 
 ### Added
 
+- Tracker: **Remove** deletes a role with its notes and history after asking, applied and follow-up dates can be changed or cleared, and a Last activity column is the default sort.
+- Settings: a list of hidden roles with Unhide, Disconnect Discord (when Google can still sign you in), and Delete account, which removes the account and everything saved with it.
 - Adobe's Workday board is read directly again. On December 29 it listed about 30 internships, and most were missing from the feeds.
 
 ### Changed
@@ -19,6 +21,12 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - HPE is read to 12 pages instead of 10, and Analog Devices to 7 instead of 5.
 - A company board that suddenly returns no jobs keeps its open listings for 96 hours, up from 24, so the empty-board alert (72 hours) comes a day before anything closes.
 - `verify_boards.py` checks each configured Workday search instead of only the default one.
+- Text, buttons and rows are larger across the site, and pages use more of a wide screen.
+- The Discord DM switch in Settings is off and marked Coming soon until those messages exist.
+- Picking a term in the feed keeps roles that list no term, which is most of them. Untick "Include roles with no listed term" to leave them out. A season typed in the search box still matches exactly.
+- Your companies starts empty and holds only what you add; the default list still drives the signed-out feed. An existing account keeps the companies it added, not the defaults. The presets are gone, and For you covers every company until you limit it.
+- Titles that say "Graduate" are under the Grad tab, and BS/MS roles are under both tabs. A New grad tab says those roles are coming soon.
+- The status page is only for site owners now, and the footer link to it is gone.
 - The status page shows Unknown when its last check is over 30 minutes old.
 - The pipeline downloads far less from Supabase, to stay within the free plan's 5 GB a month: an estimated 1.5 GB, down from about 7.9. The laptop's results and the short link cache are stored compressed, and list and board jobs are compared inside the database. Which jobs open and close is unchanged.
 - The laptop checks up to 40 missing Jobright listings per run, up from eight, so listings that were taken down close sooner. A slow run checks fewer.
@@ -28,6 +36,8 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 
 ### Fixed
 
+- Company suggestions in Settings cover every company with an open role. They came from 1,000 jobs at most.
+- The feed's Location filter and the locations in Settings treat a state's name and abbreviation alike, so "Texas" and "TX" find the same roles. "CA" also finds Canada, but no longer Chicago.
 - `exclude_keywords` now covers "pharmacy pre-grad intern" titles, which had put about 270 Walmart listings on the site.
 - Jobs the laptop confirms are still live no longer drop off the site after 45 days, even when that run's Jobright list is incomplete. Jobs our filters now exclude don't get that extension.
 - A known job that a feed lists as active again can reopen, whatever its age. New listings still have an age limit.
@@ -43,6 +53,10 @@ Rollout: apply migration `20261230000100_account_safeguards.sql` between pipelin
 - The tracker and the feed agree on whether a job is closed, and an old closed status no longer hides a job seen since.
 - The two public feed endpoints reject oversized requests. A filter repeated in the URL gives the same results everywhere.
 - Alert Worker: runs stuck waiting for over a day are found, a failed run without a finish time stops sending reminders after a later success, and each check stays within Cloudflare's 50 requests. A short gap in GitHub's run history no longer alerts; three in a row do.
+
+### Removed
+
+- The old Discord and email bot code, its tests and its settings (`python watcher.py`, `site_export.py`, `smtp_host`, `smtp_port`, `max_discord_per_run`, `site_export_days`, `follow_up_days`, `profiles`). The bot runs from its own repository, and the pipeline never used this copy. `alert_channels` stays because its role words filter company boards.
 
 ## [1.2.0] - 2026-12-28
 

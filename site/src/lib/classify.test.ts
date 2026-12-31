@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ageLabel, inferCategory, inferLevel, initials, timeGroup, workMode } from "./classify.ts";
+import { ageLabel, inferCategory, inferLevel, isBothLevels, initials, timeGroup, workMode } from "./classify.ts";
 
 test("inferLevel spots graduate-only titles", () => {
   assert.equal(inferLevel("PhD Research Intern, Robotics"), "grad");
@@ -12,6 +12,15 @@ test("inferLevel spots graduate-only titles", () => {
   assert.equal(inferLevel("Software Engineering Intern"), "bs");
   assert.equal(inferLevel("Systems Engineering Intern"), "bs");
   assert.equal(inferLevel("New Graduate Software Engineer"), "bs");
+  assert.equal(inferLevel("Software Engineering Intern (Graduate)"), "grad");
+  assert.equal(inferLevel("Graduate Data Science Internship"), "grad");
+  assert.equal(inferLevel("Undergraduate Research Intern"), "bs");
+  assert.equal(inferLevel("Master Data Management Intern"), "bs");
+});
+
+test("isBothLevels spots titles open to undergraduates and graduates", () => {
+  for (const title of ["Quant Research Intern (BS/MS)", "Bachelor's or Master's Intern", "Undergraduate/Graduate Intern"]) assert.equal(isBothLevels(title), true, title);
+  for (const title of ["Software Intern", "Software Intern (BS)", "MS Intern", "Undergraduate Intern"]) assert.equal(isBothLevels(title), false, title);
 });
 
 test("inferCategory prefers the title, then the source column", () => {

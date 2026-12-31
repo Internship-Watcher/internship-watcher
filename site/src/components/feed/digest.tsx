@@ -7,8 +7,11 @@ import { feedHref, type DigestEntry, type FeedFilters } from "@/lib/feed";
 
 const MAX_CHIPS = 7;
 
-export function Digest({ entries, total, filters, signedIn, sinceVisit, loginHref }: { entries: DigestEntry[]; total: number; filters: FeedFilters; signedIn: boolean; sinceVisit: boolean; loginHref: string }) {
+export function Digest({ noCompanies, entries, total, filters, signedIn, sinceVisit, loginHref }: { noCompanies: boolean; entries: DigestEntry[]; total: number; filters: FeedFilters; signedIn: boolean; sinceVisit: boolean; loginHref: string }) {
   const [expanded, setExpanded] = useState(false);
+  if (noCompanies) return <section className="panel digest" aria-label="Your companies">
+    <div className="digest-head"><strong>Your companies</strong><span className="muted">Star a company to see its new roles here. <Link href="/settings#companies" className="digest-add">Add companies</Link></span></div>
+  </section>;
   if (!total) return null;
   const shown = expanded ? entries : entries.slice(0, MAX_CHIPS);
   const label = `${total.toLocaleString("en-US")} new ${total === 1 ? "role" : "roles"} ${sinceVisit ? "since your last visit" : "in the last 24 hours"}`;

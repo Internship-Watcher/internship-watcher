@@ -2,13 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import type { User } from "@supabase/supabase-js";
 import { CATEGORIES } from "@/lib/classify";
-import { extractDiscordStatus } from "@/lib/discord-status";
-import { COMPANY_TIERS, type CompanyTier } from "@/lib/company-tiers";
+import { addCompany, removeCompany, uniqueCompanies } from "@/lib/companies";
+import { companyKey } from "@/lib/listing-text";
+import type { HiddenRole } from "@/lib/hidden-roles-order";
+import { DeleteAccount } from "@/components/settings/delete-account";
+import { DiscordRow } from "@/components/settings/discord-row";
+import { HiddenRoles } from "@/components/settings/hidden-roles";
 import { createClient } from "@/lib/supabase/client";
 import { ChipInput } from "@/components/settings/chip-input";
-import { CompanyPresets } from "@/components/settings/company-presets";
-import { CompanyList, type EffectiveCompany } from "@/components/settings/company-list";
+import { CompanyList } from "@/components/settings/company-list";
 
 type Preferences = {
   roles: string[];
@@ -23,13 +27,6 @@ type Preferences = {
 
 type Profile = {
   display_name: string | null;
-  notify_dm: boolean;
-  notify_email: boolean;
-};
-
-type Override = {
-  company: string;
-  action: "add" | "remove";
 };
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -44,14 +41,12 @@ const emptyPrefs: Preferences = {
   exclude_roles: [],
   categories: [],
   keep_unknown_terms: true,
-  only_top_companies: true,
+  only_top_companies: false,
   follow_up_days: 14,
 };
 
 const emptyProfile: Profile = {
   display_name: "",
-  notify_dm: false,
-  notify_email: false,
 };
 
 function clampFollowUpDays(value: number): number {
@@ -84,16 +79,14 @@ function StatusText({ state }: { state: SaveState }) {
   return <span className="st-save-status" aria-hidden="true" />;
 }
 
-export function SettingsPage({ userId, email }: { userId: string; email: string }) {
+type SettingsPageProps = { userId: string; email: string; hiddenRoles: HiddenRole[] | null; knownCompanies: string[] };
+
+export function SettingsPage({ userId, email, hiddenRoles, knownCompanies }: SettingsPageProps) {
   const [profile, setProfile] = useState<Profile>(emptyProfile);
   const [prefs, setPrefs] = useState<Preferences>(emptyPrefs);
   const [followUpText, setFollowUpText] = useState("14");
-  const [defaults, setDefaults] = useState<string[]>([]);
-  const [overrides, setOverrides] = useState<Override[]>([]);
-  const [discordStatus, setDiscordStatus] = useState<{ connected: boolean; label: string }>({
-    connected: false,
-    label: "",
-  });
+  const [added, setAdded] = useState<string[]>([]);
+  const [authUser, setAuthUser] = useState<User | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -117,10 +110,10 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     async function load() {
       const supabase = createClient();
       try {
-        const [p, f, d, o, authRes] = await Promise.all([
+        const [p, f, o, authRes] = await Promise.all([
           supabase
             .from("profiles")
-            .select("display_name,notify_dm,notify_email")
+            .select("display_name")
             .eq("user_id", userId)
             .single(),
           supabase
@@ -130,17 +123,17 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
             )
             .eq("user_id", userId)
             .single(),
-          supabase.from("default_top_companies").select("name").order("name").limit(1000),
           supabase
             .from("user_top_company_overrides")
-            .select("company,action")
+            .select("company")
             .eq("user_id", userId)
+            .eq("action", "add")
             .limit(1000),
           supabase.auth.getUser(),
         ]);
         if (!active) return;
 
-        const failures = [p.error, f.error, d.error, o.error, authRes.error].filter((item) => item !== null);
+        const failures = [p.error, f.error, o.error, authRes.error].filter((item) => item !== null);
         if (failures.length) {
           console.error("Failed to load settings", failures);
           setLoadError("Couldn’t load your settings. Check your connection and try again.");
@@ -161,9 +154,8 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
         setProfile(p.data);
         setPrefs(f.data);
         setFollowUpText(String(clampFollowUpDays(f.data.follow_up_days)));
-        setDefaults((d.data ?? []).map((item) => item.name));
-        setOverrides(o.data ?? []);
-        setDiscordStatus(extractDiscordStatus(authRes.data.user));
+        setAdded((o.data ?? []).map((item) => item.company));
+        setAuthUser(authRes.data.user);
       } catch (err) {
         if (!active) return;
         console.error("Failed to load settings", err);
@@ -189,13 +181,12 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
 
     profileTimerRef.current = setTimeout(async () => {
+      profileTimerRef.current = null;
       try {
         const { data, error } = await createClient()
           .from("profiles")
           .update({
             display_name: nextProfile.display_name?.trim() ? nextProfile.display_name : null,
-            notify_dm: nextProfile.notify_dm,
-            notify_email: nextProfile.notify_email,
           })
           .eq("user_id", userId)
           .select("user_id");
@@ -227,6 +218,7 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     };
 
     prefsTimerRef.current = setTimeout(async () => {
+      prefsTimerRef.current = null;
       try {
         const { data, error } = await createClient()
           .from("user_preferences")
@@ -269,16 +261,17 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     updatePrefs({ categories: next });
   }
 
-  async function connectDiscord() {
-    setAccountError("");
-    const { error } = await createClient().auth.linkIdentity({
-      provider: "discord",
-      options: { redirectTo: `${window.location.origin}/auth/callback?next=/settings` },
-    });
-    if (error) {
-      console.error("Failed to link Discord", error);
-      setAccountError("Couldn’t connect Discord right now. Please try again.");
-    }
+  function pauseSaves() {
+    const profilePending = profileTimerRef.current !== null;
+    const prefsPending = prefsTimerRef.current !== null;
+    if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
+    if (prefsTimerRef.current) clearTimeout(prefsTimerRef.current);
+    profileTimerRef.current = null;
+    prefsTimerRef.current = null;
+    return () => {
+      if (profilePending) scheduleProfileSave(profileRef.current);
+      if (prefsPending) schedulePrefsSave(prefsRef.current);
+    };
   }
 
   async function signOut() {
@@ -293,248 +286,17 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     router.refresh();
   }
 
-  const defaultByLower = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const d of defaults) {
-      const lower = d.toLowerCase();
-      if (!map.has(lower)) map.set(lower, d);
-    }
-    return map;
-  }, [defaults]);
+  const companies = useMemo(() => uniqueCompanies(added), [added]);
 
-  // default_top_companies holds some names in several cases ("airbnb", "Airbnb") and user_top_companies
-  // compares exactly, so hiding a default has to hide every spelling of it.
-  const defaultSpellings = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const d of defaults) map.set(d.toLowerCase(), [...(map.get(d.toLowerCase()) ?? []), d]);
-    return map;
-  }, [defaults]);
-
-  const effectiveCompanies = useMemo<EffectiveCompany[]>(() => {
-    const removedLower = new Set(
-      overrides.filter((o) => o.action === "remove").map((o) => o.company.toLowerCase()),
-    );
-    const map = new Map<string, EffectiveCompany>();
-    for (const [lower, name] of defaultByLower) {
-      if (!removedLower.has(lower)) {
-        map.set(lower, { name, isDefault: true, isAdded: false });
-      }
-    }
-    for (const o of overrides) {
-      if (o.action !== "add") continue;
-      const lower = o.company.toLowerCase();
-      if (!map.has(lower)) {
-        const canonicalDefault = defaultByLower.get(lower);
-        map.set(lower, {
-          name: canonicalDefault ?? o.company,
-          isDefault: Boolean(canonicalDefault),
-          isAdded: !canonicalDefault,
-        });
-      }
-    }
-    return [...map.values()].sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-    );
-  }, [defaultByLower, overrides]);
-
-  const effectiveNames = useMemo(
-    () => effectiveCompanies.map((c) => c.name),
-    [effectiveCompanies],
-  );
-
-  async function handleToggleTier(tier: CompanyTier, turnOn: boolean) {
+  async function saveCompanies(save: () => Promise<void>) {
     setCompaniesBusy(true);
     setCompaniesState("saving");
-    const supabase = createClient();
-    const effectiveLower = new Set(effectiveNames.map((n) => n.toLowerCase()));
-
     try {
-      const toUpsert: Array<{ user_id: string; company: string; action: "add" | "remove" }> = [];
-      const toDeleteExact: string[] = [];
-
-      if (turnOn) {
-        const seenMissing = new Set<string>();
-        for (const company of tier.companies) {
-          const lower = company.toLowerCase();
-          if (effectiveLower.has(lower) || seenMissing.has(lower)) continue;
-          seenMissing.add(lower);
-          const canonical = defaultByLower.get(lower) ?? company;
-          toUpsert.push({ user_id: userId, company: canonical, action: "add" });
-          for (const existing of overrides) {
-            if (existing.company.toLowerCase() === lower && existing.company !== canonical) {
-              toDeleteExact.push(existing.company);
-            }
-          }
-        }
-      } else {
-        const otherOnTiers = COMPANY_TIERS.filter(
-          (t) =>
-            t.slug !== tier.slug &&
-            t.companies.every((c) => effectiveLower.has(c.toLowerCase())),
-        );
-        const protectedLower = new Set(
-          otherOnTiers.flatMap((t) => t.companies.map((c) => c.toLowerCase())),
-        );
-        const seenOff = new Set<string>();
-        for (const company of tier.companies) {
-          const lower = company.toLowerCase();
-          if (protectedLower.has(lower) || seenOff.has(lower)) continue;
-          seenOff.add(lower);
-          const spellings = defaultSpellings.get(lower);
-          if (spellings) {
-            for (const name of spellings) toUpsert.push({ user_id: userId, company: name, action: "remove" });
-            for (const existing of overrides) {
-              if (existing.company.toLowerCase() === lower && !spellings.includes(existing.company)) {
-                toDeleteExact.push(existing.company);
-              }
-            }
-          } else {
-            for (const existing of overrides) {
-              if (existing.company.toLowerCase() === lower && existing.action === "add") {
-                toDeleteExact.push(existing.company);
-              }
-            }
-          }
-        }
-      }
-
-      if (toDeleteExact.length > 0) {
-        const { error: delError } = await supabase
-          .from("user_top_company_overrides")
-          .delete()
-          .eq("user_id", userId)
-          .in("company", toDeleteExact);
-        if (delError) throw delError;
-      }
-
-      if (toUpsert.length > 0) {
-        const { error: upsertError } = await supabase
-          .from("user_top_company_overrides")
-          .upsert(toUpsert, { onConflict: "user_id,company" })
-          .select("company");
-        if (upsertError) throw upsertError;
-      }
-
-      const deletedSet = new Set(toDeleteExact);
-      const upsertedMap = new Map(toUpsert.map((row) => [row.company, row.action]));
-      setOverrides((current) => {
-        const remaining = current.filter(
-          (o) => !deletedSet.has(o.company) && !upsertedMap.has(o.company),
-        );
-        const added: Override[] = toUpsert.map((r) => ({ company: r.company, action: r.action }));
-        return [...remaining, ...added];
-      });
-      setCompaniesState("saved");
-    } catch (err) {
-      console.error("Failed to toggle company preset", err);
-      setCompaniesState("error");
-    } finally {
-      setCompaniesBusy(false);
-    }
-  }
-
-  async function handleRemoveCompany(item: EffectiveCompany) {
-    setCompaniesBusy(true);
-    setCompaniesState("saving");
-    const supabase = createClient();
-    const lower = item.name.toLowerCase();
-
-    try {
-      if (item.isDefault) {
-        const spellings = defaultSpellings.get(lower) ?? [item.name];
-        const staleNames = overrides
-          .filter((o) => o.company.toLowerCase() === lower && !spellings.includes(o.company))
-          .map((o) => o.company);
-        if (staleNames.length > 0) {
-          const { error: delError } = await supabase
-            .from("user_top_company_overrides")
-            .delete()
-            .eq("user_id", userId)
-            .in("company", staleNames);
-          if (delError) throw delError;
-        }
-        const { error } = await supabase
-          .from("user_top_company_overrides")
-          .upsert(
-            spellings.map((name) => ({ user_id: userId, company: name, action: "remove" as const })),
-            { onConflict: "user_id,company" },
-          )
-          .select("company");
-        if (error) throw error;
-
-        setOverrides((current) => [
-          ...current.filter((o) => o.company.toLowerCase() !== lower),
-          ...spellings.map((name) => ({ company: name, action: "remove" as const })),
-        ]);
-      } else {
-        const exactMatches = overrides
-          .filter((o) => o.company.toLowerCase() === lower)
-          .map((o) => o.company);
-        if (exactMatches.length > 0) {
-          const { error } = await supabase
-            .from("user_top_company_overrides")
-            .delete()
-            .eq("user_id", userId)
-            .in("company", exactMatches);
-          if (error) throw error;
-        }
-        setOverrides((current) => current.filter((o) => o.company.toLowerCase() !== lower));
-      }
-      setCompaniesState("saved");
-    } catch (err) {
-      console.error("Failed to remove company", err);
-      setCompaniesState("error");
-    } finally {
-      setCompaniesBusy(false);
-    }
-  }
-
-  async function handleAddCompany(rawName: string): Promise<boolean> {
-    const trimmed = rawName.trim();
-    const lower = trimmed.toLowerCase();
-    if (effectiveNames.some((n) => n.toLowerCase() === lower)) {
-      return true;
-    }
-
-    setCompaniesBusy(true);
-    setCompaniesState("saving");
-    const supabase = createClient();
-
-    try {
-      const canonicalDefault = defaultByLower.get(lower);
-      if (canonicalDefault) {
-        const matchingRemoves = overrides
-          .filter((o) => o.company.toLowerCase() === lower && o.action === "remove")
-          .map((o) => o.company);
-        if (matchingRemoves.length > 0) {
-          const { error } = await supabase
-            .from("user_top_company_overrides")
-            .delete()
-            .eq("user_id", userId)
-            .in("company", matchingRemoves);
-          if (error) throw error;
-        }
-        setOverrides((current) =>
-          current.filter((o) => !(o.company.toLowerCase() === lower && o.action === "remove")),
-        );
-      } else {
-        const { error } = await supabase
-          .from("user_top_company_overrides")
-          .upsert(
-            { user_id: userId, company: trimmed, action: "add" },
-            { onConflict: "user_id,company" },
-          )
-          .select("company");
-        if (error) throw error;
-        setOverrides((current) => [
-          ...current.filter((o) => o.company.toLowerCase() !== lower),
-          { company: trimmed, action: "add" },
-        ]);
-      }
+      await save();
       setCompaniesState("saved");
       return true;
     } catch (err) {
-      console.error("Failed to add company", err);
+      console.error("Failed to update companies", err);
       setCompaniesState("error");
       return false;
     } finally {
@@ -542,24 +304,19 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
     }
   }
 
-  async function handleResetCompanies() {
-    setCompaniesBusy(true);
-    setCompaniesState("saving");
-    try {
-      const { error } = await createClient()
-        .from("user_top_company_overrides")
-        .delete()
-        .eq("user_id", userId)
-        .select("company");
-      if (error) throw error;
-      setOverrides([]);
-      setCompaniesState("saved");
-    } catch (err) {
-      console.error("Failed to reset companies", err);
-      setCompaniesState("error");
-    } finally {
-      setCompaniesBusy(false);
-    }
+  function handleRemoveCompany(name: string) {
+    return saveCompanies(async () => {
+      await removeCompany(createClient(), userId, name);
+      setAdded((current) => current.filter((item) => companyKey(item) !== companyKey(name)));
+    });
+  }
+
+  async function handleAddCompany(name: string) {
+    if (companies.some((item) => companyKey(item) === companyKey(name))) return true;
+    return saveCompanies(async () => {
+      await addCompany(createClient(), userId, name);
+      setAdded((current) => [...current, name]);
+    });
   }
 
   if (loading) {
@@ -627,41 +384,23 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
             />
           </div>
 
-          <div className="st-field">
-            <span className="st-label">Discord</span>
-            <div className="st-discord-row">
-              {discordStatus.connected ? (
-                <div className="st-discord-info">
-                  <span className="st-dot-ok" aria-hidden="true" />
-                  <span>{discordStatus.label}</span>
-                </div>
-              ) : (
-                <>
-                  <span className="muted" style={{ fontSize: 13 }}>
-                    Not connected
-                  </span>
-                  <button type="button" className="btn" onClick={() => void connectDiscord()}>
-                    Connect Discord
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+          <DiscordRow userId={userId} user={authUser} />
 
           <div className="st-switch-list">
-            <div className="st-switch-row">
+            <div className="st-switch-row" data-disabled="true">
               <div className="st-switch-meta">
                 <label className="st-switch-label" htmlFor="st-notify-dm">
                   Discord DMs for new roles at your companies
                 </label>
+                <span className="st-switch-hint">Coming soon</span>
               </div>
               <button
                 id="st-notify-dm"
                 type="button"
                 role="switch"
-                aria-checked={profile.notify_dm}
+                aria-checked={false}
+                disabled
                 className="st-switch"
-                onClick={() => updateProfile({ notify_dm: !profile.notify_dm })}
               >
                 <span className="st-switch-thumb" aria-hidden="true" />
               </button>
@@ -786,6 +525,9 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
                 <label className="st-switch-label" htmlFor="st-only-top-companies">
                   Only recommend roles from my companies
                 </label>
+                {prefs.only_top_companies && companies.length === 0 && (
+                  <span className="st-switch-hint">Starts once you add a company below.</span>
+                )}
               </div>
               <button
                 id="st-only-top-companies"
@@ -837,26 +579,25 @@ export function SettingsPage({ userId, email }: { userId: string; email: string 
               <h2 id="st-companies-heading" className="st-section-title">
                 Your companies
               </h2>
-              <p className="st-section-sub">These get the pings.</p>
+              <p className="st-section-sub">The ones you’re targeting. They’re starred in the feed, and For you can be limited to them.</p>
             </div>
             <StatusText state={companiesState} />
           </div>
 
-          <CompanyPresets
-            effectiveCompanies={effectiveNames}
-            busy={companiesBusy}
-            onToggleTier={(tier, turnOn) => void handleToggleTier(tier, turnOn)}
-          />
-
           <CompanyList
-            companies={effectiveCompanies}
+            companies={companies}
+            known={knownCompanies}
             busy={companiesBusy}
-            hasOverrides={overrides.length > 0}
             onRemove={handleRemoveCompany}
             onAdd={handleAddCompany}
-            onReset={handleResetCompanies}
           />
         </section>
+
+        {/* 4. Hidden roles */}
+        <HiddenRoles userId={userId} initialRoles={hiddenRoles} />
+
+        {/* 5. Delete account */}
+        <DeleteAccount userId={userId} pauseSaves={pauseSaves} />
       </div>
     </div>
   );

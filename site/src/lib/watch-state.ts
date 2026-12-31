@@ -20,7 +20,7 @@ export type Watch = {
   lateAfter?: LateCursor;
 };
 
-export const UNREAD_LIMIT = 100;
+const UNREAD_LIMIT = 100;
 export const WATCH_ID_BATCH_SIZE = 500;
 
 // Source opening IDs from v1.1.0 are namespaced. Grouped role IDs are base64url.
