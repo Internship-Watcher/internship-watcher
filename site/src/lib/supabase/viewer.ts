@@ -1,5 +1,5 @@
 type Viewer = { id: string; email?: string; user_metadata?: Record<string, unknown> };
-type AuthFailure = { name: string };
+type AuthFailure = { name: string; code?: string };
 type Result<T> = Promise<{ data: T; error: AuthFailure | null }>;
 type Auth = {
   getSession: () => Result<{ session: { access_token: string } | null }>;
@@ -13,6 +13,13 @@ export function sessionCookieName(url: string) {
 export function hasSessionCookie(cookies: { name: string }[], name: string) {
   return cookies.some(cookie => cookie.name === name ||
     (cookie.name.startsWith(name + ".") && /^\d+$/.test(cookie.name.slice(name.length + 1))));
+}
+
+const REFRESH_REFUSED = "refresh_not_allowed";
+
+/** The session couldn't be checked, so its cookie may still be good. A rejected session is not this. */
+export function sessionUnavailable(error: AuthFailure | null | undefined) {
+  return error?.name === "AuthRetryableFetchError" || error?.code === REFRESH_REFUSED;
 }
 
 const refreshEndpoint = (url: string) => new URL(url.replace(/\/$/, "") + "/auth/v1/token?grant_type=refresh_token").href;
@@ -41,8 +48,18 @@ export function trackRefresh(url: string) {
 export function refuseRefresh(url: string): typeof fetch {
   const endpoint = refreshEndpoint(url);
   return async (input, init) => String(input) === endpoint
-    ? Response.json({ code: "refresh_not_allowed", message: "Pages cannot refresh a session" }, { status: 400 })
+    ? Response.json({ error_code: REFRESH_REFUSED, message: "Pages cannot refresh a session" }, { status: 400 })
     : fetch(input, init);
+}
+
+/** The SDK retries a failed refresh for up to 30 seconds. Vercel stops a request after 25. */
+export function limitRefresh(url: string, ms = 5000): typeof fetch {
+  const refuse = refuseRefresh(url);
+  let deadline: number | undefined;
+  return (input, init) => {
+    deadline ??= Date.now() + ms;
+    return (Date.now() < deadline ? fetch : refuse)(input, init);
+  };
 }
 
 export async function verifyViewer(auth: Auth, refreshedUser: (token: string) => Viewer | undefined = () => undefined) {

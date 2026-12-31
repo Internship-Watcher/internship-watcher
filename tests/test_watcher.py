@@ -119,6 +119,12 @@ class IdentityTests(unittest.TestCase):
         other = {**j, 'url': 'https://careers.example.com/job?gh_jid=123'}
         self.assertEqual(job_identity(j), job_identity(other))
 
+    def test_an_encoded_null_in_a_job_link_never_reaches_the_identity(self):
+        for bad in ('521%00', '%00521', '5%0021'):
+            with self.subTest(bad):
+                j = {**job(), 'url': f'https://careers.example.com/job?gh_jid={bad}'}
+                self.assertEqual(job_identity(j), 'url:' + canonical_url(j['url']))
+
     def test_term_filter_all_sources_and_unknown(self):
         j = job()
         j['title'] = 'Summer 2026 SWE Intern'

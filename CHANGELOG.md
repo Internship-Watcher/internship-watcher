@@ -32,6 +32,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Changed
 
+- Tracker and Settings offer a retry when Supabase can't be reached to check your session, instead of asking you to sign in again.
 - PostgreSQL updates company-board closing checkpoints in place, and the pipeline compresses per-source health before saving it, reducing downloads on each run.
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.
 - The website shares the job list across servers and downloads only the jobs that changed. Watched searches check a small public version first, poll less often in background tabs, and check as soon as the tab is visible. Company icons use versioned URLs that browsers can cache for a year. Feed pages and searches reuse session verification.
@@ -52,6 +53,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Fixed
 
+- A job link with an encoded null character in its Greenhouse ID can no longer stop a whole run from saving.
 - The optional posting scan stays within the pipeline time budget and can pick up committed jobs after a feed change-log failure.
 - The posting scan skips invalid results individually, timestamps board replies, and reports all unchecked jobs for the full scan.
 - Pay filters ignore application fees, and sponsorship refusals for interns or this role override general welcomes.

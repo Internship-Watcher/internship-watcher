@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { watchPollDelay, watchNeedsCheck, matchedWatchGeneration } from "./watch-gate.ts";
-import { verifyViewer, sessionCookieName, hasSessionCookie } from "./supabase/viewer.ts";
+import { verifyViewer, sessionCookieName, hasSessionCookie, sessionUnavailable } from "./supabase/viewer.ts";
 import { companyAssetRevision } from "../../scripts/company-assets.mjs";
 import { prepareFeed } from "./feed-selection.ts";
 import type { Candidate } from "./recommendation-types.ts";
@@ -131,7 +131,35 @@ test("a page never spends the refresh token, because it could not save the new c
   const { user, error } = await verifyViewer(db.auth);
   assert.equal(user, null);
   assert.ok(error && error.name !== "AuthSessionMissingError");
+  assert.equal(sessionUnavailable(error), true);
   assert.equal(mock.mock.callCount(), 0);
+});
+
+test("an unreachable Supabase stops the refresh within seconds", async t => {
+  const { createServerClient } = await import("@supabase/ssr");
+  const { limitRefresh } = await import("./supabase/viewer.ts");
+  const url = "https://site-limits.invalid";
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const exp = Math.floor(Date.now() / 1000) - 10;
+  const cookie = { name: sessionCookieName(url), value: "base64-" + encode({
+    access_token: encode({ alg: "HS256" }) + "." + encode({ exp }) + ".fixture", refresh_token: "still-good", expires_at: exp,
+    user: { id: "unverified-from-cookie" },
+  }) };
+  const mock = t.mock.method(globalThis, "fetch", async () => new Response("", { status: 503 }));
+  const db = createServerClient(url, "fixture", { global: { fetch: limitRefresh(url, 500) },
+    cookies: { getAll: () => [cookie], setAll: () => {} },
+  });
+  const started = Date.now();
+  const { error } = await db.auth.getSession();
+  assert.equal(sessionUnavailable(error), true);
+  assert.ok(Date.now() - started < 3000);
+  assert.ok(mock.mock.callCount() >= 2, "it retries before giving up");
+});
+
+test("a session is unavailable only when it couldn't be checked, not when it was rejected", () => {
+  assert.equal(sessionUnavailable({ name: "AuthRetryableFetchError" }), true);
+  for (const error of [null, { name: "AuthSessionMissingError" }, { name: "AuthApiError" },
+    { name: "AuthApiError", code: "refresh_token_not_found" }]) assert.equal(sessionUnavailable(error), false);
 });
 
 test("no request header can name the viewer, and pages use the client that cannot refresh", async () => {
