@@ -7,9 +7,10 @@ const origin = "http://127.0.0.1:3000";
 
 const clientModule = "data:text/javascript," + encodeURIComponent(
   `export const callbackAuth = { exchangeCodeForSession: async () => ({ error: null }) };
-   export const middlewareAuth = { getUser: async () => ({ data: { user: null } }) };
+   export const middlewareAuth = { getUser: async () => ({ data: { user: null } }),
+     getSession: async () => ({ data: { session: null }, error: null }) };
    export const createClient = async () => ({ auth: callbackAuth });
-   export const createServerClient = () => ({ auth: middlewareAuth });`,
+   export const createServerClient = (url, key, options) => { middlewareAuth.cookies = options.cookies; return { auth: middlewareAuth }; };`,
 );
 
 const hooks = registerHooks({
@@ -25,7 +26,9 @@ const { middleware } = await import("../middleware.ts");
 const { NextRequest } = await import("next/server");
 const { callbackAuth, middlewareAuth } = await import(clientModule) as {
   callbackAuth: { exchangeCodeForSession: (code: string) => Promise<{ error: Error | null }> };
-  middlewareAuth: { getUser: () => Promise<{ data: { user: null } }> };
+  middlewareAuth: { getUser: () => Promise<{ data: { user: null } }>;
+    getSession: () => Promise<{ data: { session: null }; error: { name: string } | null }>;
+    cookies: { setAll: (cookies: { name: string; value: string; options: object }[]) => void } };
 };
 hooks.deregister();
 
@@ -120,4 +123,24 @@ test("middleware sends signed-out visitors to login with the protected path and 
     assert.equal(redirect.searchParams.get("next"), next);
   }
   assert.equal(getUser.mock.callCount(), 2);
+});
+
+test("middleware keeps a visitor on the page when their session couldn't be checked", async t => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.test";
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
+  const visit = (name: string) => {
+    t.mock.method(middlewareAuth, "getSession", async () => {
+      // The SDK clears the cookie whenever a refresh ends without a session.
+      middlewareAuth.cookies.setAll([{ name: "sb-supabase-auth-token", value: "", options: { maxAge: 0 } }]);
+      return { data: { session: null }, error: { name } };
+    });
+    return middleware(new NextRequest(origin + "/tracker", { headers: { cookie: "sb-supabase-auth-token=fixture" } }));
+  };
+  const kept = await visit("AuthRetryableFetchError");
+  assert.equal(kept.headers.get("location"), null);
+  assert.equal(kept.headers.get("set-cookie"), null);
+  assert.match(kept.headers.get("x-middleware-request-cookie") ?? "", /sb-supabase-auth-token=fixture/);
+  const rejected = await visit("AuthApiError");
+  assert.equal(new URL(rejected.headers.get("location") ?? "").pathname, "/login");
+  assert.match(rejected.headers.get("set-cookie") ?? "", /sb-supabase-auth-token=;/);
 });

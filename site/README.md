@@ -44,7 +44,7 @@ In **Supabase Dashboard → Authentication → URL Configuration**, set the Site
 
 For Discord and Google, set each provider's OAuth callback/redirect URI to the Supabase callback URL shown in that provider's Supabase configuration panel. In Supabase Auth provider settings, enable **Allow manual linking** so an existing signed-in account can connect Discord from Settings.
 
-Feed pages and searches share one verified account lookup per request. A signed-out feed visit or watch check makes no session lookup. The server uses Supabase Auth to verify the session. Middleware refreshes an expired one before a page renders, because pages cannot save the new cookies. Account deletion and owner pages still use `getUser()` for their authorization checks.
+Feed pages and searches share one verified account lookup per request. A signed-out feed visit or watch check makes no session lookup. The server uses Supabase Auth to verify the session. Middleware refreshes an expired one before a page renders, because pages cannot save the new cookies. It stops retrying after about 5 seconds; if Supabase could not be reached, the cookie is kept and the page offers a retry instead of a sign-in. Account deletion still uses `getUser()` for its authorization check.
 
 ### If sign-in fails
 

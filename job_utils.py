@@ -62,7 +62,8 @@ def job_identity(job):
     host = p.hostname or ''
     parts = [s for s in p.path.split('/') if s]
     query = dict(parse_qsl(p.query))
-    if query.get('gh_jid'):
+    # A decoded %00 can't be stored; such a link is identified by its URL below.
+    if query.get('gh_jid') and not _CONTROL_CHARS.search(query['gh_jid']):
         return 'greenhouse:' + query['gh_jid']
     if host == 'greenhouse.io' or host.endswith('.greenhouse.io'):
         if 'jobs' in parts and parts.index('jobs') + 1 < len(parts):
