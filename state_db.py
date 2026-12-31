@@ -1,6 +1,7 @@
 """Read and write private pipeline value documents in the existing state store."""
 import json
 import os
+import sys
 from collections.abc import Callable
 from typing import TypedDict, cast
 
@@ -10,7 +11,13 @@ from psycopg.types.json import Jsonb
 from compressed_json import compress_json, decompress_json
 
 MAX_SHORTLINK_BYTES = 16 * 1024 * 1024
+MAX_HEALTH_SOURCE_BYTES = 1024 * 1024
 WORKDAY_PROCESSED = "workday_processed"
+_COMPRESSED_HEALTH_SOURCES = "sources_zlib"
+_HEALTH_NUMBER_FIELDS = frozenset({
+    "failing_since", "last_attempt", "retry_at", "laptop_unavailable_since",
+    "unavailable_since", "empty_since", "raw_scan_at", "empty_grace_hours",
+})
 _SHORTLINK_PARTS = "vansh_shortlinks_by_key"
 _RETRY_KEY = ":retry_at"
 _IMPORT_KEY = ":legacy_changed"
@@ -33,31 +40,75 @@ def _connect():
     return psycopg.connect(url, prepare_threshold=None, connect_timeout=20)
 
 
+def _decode_health_sources(envelope):
+    payload = envelope.get("zlib_b64") if isinstance(envelope, dict) else None
+    # Allow room for base64 and zlib framing before allocating decoded bytes.
+    if (not isinstance(payload, str) or len(payload) > 2 * MAX_HEALTH_SOURCE_BYTES
+            or envelope.keys() != {"zlib_b64"}):
+        raise ValueError("Invalid or oversized source health envelope")
+    sources = decompress_json(envelope, MAX_HEALTH_SOURCE_BYTES)
+    if not isinstance(sources, dict):
+        raise ValueError("Invalid source health map")
+    return sources
+
+
+def _valid_health_source(record):
+    if not isinstance(record, dict):
+        return False
+    limit = sys.float_info.max
+    # Range comparison also rejects oversized integers without converting them to floats.
+    for key in _HEALTH_NUMBER_FIELDS & record.keys():
+        number = record[key]
+        if type(number) not in (int, float) or not -limit <= number <= limit:
+            return False
+    return True
+
+
 def load_health():
-    """Fetch the single health value document, or an empty initial state."""
+    """Fetch the health document and discard malformed source records."""
     with _connect() as conn:
         row = conn.execute(
             "select value from public.state_docs where name = 'health.json' and kind = 'value'"
         ).fetchone()
-    return row[0] if row else {}
+    if not row or not isinstance(row[0], dict):
+        return {}
+    value = dict(row[0])
+    sources = value.pop("sources", None)
+    if _COMPRESSED_HEALTH_SOURCES in value:
+        try:
+            sources = _decode_health_sources(value.pop(_COMPRESSED_HEALTH_SOURCES))
+        except ValueError as exc:
+            print(f"Source health cache ignored: {exc}", file=sys.stderr)
+    if isinstance(sources, dict):
+        valid = {key: record for key, record in sources.items() if _valid_health_source(record)}
+        if valid or not sources:
+            value["sources"] = valid
+    return value
 
 
 def save_health(value, *, confirm: Callable[[], bool] | None = None) -> bool:
     """Replace the single health value document in one transaction."""
+    document = value
+    if "sources" in value:
+        raw = json.dumps(value["sources"], separators=(",", ":")).encode("ascii")
+        if len(raw) <= MAX_HEALTH_SOURCE_BYTES:
+            document = dict(value)
+            del document["sources"]
+            document[_COMPRESSED_HEALTH_SOURCES] = compress_json(raw)
     with _connect() as conn:
-        def store(document):
+        def store(stored):
             conn.execute(
                 """insert into public.state_docs (name, kind, value)
                    values ('health.json', 'value', %s)
                    on conflict (name) do update set kind = 'value', value = excluded.value,
                        updated_at = now()""",
-                (Jsonb(document),),
+                (Jsonb(stored),),
             )
 
-        store(value)
+        store(document)
         if confirm is not None and not confirm():
             # Keep health for alerts, but commit the marker only after delivery succeeds.
-            store({key: item for key, item in value.items() if key != WORKDAY_PROCESSED})
+            store({key: item for key, item in document.items() if key != WORKDAY_PROCESSED})
             return False
     return True
 
