@@ -55,7 +55,7 @@ class TitleExcludeTests(unittest.TestCase):
             for i in range(100))
         with patch.object(watcher, 'get_text', return_value=rows):
             found = watcher.fetch_jobright({'title_exclude': ['retail'], 'jobright': {'repos': ['test']}})
-        self.assertEqual(len(found.present_ids), 100)
+        self.assertEqual(len(found.present_ids or ()), 100)
         self.assertEqual(found.title_excluded_ids, found.present_ids)
 
     def test_discovery_filters_boards_and_feeds_but_preserves_raw_board(self):

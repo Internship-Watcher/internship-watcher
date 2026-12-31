@@ -10,6 +10,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
 
 import requests
+from requests.structures import CaseInsensitiveDict
 
 import net_safety
 from job_utils import canonical_url
@@ -82,7 +83,7 @@ def resolve_jobs(jobs, cache):
         response = fetch(url, headers=HEADERS, timeout=TIMEOUT,
                          allow_redirects=False, stream=True)
         try:
-            return response.status_code, requests.structures.CaseInsensitiveDict(response.headers)
+            return response.status_code, CaseInsensitiveDict(response.headers)
         finally:
             response.close()
 

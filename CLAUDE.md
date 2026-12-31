@@ -2,46 +2,42 @@
 
 ## What this is
 
-This repository runs a website data pipeline. `pipeline.py` uses `watcher.discover()` to read configured company boards and feeds, then syncs jobs and source health to Supabase. The GitHub `*/10` schedule is best effort and must not be documented as a ten-minute guarantee. The Discord bot lives in the separate legacy repository `avyukthNarra/internship-watcher-discord`.
+This repository runs a website and its data pipeline. `README.md` explains how it works and lists the other guides; this file holds the facts and rules a coding session needs. `pipeline.py` uses `watcher.discover()` to read configured company boards and feeds, then syncs jobs and source health to Supabase. The GitHub `*/10` schedule is best effort and must not be documented as a ten-minute guarantee. The Discord bot lives in the separate legacy repository `avyukthNarra/internship-watcher-discord`.
 
-The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` and the legacy Discord bot's `watch.yml` (`internship-watcher-discord`) every 10 minutes, and alerts on failed or stale runs for each. GitHub's `schedule:` trigger is only a best-effort fallback. Targets are configurable with `TARGETS`; check what is deployed before assuming the Worker is live.
+The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` and the legacy Discord bot's `watch.yml` (`internship-watcher-discord`) every 10 minutes, and `postings.yml` every 12 hours. It alerts on failed or stale runs for each. GitHub's `schedule:` trigger is only a best-effort fallback. Targets are configurable with `TARGETS`; check what is deployed before assuming the Worker is live.
 
 ## Architecture facts
 
 - `pipeline.py` is the scheduled entrypoint. `watcher.discover()` fetches configured Greenhouse, Lever, Ashby, SmartRecruiters, and Workday boards and the enabled aggregate feeds; `db.py` syncs jobs and defaults to Supabase.
 - `job_feeds.py` defines shared board endpoints and feed validation used by discovery and the verifier. `project_config.py` owns configuration validation and shared defaults. `source_health.py` builds health reports without I/O; `pipeline.py` stores a compact summary in Supabase.
 - Wayve uses Ashby (`wayve`). Postman moved to Workday and is covered through the aggregate feeds, including an explicit SimplifyJobs company keyword; do not restore its dead Greenhouse entry or claim direct Workday coverage.
-- Filtering applies to all sources. Top-level `terms` is the season filter for every source; `simplify.terms` is only a backward-compatible fallback when top-level `terms` is absent. Unknown season terms are retained by default and can be controlled with `keep_unknown_terms`; profile terms can be configured independently.
-- `job_utils.py` canonicalizes URLs while preserving meaningful query parameters. Exact job identities persist. Cross-source fuzzy fingerprints expire after `dedup_days` (default 30). Legacy `norm:` entries in state are ignored for matching, not removed.
+- Filtering applies to all sources. Top-level `terms` is the season filter for every source; `simplify.terms` is only a backward-compatible fallback when top-level `terms` is absent. Unknown season terms are retained by default and can be controlled with `keep_unknown_terms`.
+- `job_utils.py` canonicalizes URLs while preserving meaningful query parameters. Exact job identities persist. The database feed view matches cross-source copies within 30 days, so `dedup_days` must stay 30.
 - `health.json` in `state_docs` records the last completed scan, source counts, and per-source ok/error status. The pipeline exits nonzero for a broad source outage or database error.
-- The legacy Discord bot retains its own delivery, message, and Notion state in its separate repository. Those files are not part of this pipeline.
-- GitHub runners are blocked by Workday's Cloudflare (HTTP 429), so the laptop is the only Workday fetch path: `workday_fetch.py --db` writes `public.workday_results` in Supabase through the restricted `workday_laptop` role, and `pipeline.py` reads it when `config.json` sets `"workday_source": "laptop"`. Never commit that role's password. `--out` (local file) and `--dry-run` remain available for debugging; the git results repo / `--push` handoff and `WORKDAY_RESULTS` override are removed.
-- Capped Workday boards close only on laptop detail confirmation (Workday JSON 403/S22 or 404/S21); unknown/blocked checks never close. The restricted laptop role reads open IDs from `public.workday_check_candidates` (migration `20261214000400`) and probes at most 50 per run, rotating via ignored local `laptop/.workday_checks.json`. A board counts as capped when its search returns nothing, its reported total exceeds the jobs read, or it uses `workday_facets` or `workday_searches`. Uncapped boards close after 24 hours of confirmed absence, like other company boards. Update the pipeline reader before the laptop; the laptop rollout steps are in `laptop/README.md`.
+- GitHub runners are blocked by Workday's Cloudflare (HTTP 429), so the laptop is the only Workday fetch path: `workday_fetch.py --db` writes `public.workday_results` in Supabase through the restricted `workday_laptop` role, and `pipeline.py` reads it when `config.json` sets `"workday_source": "laptop"`. Never commit that role's password. `--out` (local file) and `--dry-run` are for debugging.
+- Capped Workday boards close only on laptop detail confirmation (Workday JSON 403/`S22`, or 404 with `S21` or `HTTP_404`); unknown/blocked checks never close. The restricted laptop role reads open IDs from `public.workday_check_candidates` (migration `20261214000400`) and probes at most 50 per run, rotating via ignored local `laptop/.workday_checks.json`; jobs found removed are checked again, in at most half of a run's slots, until the pipeline closes them (Jobright checks work the same way). A board counts as capped when its search returns nothing, its reported total exceeds the jobs read, or it uses `workday_facets` or `workday_searches`. Uncapped boards close after 24 hours of confirmed absence, like other company boards; an entirely empty board waits 96 hours. Update the pipeline reader before the laptop; the laptop rollout steps are in `laptop/README.md`.
+- The laptop also checks up to 40 missing Jobright listings per run (`MAX_JOBRIGHT_CHECKS`). The pipeline rejects a result with more, so raise the limit in the pipeline before the laptop, and lower it on the laptop first.
+- Run Workday tests and measurements from a development machine, never the production laptop. If Workday blocks that machine, stop and ask the owner before trying again.
 - A Workday board belongs in config only if its site has relevant internships missing from the feeds; re-measure before adding one.
 - The laptop stops starting optional Workday and Jobright detail probes 14 minutes into collection to leave time to publish the results. Unprobed IDs remain eligible for later runs.
 - Company entries may set `"top": false`: the board is read for coverage, keeps only titles matching an `alert_channels` role keyword, and is excluded from the default top-company list.
-- Config defaults include explicit `terms`, `keep_unknown_terms`, `dedup_days` 30, `max_discord_per_run` 50, `follow_up_days` 14, and an empty `profiles` object. Personal `profiles` are keyed by Discord user ID and may specify roles, companies, locations, terms, unknown-term handling, webhook environment variable, and follow-up interval. Profiles affect notification routing. Legacy follow-up settings are inert.
-- `PERSONAL_WEBHOOKS_JSON` is a GitHub secret containing a JSON mapping from `DISCORD_WEBHOOK_*` variable names to URLs. The workflow imports it into the environment before running the watcher; `profile.webhook_env` must use that prefix. Keep examples redacted and do not add workflow changes for ordinary profile configuration.
-- A webhook timeout can represent an accepted Discord request, so duplicate Discord posts remain possible. Do not claim exactly-once delivery.
 
 ## Branches and planning docs
 
-- `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` check).
-- Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
-- Planning and research docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked; don't force-add them, and don't link to them from tracked docs.
+The branch rules are in `README.md` under Branches. The ones that matter most here: feature branches merge into the developer's own branch (`sai-dev` or `avy-dev`), never straight into `dev` or `main`; never force-add or link to a `*_docs/` folder.
 
 ## Deployment facts
 
 - This repository is `github.com/Internship-Watcher/internship-watcher` (public; moved on 2026-12-14 from `avyukthNarra/-internship-watcher`, which now redirects for web and git but not for workflow dispatches). Its `.github/workflows/pipeline.yml` runs `pipeline.py` every 10 minutes on a best-effort schedule and writes to Supabase project `mkphndqkihjanumsyrli`.
-- The Discord bot runs from `github.com/avyukthNarra/internship-watcher-discord`, the legacy bot repository.
 - `DATABASE_URL` is a secret in this repository's GitHub `production` environment. Do not print or commit its value.
 
 ## Working rules
 
 - Verify every new ATS board slug with `verify_boards.py` before adding it. Wrong slugs can 404 silently.
 - The verifier checks `config.json` by default; `--company NAME` selects an existing company and `--candidate ATS BOARD` checks a new slug without editing configuration. It exits nonzero on an HTTP or schema failure.
-- The legacy Discord bot's state files belong to its separate repository. This pipeline does not load or write those files; never commit runtime state files here.
+- Never commit runtime state files here. The old Discord bot keeps its own state in its own repository.
 - Pipeline job data and its compact health summary live in Supabase. Do not add private state files or artifacts to the pipeline workflow.
 - Do not add a new feed merely because it sounds useful; inspect whether it duplicates SimplifyJobs, vanshb03, or Jobright. vanshb03 was added after measuring that most of its recent postings were not in SimplifyJobs; its links are `go.vansh.nyc` shortlinks. The pipeline resolves them with a bounded, paced resolver, caches targets in private `state_docs`, and backfills the public 45-day window so canonical URL identity can dedupe them. Unresolved links retain the conservative fuzzy view fallback.
+- When behavior changes, update the matching guide in the same PR: `README.md`, `site/`, `laptop/` or `internship-pinger/`. Say each thing in one place and link to it.
 - Record user-visible changes (new sources, config keys, behavior changes, fixes) in `CHANGELOG.md` under Unreleased; follow semver as described there. Do not tag or bump a version without the owner.
-- Run `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`. Keep setup and secret documentation useful for both GitHub Actions and local dry runs.
+- Run `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`.

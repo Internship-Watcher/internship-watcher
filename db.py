@@ -1,7 +1,9 @@
 """Database writes for discovered jobs and the repository default company list."""
+from collections.abc import Set
 from contextlib import nullcontext
 import os
 from datetime import datetime, timezone
+from typing import Any
 
 import psycopg
 from psycopg import sql
@@ -20,7 +22,7 @@ def connect():
     return psycopg.connect(url, prepare_threshold=None, connect_timeout=20)
 
 
-def _timestamp(value):
+def _timestamp(value) -> Any:
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value, tz=timezone.utc)
     return value
@@ -426,18 +428,18 @@ _KEEP_LIVE_TIMERS_SQL = """
 
 def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
                             jobright_missing_grace_days=DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS,
-                            title_excluded_ids=None, *, jobright_live_ids=frozenset(),
+                            title_excluded_ids=None, *, jobright_live_ids: Set[str] = frozenset(),
                             jobright_checked_at=None, conn=None, eligible_ids=None, live_eligible_ids=None):
     """Close removals and confirmed absences. The caller owns a supplied connection."""
     sources = FEEDS_SUPPORTING_CLOSURE.intersection(feed_seen_ids)
     checked_at = _timestamp(jobright_checked_at)
+    live_stamp = checked_at.timestamp() if checked_at is not None else 0  # only used for live IDs
     if jobright_live_ids and checked_at is not None:
         sources = sources | {"jobright"}
     if not sources:
         return
     now = _timestamp(now)
     stamp = now.timestamp()
-    live_stamp = None if checked_at is None else checked_at.timestamp()
     with (connect() if conn is None else nullcontext(conn)) as conn:
         for source in sorted(sources):
             present = feed_seen_ids.get(source, set())
@@ -450,10 +452,12 @@ def close_missing_feed_jobs(feed_seen_ids, now, feed_inactive_ids=None,
             key = f"missing-feed:{source}"
             conn.execute("""insert into public.state_docs (name, kind, value)
                             values (%s, 'value', '{}') on conflict do nothing""", (key,))
-            current, = conn.execute(
+            row = conn.execute(
                 """select coalesce(value->>'checked_at', '0')::double precision < %s
                    from public.state_docs where name = %s for update""", (stamp, key),
             ).fetchone()
+            assert row is not None  # inserted just above
+            current, = row
             if live:
                 refresh = live if live_eligible_ids is None else live & live_eligible_ids
                 _refresh_live_jobs(conn, source, refresh, checked_at)
@@ -496,6 +500,13 @@ OPEN_JOBS_BY_SOURCE_SQL = """select coalesce(jsonb_object_agg(source, n), '{}'::
                                   group by source) as counts"""
 
 
+def _open_jobs_by_source(value):
+    counts = source_job_counts(value)
+    if counts is None:
+        raise ValueError("Invalid job counts")  # reported as unknown, never as zero
+    return dict.fromkeys(JOB_SOURCE_GROUPS, 0) | counts
+
+
 def read_data_summary(now):
     """Read job-data numbers for the alert Worker. Failed reads are unknown.
 
@@ -505,7 +516,7 @@ def read_data_summary(now):
     - open_jobs_by_source: the same visible feed groups, counted by source.
     Never raises: these checks must not fail a pipeline run.
     """
-    summary = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
+    summary: dict[str, Any] = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None}
     reads = {
         "open_jobs": ("""select count(*) from public.feed_jobs
                          where last_seen >= %s - make_interval(days => %s)""",
@@ -514,7 +525,7 @@ def read_data_summary(now):
         "postings_snapshot_at": ("select generated_ms from public.posting_snapshot where id",
                                  None, lambda v: v / 1000),
         "open_jobs_by_source": (OPEN_JOBS_BY_SOURCE_SQL, (_timestamp(now), SITE_WINDOW_DAYS),
-                                lambda v: dict.fromkeys(JOB_SOURCE_GROUPS, 0) | source_job_counts(v)),
+                                _open_jobs_by_source),
     }
     try:
         conn = connect()

@@ -12,7 +12,7 @@ import watcher
 import workday_fetch
 from job_feeds import board_url
 from source_health import (LAPTOP_RESULTS_ALERT_AFTER, build_health,
-                           health_exit_code, health_summary)
+                           health_exit_code)
 from workday_results import (MAX_RESULTS_BYTES, check_fresh, read_results_db,
                              validate_results, write_results_db)
 
@@ -21,7 +21,7 @@ COMPANY = {'name': 'NVIDIA', 'ats': 'workday', 'tenant': 'nvidia', 'site': 'NVID
 CFG = {'companies': [COMPANY], 'simplify': {'enabled': False}, 'jobright': {'enabled': False}, 'vanshb03': {'enabled': False}}
 
 
-def sample(now=None):
+def sample(now=None) -> dict:
     return {'schema': 1, 'fetched_at': (now or datetime.now(timezone.utc)).isoformat(), 'boards': {
         BOARD: {'ok': True, 'error': None, 'jobs': [{'id': f'workday:{BOARD}:/job/A/B', 'title': 'Intern', 'location': '',
           'url': 'https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/A/B', 'posted_date': None}]}}}
@@ -94,11 +94,10 @@ class HandoffTests(unittest.TestCase):
             watcher.discover({**CFG, 'companies': [COMPANY, other]})
         self.assertEqual(post.call_count, 1)
         self.assertGreater(watcher.SOURCE_HEALTH[board_url('workday', BOARD)]['retry_at'], watcher.time.time() + 7000)
-        health = build_health(watcher.SOURCE_HEALTH, {}, now=watcher.time.time()+20000, matching_jobs=0, new_jobs=0, pending_deliveries=0, sync_error=None)
+        health = build_health(watcher.SOURCE_HEALTH, {}, now=watcher.time.time()+20000, matching_jobs=0, new_jobs=0)
         self.assertEqual(health['stale_failed_sources'], 0)
         self.assertEqual(health['skipped_sources'], 2)
         self.assertEqual(health_exit_code(health), 0)
-        self.assertIn('skipped', health_summary(health))
 
     def test_throttle(self):
         response = Mock(status_code=200, headers={}, json=lambda: {'total': 0, 'jobPostings': []})
@@ -117,7 +116,8 @@ class HandoffTests(unittest.TestCase):
         with patch.object(watcher, 'WORKDAY_RESULTS_LOADER', loader), patch.object(watcher.requests, 'post') as post:
             current['data'] = sample()
             self.assertEqual(len(watcher.discover(CFG)), 1)
-            for data in (sample(datetime.now(timezone.utc)-timedelta(hours=3)), {'schema': 1}, sample()):
+            cases: tuple[dict, ...] = (sample(datetime.now(timezone.utc)-timedelta(hours=3)), {'schema': 1}, sample())
+            for data in cases:
                 if 'boards' in data and data['fetched_at'] > (datetime.now(timezone.utc)-timedelta(hours=1)).isoformat():
                     data['boards'][BOARD]['jobs'][0]['url'] = 'https://nvidia.wd5.myworkdayjobs.com.evil.test/job/A'
                 current['data'] = data
@@ -376,12 +376,11 @@ class LaptopDatabaseSourceTests(unittest.TestCase):
         watcher.discover(self.cfg)
         health = build_health(
             watcher.SOURCE_HEALTH, {}, now=now, matching_jobs=0, new_jobs=0,
-            pending_deliveries=0, sync_error=None,
         )
         self.assertEqual(health["failed_sources"], 1)
         self.assertEqual(health["stale_failed_sources"], 1)
         self.assertEqual(health_exit_code(health), 0)
-        self.assertIn("workday:laptop-results", health_summary(health))
+        self.assertFalse(health["sources"][url]["ok"])
 
     def test_stale_results_start_alert_clock_after_freshness_window(self):
         from workday_results import StaleResultsError, check_fresh

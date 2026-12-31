@@ -1,18 +1,23 @@
 // Title-based guesses for fields the pipeline does not store yet (degree level, category),
 // plus the small date helpers the feed uses. No imports, so `node --test` can load it directly.
 
-export type Level = "bs" | "grad";
+/** "new" is the New grad tab. No title is put there yet: the pipeline only collects internships. */
+export type Level = "bs" | "new" | "grad";
 
 export const CATEGORIES = ["SWE", "ML / AI", "Data", "Quant", "Hardware", "Embedded", "Security", "PM", "IT"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-const GRAD_TITLE = /\b(ph\.?d|doctoral|master'?s|m\.?s\.?|mba|graduate (student|intern))\b/i;
-// The same rule for PostgREST `imatch` (Postgres ARE). [[:<:]] and [[:>:]] are word boundaries;
-// [.] avoids backslashes, which would need escaping in query strings.
-export const GRAD_TITLE_SQL = "[[:<:]](ph[.]?d|doctoral|master'?s|m[.]?s|mba|graduate (student|intern))[[:>:]]";
+// "Graduate" alone means a graduate student, except in "new graduate" and similar.
+const GRAD_TITLE = /\b(ph\.?d|doctoral|master['’]?s|m\.?s\.?|mba)\b|(?<!\b(?:new|recent|college|university|under)[\s-]+)\bgraduate\b/i;
+const UNDERGRAD_TITLE = /\b(b\.?s|bachelor['’]?s?|under-?graduates?|undergrads?)\b/i;
 
-export function inferLevel(title: string): Level {
+export function inferLevel(title: string): "bs" | "grad" {
   return GRAD_TITLE.test(title) ? "grad" : "bs";
+}
+
+/** True for titles such as "Research Intern (BS/MS)", which belong under both degree levels. */
+export function isBothLevels(title: string) {
+  return GRAD_TITLE.test(title) && UNDERGRAD_TITLE.test(title);
 }
 
 // `sql` is matched case-insensitively (imatch); `sqlExact` case-sensitively (match), for "IT".
@@ -67,7 +72,7 @@ export function ageLabel(firstSeen: string | number, now: number) {
   return `${Math.floor(elapsed / DAY)}d`;
 }
 
-export const TIME_GROUPS = ["Last hour", "Earlier today", "Yesterday", "This week", "Older"] as const;
+const TIME_GROUPS = ["Last hour", "Earlier today", "Yesterday", "This week", "Older"] as const;
 export type TimeGroup = (typeof TIME_GROUPS)[number];
 
 function dayNumber(time: number, timeZone: string) {

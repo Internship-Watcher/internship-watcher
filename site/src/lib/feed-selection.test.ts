@@ -290,3 +290,47 @@ test("search watch sees one hit per role and ignores a repeat of a role older th
   }));
   assert.deepEqual(pageWatchHits(hits, lastVisit, null).hits.map(hit => hit.title.replace(/!$/, "")), ["Data Intern"]);
 });
+
+test("the location filter reads state names and abbreviations alike", () => {
+  const jobs = [job({ id: "tx", location: "Austin, TX" }), job({ id: "texas", title: "Data Intern", location: "Dallas, Texas" }), job({ id: "il", title: "ML Intern", location: "Chicago, IL" })];
+  const ids = (loc: string) => selectFeed(jobs, filters({ loc }), ctx()).jobs.map(({ id }) => id).sort();
+  assert.deepEqual(ids("Texas"), ["texas", "tx"]);
+  assert.deepEqual(ids("tx"), ["texas", "tx"]);
+  assert.deepEqual(ids("ca"), []);
+  assert.deepEqual(ids("chic"), ["il"]);
+});
+
+test("a term filter keeps roles with no listed term unless asked not to", () => {
+  const jobs = [job({ id: "summer" }), job({ id: "fall", title: "Data Intern", terms: ["Fall 2027"] }),
+    job({ id: "none", title: "ML Intern", terms: [] }), job({ id: "na", title: "QA Intern", terms: ["N/A"] })];
+  const ids = (patch: Partial<FeedFilters>) => selectFeed(jobs, filters(patch), ctx()).jobs.map(({ id }) => id).sort();
+  assert.deepEqual(ids({ term: "Summer 2027" }), ["na", "none", "summer"]);
+  assert.deepEqual(ids({ term: "Summer 2027", listedTerm: true }), ["summer"]);
+  assert.deepEqual(ids({ q: "summer 2027" }), ["summer"], "a typed season stays exact");
+});
+
+test("a role open to both degree levels shows and counts under both", () => {
+  const jobs = [job({ id: "both", title: "Quant Research Intern (BS/MS)" }), job({ id: "ms", title: "Graduate Data Intern" })];
+  const bs = selectFeed(jobs, filters(), ctx()), grad = selectFeed(jobs, filters({ level: "grad" }), ctx());
+  assert.deepEqual(bs.jobs.map(({ id }) => id), ["both"]);
+  assert.deepEqual(grad.jobs.map(({ id }) => id).sort(), ["both", "ms"]);
+  for (const { counts } of [bs, grad]) assert.deepEqual([counts.bs, counts.grad], [1, 2]);
+});
+
+test("the New grad tab stays empty while the other tabs keep their counts", () => {
+  const jobs = [job({ id: "bs" }), job({ id: "ms", title: "Graduate Data Intern" }), job({ id: "both", title: "Quant Research Intern (BS/MS)" })];
+  const result = selectFeed(jobs, filters({ level: "new" }), ctx());
+  assert.deepEqual(result.jobs, []);
+  assert.deepEqual([result.counts.bs, result.counts.grad], [2, 2]);
+  assert.equal(result.digest.total, 0);
+});
+
+test("copies of a role spelled with different apostrophes agree on their level", () => {
+  const jobs = [job({ id: "new", title: "Research Intern (Bachelor's/Master's)" }),
+    job({ id: "old", title: "Research Intern (Bachelor\u2019s/Master\u2019s)", first_seen: "2026-12-01T00:00:00Z" })];
+  for (const level of ["bs", "grad", "new"] as const) {
+    const { counts, jobs: shown } = selectFeed(jobs, filters({ level }), ctx());
+    assert.deepEqual([counts.bs, counts.grad], [1, 1], level);
+    assert.equal(shown.length, level === "new" ? 0 : 1, level);
+  }
+});

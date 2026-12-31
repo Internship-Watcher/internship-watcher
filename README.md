@@ -1,200 +1,163 @@
-# Internship Job Pipeline
+# Internship Watcher
 
-This repository runs `pipeline.py` from GitHub Actions every 10 minutes on a best-effort schedule; GitHub may delay scheduled runs. The pipeline discovers matching jobs and writes them to Supabase project `mkphndqkihjanumsyrli`. Its `DATABASE_URL` is stored as a secret in the GitHub `production` environment.
+This repository finds internship postings and shows them on a website.
 
-The Discord bot lives in the separate legacy repository, [`avyukthNarra/internship-watcher-discord`](https://github.com/avyukthNarra/internship-watcher-discord). This repository's pipeline does not send Discord or email notifications.
+- **Pipeline:** `pipeline.py` runs in GitHub Actions, reads company job boards and public internship lists, and writes matching jobs to Supabase (project `mkphndqkihjanumsyrli`).
+- **Website:** a Next.js app in `site/` that reads those jobs.
+- **Laptop job:** GitHub's servers are blocked by Workday, so a Windows laptop reads the Workday boards and saves the results in Supabase.
+- **Alert Worker:** a Cloudflare Worker that starts the pipeline and posts to Discord when something breaks.
 
-## Pipeline architecture
+The pipeline is started every 10 minutes on a best-effort basis; runs can be late.
+
+The Discord bot lives in a separate repository, [`avyukthNarra/internship-watcher-discord`](https://github.com/avyukthNarra/internship-watcher-discord). Nothing here sends job alerts to Discord or email.
+
+## Where to find what
+
+| Guide | Covers |
+| --- | --- |
+| This file | How the pipeline works, `config.json`, local runs, checks and branches |
+| [`site/README.md`](site/README.md) | Website setup, sign-in, hosting, pay and sponsorship filters, analytics |
+| [`laptop/README.md`](laptop/README.md) | The Windows laptop that reads Workday |
+| [`internship-pinger/README.md`](internship-pinger/README.md) | The alert Worker: what it watches, when it alerts, how to deploy it |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, with rollout steps |
+| [`CLAUDE.md`](CLAUDE.md) | Rules for AI coding sessions in this repository |
+
+## How the pipeline works
 
 Each run:
 
-1. Loads `config.json` and calls `watcher.discover()` to fetch and filter configured ATS boards and aggregate feeds.
-2. Synchronizes `companies[].name` and `simplify.company_keywords` to `default_top_companies`.
-3. Upserts discovered postings into Supabase `jobs`, preserving `first_seen` and identifying newly inserted IDs.
-4. Closes jobs missing from direct boards that were fetched successfully and saves a compact source-health summary.
+1. Loads `config.json` and calls `watcher.discover()` to read and filter the company boards and lists.
+2. Turns `go.vansh.nyc` short links into the real posting links.
+3. Saves the jobs, keeping the time each one was first seen, and closes the ones that are gone.
+4. Saves a source-health summary and sends it to the alert Worker.
 
-The Python modules have separate responsibilities:
-
-| Module | Responsibility |
+| File | Job |
 | --- | --- |
-| `pipeline.py` | Run discovery, database synchronization, and health reporting |
-| `db.py` | Upsert jobs, close missing jobs, and sync default top companies |
-| `state_db.py` | Store the compact pipeline health summary |
-| `watcher.py` | Reusable board/feed discovery and filters; legacy notification code remains for compatibility |
-| `job_feeds.py` | Shared board endpoints and feed validation |
-| `project_config.py` | Validate configuration and resolve defaults |
-| `source_health.py` | Calculate scan health and choose the run's exit status |
-| `job_utils.py` | Job identities, preferences, and atomic JSON storage |
+| `pipeline.py` | Runs the steps above |
+| `watcher.py` | Reads boards and lists, and applies the filters |
+| `job_feeds.py` | Board addresses and response checks |
+| `job_utils.py` | Job identity, field cleaning and season matching |
+| `shortlinks.py`, `net_safety.py` | Short links, and the check that a link points to a public address |
+| `db.py`, `state_db.py` | Jobs, closings and saved state in Supabase |
+| `source_health.py` | Source health and the run's exit status |
+| `project_config.py` | Checks `config.json` |
+| `workday_fetch.py`, `workday_results.py` | The laptop's Workday scan, and the checks on its results |
+| `publish_postings.py` | Publishes the website's pay and sponsorship data (`postings.yml`, twice a day) |
+| `verify_boards.py`, `discover_boards.py` | Check boards, and find new ones |
 
-**Download limit:** Supabase's free plan allows 5 GB of downloads a month, and the pipeline runs about 4,300 times a month. Data sent to the database doesn't count; data read from it does. So a pipeline step must not read a whole table or a large document every run: compare in the database and return only the rows or counts needed.
+### When a job closes
 
-The workflow is `.github/workflows/pipeline.yml`. To run it manually, use the Actions tab's workflow dispatch button. For a local run, install dependencies and set `DATABASE_URL` to a development database before running `python pipeline.py`.
+| Source | Closes when |
+| --- | --- |
+| Company board, read in full | Missing for 24 hours. If the whole board comes back empty, 96 hours |
+| Workday board, not read in full | The laptop opens the posting and Workday says it is gone |
+| SimplifyJobs, vanshb03 | The list marks it inactive, or it is missing for 24 hours |
+| Jobright | Missing for 30 days (`jobright.missing_grace_days`), or for 24 hours if the laptop confirms the page was taken down |
 
-The sections below about Discord, delivery queues, and private JSON state describe the legacy bot's behavior. The active bot and its state live in the legacy repository.
+A failed or incomplete read never closes jobs. That includes a SimplifyJobs or vanshb03 list that suddenly loses more than half of its open jobs, and a Jobright repository with fewer than 100 readable rows. A Jobright job the laptop finds still live stays open.
+
+### Short links
+
+vanshb03 posts `go.vansh.nyc` links. The pipeline looks up where each one goes, so the same job from two sources becomes one row. It never opens the employer's page itself.
+
+- **Limits:** 40 requests per run, half a second apart, within 60 seconds. New jobs go first, then older ones the website still shows.
+- **Failures:** retried after 24 hours. A 429 pauses all lookups for 1 to 24 hours.
+- **Storage:** found links are kept for good, compressed, in `state_docs` under `vansh_shortlinks`. If an existing short link is ever pointed somewhere else, its entry has to be removed by hand.
+- **Unresolved links:** the job keeps its short link, and duplicates are matched by company, title, location and season instead.
+
+### Download limit
+
+Supabase's free plan allows 5 GB of downloads a month, and the pipeline runs about 4,300 times a month. Data sent to the database doesn't count; data read from it does. So a pipeline step must not read a whole table or a large document every run: compare in the database and return only the rows or counts needed.
 
 ## Setup
-
-Install dependencies with:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### Discord webhooks
+`DATABASE_URL` is a secret in the GitHub `production` environment. For a local run, point it at a development database, **never production**:
 
-Create one or two Discord webhooks and provide their URLs as repository secrets or local environment variables:
+```bash
+python pipeline.py
+```
 
-| Variable | Use |
-| --- | --- |
-| `DISCORD_WEBHOOK_URL` | General notifications |
-| `DISCORD_WEBHOOK_URL_TOP` | Optional top-company notifications |
-| `DISCORD_WEBHOOK_PRODUCT` | Product channel |
-
-For personal profile webhooks, set the `PERSONAL_WEBHOOKS_JSON` GitHub secret to a JSON object mapping `DISCORD_WEBHOOK_*` environment-variable names to webhook URLs. For example, use a placeholder value such as `{"DISCORD_WEBHOOK_URL_EXAMPLE":"https://discord.com/api/webhooks/REDACTED"}`; never commit a real token. The workflow imports these mappings before running the watcher. A profile's `webhook_env` must start with `DISCORD_WEBHOOK_`. This secret is already exposed by the workflow; adding or changing profiles only requires configuration and the matching secret mapping.
-
-### Email
-
-Email is optional. Set `SMTP_USER`, `SMTP_PASS`, and optionally `ALERT_EMAIL`; `SMTP_HOST` and `SMTP_PORT` can be configured in `config.json` or the environment.
-
-### Dry runs and credentials
-
-With no delivery credentials, or with `python watcher.py --dry-run`, the watcher fetches and previews matching boards and feeds but does not write state or call Discord or email. Fetching public boards is the only external activity in this mode. A normal run requires at least one configured delivery destination.
+To run the live pipeline by hand, open **Actions → Supabase Job Pipeline → Run workflow** on `main`.
 
 ## Configuration
 
-`config.json` contains the `companies` entries plus explicit defaults for `terms`, `keep_unknown_terms`, `dedup_days` (30), `max_discord_per_run` (50), `follow_up_days` (14, retained for compatibility only), and `profiles` (an empty object unless configured). It also contains the SimplifyJobs and Jobright feed settings. Add a board only after verifying its slug with `verify_boards.py`; unsupported or stale slugs can return 404. The configured `exclude_locations` list uses word-boundary matching and keeps locations that clearly contain a US state or USA. Empty or unknown locations are retained.
+Everything is in `config.json`, and the pipeline checks it before each scan.
 
-Workday boards can set `max_pages` from 1 to 20 on direct and laptop fetches. Set `workday_facets` to filter by facet ID and value IDs, or set `workday_searches` to up to five searches with search text and optional facets per search; do not set both options on one board. The collector combines search results by job path and applies the page cap to each search.
+### Filters
 
-New or changed company boards are seeded silently on their first successful fetch: their current postings are recorded without Discord or email delivery, and later postings can alert normally. A failed fetch is retried; dry runs do not save the seed. Existing boards retain their alert behavior, and aggregate feeds are unchanged.
+Filters apply to every source.
 
-To find boards you don't track yet, `discover_boards.py` tries likely Greenhouse, Lever, and Ashby slugs for a list of company names (`--names file.txt`) or for the open Y Combinator list of companies that are hiring (`--yc --min-team 10`). It prints boards with matching internship postings for you to review and never edits `config.json`; verify each pick with `verify_boards.py --candidate ATS BOARD` before adding it. A board listed under `[NAME DIFFERS - check]` may belong to a different company with a similar name.
+- **`include_keywords`, `exclude_keywords`:** whole words in the title.
+- **`title_exclude`:** case-insensitive regular expressions. The current patterns spare titles with a technical word, but an unclear title can still be missed. Test a change before merging it.
+- **`exclude_locations`:** whole words. A location that names a US state or the USA is kept, and so is an empty one.
+- **`terms`:** seasons to keep. `keep_unknown_terms` decides what happens to jobs without a season, including SimplifyJobs' `N/A`.
+- **`dedup_days`:** must stay at 30, to match the database's feed view.
 
-Jobright can close a missing listing after `jobright.missing_grace_days` (positive integer, default 30) of absence across complete snapshots. A fresh laptop check that confirms the listing is live defers this closure, and a check that confirms removal can close it after one day of absence. Every configured repository must yield at least 100 distinct parseable rows; failed, empty, malformed, or smaller snapshots do not advance closure. Reappearance resets the timer.
+A job that a filter starts to exclude is treated as missing and closes under the rules above.
 
-Wayve is fetched directly from its Ashby board. Postman is not configured as a direct board; it is included in the SimplifyJobs company filter and remains eligible for Jobright routing. Postman alerts depend on those feeds publishing matching jobs within the configured age window.
+### Company boards
 
-### Alert channels
+Each entry in `companies` has a `name`, an `ats` and a `board`. Check a new board with `verify_boards.py` before adding it, because a wrong name can fail quietly.
 
-The shipped config has role channels (`swe`, `data`, `research`, `ml`, `embedded`, `hardware`, `quant`). Embedded and firmware titles go to `embedded` only; other hardware goes to `hardware`; `swe` skips embedded titles. A title that fits two roles (for example "Machine Learning Software Intern") posts in both. They stay inactive until `DISCORD_WEBHOOK_SWE`, `_DATA`, `_RESEARCH`, `_ML`, `_EMBEDDED`, `_HARDWARE`, and `_QUANT` are added to `PERSONAL_WEBHOOKS_JSON`.
+**Workday** entries use `tenant`, `site` and `host` (such as `wd5`) instead of `board`:
 
-To get pings for specific companies, add a shared watchlist entry and have people follow that Discord channel:
+- Workday returns 20 results per page, sorted by relevance. `max_pages` (1 to 20) sets how many pages to read for each search; the laptop's default is 5.
+- `workday_facets` filters by Workday's own IDs, such as the intern job type. `workday_searches` runs up to five searches and combines them. Use one or the other.
+- If Workday retires a filter ID, that search fails and the laptop log says so. The board only counts as down, which raises an alert, when all its searches fail.
 
-```json
-{"name": "watchlist", "webhook_env": "DISCORD_WEBHOOK_WATCHLIST", "companies": ["Nvidia", "Jane Street"]}
-```
+**`"top": false`** marks a broad employer. It is left out of the default top companies, which signed-out visitors see on the site, and only titles that match a role word are kept. The role words are the `roles` lists in `alert_channels`, which is named after the old Discord channels. Its other options are checked but do nothing here. Each entry still needs a `name`, a `webhook_env` that starts with `DISCORD_WEBHOOK_`, and at least one of `roles`, `companies`, `locations`, `terms` or `categories`.
 
-Company names match as whole words in any case, so `Nvidia` also matches "NVIDIA Corp". Add or remove names in `config.json`; matching jobs post as they drop.
+Postman has no direct board. Its jobs come through the lists below.
 
-`alert_channels` (optional list) posts matching jobs into extra Discord channels, in addition to the normal channel. Each entry has a `name`, a `webhook_env`, and any of `roles`, `exclude_roles`, `companies`, `locations`, `terms`, `categories`, `keep_unknown_terms`; empty or missing lists impose no restriction, but an entry must set at least one of `roles`, `companies`, `locations`, `terms`, `categories` (otherwise it would repeat every job). `exclude_roles` rejects titles containing any listed word. Several entries may share one `webhook_env`; a job that matches more than one still posts there once. People opt in by turning on notifications for the channels they care about, so no per-person setup is needed.
+### Lists
 
-```json
-{
-  "alert_channels": [
-    {"name": "quant", "webhook_env": "DISCORD_WEBHOOK_QUANT",
-     "companies": ["Jane Street", "Citadel", "Two Sigma"]},
-    {"name": "ml-nyc", "webhook_env": "DISCORD_WEBHOOK_MLNYC",
-     "roles": ["machine learning", "ml"], "locations": ["New York"], "terms": ["Summer 2027"]}
-  ]
-}
-```
+- **SimplifyJobs (`simplify`):** keeps the companies in `company_keywords`, plus every job in `include_categories`. `category_exclude` and `category_roles` narrow only those category jobs, by title word.
+- **vanshb03 and Jobright:** keep every listing that passes the filters. Jobright reads the repositories in `repos`.
+- **All three:** `max_age_days` limits how old a new listing can be. A job we already know can reopen at any age.
 
-`simplify.category_exclude` (a map of category to keywords) drops category-only pulls whose title contains an unwanted word, for example `"Hardware": ["materials", "technician"]`, and `simplify.category_roles` does the reverse, keeping only titles that contain one of the listed words. Both apply only to postings pulled because of their category, never to companies you track, and are matched as whole words.
+### Finding new boards
 
-A SimplifyJobs term of `N/A` (and `TBD`, `unknown`, `none`) is treated as an unknown season, so `keep_unknown_terms` decides whether those postings are kept. Previously `N/A` was mistaken for a season that never matched, which silently hid those postings.
-
-Channels (and profiles) can also match on `categories`, the SimplifyJobs category of a posting (for example `Hardware`, `Quant`, `Software`, `AI/ML/Data`, `Product`). Only SimplifyJobs postings carry a category.
-
-`title_exclude` is an optional list of case-insensitive Python regular expressions applied to job titles from every source. A matching title is excluded from collection and treated as absent for closure, while feed completeness and retention safeguards still use raw sightings. Existing matches close under each source's usual rules: 24-hour confirmation for supported feeds and company boards, Jobright's configured grace period, and laptop detail checks for capped Workday boards. The supplied patterns protect titles containing technical signals, but ambiguous titles can still be missed or excluded; review patterns before changing them.
-
-`simplify.include_categories` pulls every SimplifyJobs posting in those categories regardless of company, still subject to the title, location, and season filters. Such postings go to the general channel and any matching alert channel, but not the TOP channel unless the company is one you track. The shipped config pulls `Hardware` and `Quant` and defines `hardware` and `quant` alert channels; those channels stay inactive until you add `DISCORD_WEBHOOK_HARDWARE` and `DISCORD_WEBHOOK_QUANT` to `PERSONAL_WEBHOOKS_JSON`.
-
-Add each channel's webhook URL to the `PERSONAL_WEBHOOKS_JSON` secret under the same name (for example `{"DISCORD_WEBHOOK_QUANT": "https://discord.com/api/webhooks/REDACTED"}`); no workflow change is needed. A channel whose webhook is not set is skipped.
-
-For profiles, use Discord user IDs as keys, for example:
-
-```json
-{
-  "profiles": {
-    "123456789012345678": {
-      "roles": ["machine learning", "software"],
-      "companies": ["Example"],
-      "locations": ["New York"],
-      "terms": ["Summer 2027"],
-      "keep_unknown_terms": true,
-      "webhook_env": "DISCORD_WEBHOOK_URL_EXAMPLE",
-      "follow_up_days": 14
-    }
-  },
-  "max_discord_per_run": 50,
-  "dedup_days": 30,
-  "follow_up_days": 14,
-  "keep_unknown_terms": true
-}
-```
-
-## Durable state
-
-These files describe the legacy Discord bot in the separate `internship-watcher-discord` repository. The current `pipeline.py` stores health in Supabase and does not use these state files.
-
-| File | Contents |
-| --- | --- |
-| `seen.json` | Previously observed source posting IDs (private: kept in the `internship-watcher-state` repo) |
-| `delivery_state.json` | Known identities, 30-day fingerprints, legacy `norm:` entries ignored but retained, and pending per-destination queues (private: kept in the `internship-watcher-state` repo) |
-| `message_map.json` | Recent Discord message IDs and jobs for delivery receipts (private: kept in the `internship-watcher-state` repo) |
-| `notion_state.json` | Archived tracker checkpoints retained for private snapshot compatibility. Do not delete or reseed. |
-| `health.json` | Last completed scan, source successes/failures, matching and new counts, pending deliveries, parked (given-up) deliveries, sync errors, and the SimplifyJobs ETag cache (an unchanged feed is skipped via HTTP 304, refetched in full at least hourly and whenever filter settings change) (private: kept in the `internship-watcher-state` repo) |
-
-In the legacy Discord bot, `health.json` is also the operational summary: source failures and pending deliveries are reported and retried through durable state. A failing source records `failing_since`; after 5 hours down, the bot opens a `source-down` GitHub issue and dispatches `source-doctor.yml`. These issue and Source Doctor details describe the legacy bot in the separate `internship-watcher-discord` repo. The current `pipeline.py` stores health in Supabase and does not open issues.
-
-## Local run
+`discover_boards.py` tries likely Greenhouse, Lever and Ashby names for a list of companies (`--names file.txt`) or for hiring Y Combinator companies (`--yc --min-team 10`). It prints boards with matching internships and never edits `config.json`. A board under `[NAME DIFFERS - check]` may belong to another company.
 
 ```bash
-python watcher.py --dry-run
-python watcher.py
+python verify_boards.py                              # every configured board
+python verify_boards.py --company Wayve              # one configured company
+python verify_boards.py --candidate ashby wayve      # a new board
+python verify_boards.py --candidate workday nvidia/NVIDIAExternalCareerSite/wd5
 ```
 
-### Database tests
+It tries every configured Workday search, prints errors, and exits nonzero if any board fails.
 
-Run `scripts/db_test.sh` to start a temporary local PostgreSQL instance, apply the schema and RLS checks, and run the database tests. Install PostgreSQL 18 and the project dependencies first.
-
-### Checks
-
-Install the pinned dev tools and run the same deterministic checks as CI's `lint` job:
+## Checks
 
 ```bash
 pip install -r requirements-dev.txt
+python3 -m unittest discover -s tests -v
+node --test internship-pinger/worker.test.js
+scripts/db_test.sh
 ruff check .
 pyright
 gitleaks git --redact --no-banner --verbose .
 ```
 
-To run `ruff` and `gitleaks` automatically on staged files, install the pre-commit hooks with `pre-commit install`. (`pyright` currently reports existing issues and is advisory in CI.) `gitleaks` can also be installed via `brew install gitleaks`; use `gitleaks dir --redact --no-banner --verbose .` to scan only the working tree.
-
-Check the boards in the actual configuration, a selected company, or a new candidate:
-
-```bash
-python verify_boards.py
-python verify_boards.py --company Wayve
-python verify_boards.py --candidate ashby wayve
-python verify_boards.py --candidate workday nvidia/NVIDIAExternalCareerSite/wd5
-```
-
-The verifier uses the same endpoints and feed-shape checks as the watcher, reports HTTP/schema errors, and exits nonzero if any board fails. It does not change runtime state or send notifications. Feed options and personal preferences are validated before a watcher scan begins.
-
-Run the tests with `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`. The pipeline workflow does not upload private state artifacts; jobs and the compact health summary are stored in Supabase. Do not assume the scheduled workflow runs exactly every ten minutes.
+- `scripts/db_test.sh` starts a temporary local PostgreSQL 17, the version CI uses, applies the migrations and access rules, and runs the Python tests with the database ones included. Install PostgreSQL 17 first.
+- `pyright` checks types. Like `ruff`, it must pass with no errors.
+- `pre-commit install` runs `ruff` and `gitleaks` on staged files. `brew install gitleaks` installs it on a Mac.
+- Website checks are in [`site/README.md`](site/README.md).
 
 ## Branches
 
-- `main` is production; Vercel deploys from it. `dev` holds finished work waiting for the next release; releases are `dev` → `main` PRs. Both are protected (review, code-owner review, `test` check).
-- Each developer has a dev branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's dev branch and merge back into it, never straight into `dev` or `main`.
-- Planning and research docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked; don't force-add them, and don't link to them from tracked docs.
+- `main` is production, and the website will deploy from it. `dev` holds finished work for the next release. Releases are `dev` → `main` PRs. Both are protected: review, code-owner review and the `test` check.
+- Each developer has a branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's branch and merge back into it, never straight into `dev` or `main`.
+- After a release, GitHub shows `dev` as behind `main` by the release's merge commit. No code is missing.
+- Planning docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked. Don't force-add them or link to them from tracked docs.
 
 ## Troubleshooting
 
-- A 404 for a board usually means its ATS slug changed. Verify it before editing `config.json`.
-- A nonzero pending count in `health.json` means a destination will be retried on a later run.
-- A duplicate Discord post can result from an accepted webhook request whose response timed out. The queue preserves work for retry; it does not claim exactly-once delivery.
-- Deleting state files causes history to be reconsidered. Preserve `seen.json`, `delivery_state.json`, `message_map.json`, and `notion_state.json` unless you intentionally want to reprocess work.
-
-Workday company entries use `ats: "workday"` with `tenant`, `site`, and `host` (for example `wd5`). The verifier accepts `--candidate workday TENANT/SITE/HOST` and `--company NAME`. Workday searches for `intern` and is relevance-capped at the first 100 search results per tenant; enabled aggregate feeds provide backup coverage. Relative posting dates are approximate and may be unavailable.
+- **A board returns 404:** its name probably changed. Check the new one with `verify_boards.py` before editing `config.json`.
+- **No new Workday jobs:** see [`laptop/README.md`](laptop/README.md#troubleshooting).
+- **A run failed:** a run fails on a database error, when it can't send its health summary, or when more than five sources (or at least 10% of them) have been down for 5 hours. The alert Worker reports single sources.

@@ -1,202 +1,113 @@
-# Internship pinger
+# Alert Worker (`internship-pinger`)
 
-Cloudflare cron invokes this Worker every 10 minutes. It dispatches the pipeline
-and legacy Discord bot every tick, dispatches postings every 12 hours, and monitors workflows and pipeline source health.
-Cloudflare cron and GitHub schedules are best effort, **not a ten-minute execution
-or notification guarantee**.
+A Cloudflare Worker that runs every 10 minutes. It starts the scheduled workflows, checks that they and the job sources are healthy, and posts problems to the Discord `#alerts` channel.
 
-## Coverage and deadlines
+Cloudflare's and GitHub's timers are best effort, so neither guarantees a run every ten minutes.
 
-| Default target | Dispatch | Successful completion age | GitHub schedule age |
+## What it watches
+
+### Workflows
+
+| Workflow | Starts it | Alerts if no success in | GitHub's own schedule |
 | --- | --- | --- | --- |
-| `Internship-Watcher/internship-watcher:pipeline.yml` | Every tick | 25 minutes | 30 minutes |
-| `Internship-Watcher/internship-watcher:postings.yml` | Every 12 hours | 14 hours | 14 hours |
-| `avyukthNarra/internship-watcher-discord:watch.yml` | Every tick | 30 minutes | 30 minutes |
-| `Internship-Watcher/internship-watcher:website.yml` | Never | Event driven; no absence deadline | None |
-| `Internship-Watcher/internship-watcher:test.yml` | Never | Event driven; no absence deadline | None |
+| `internship-watcher:pipeline.yml` | Every tick | 25 minutes | 30 minutes |
+| `internship-watcher:postings.yml` | Every 12 hours | 14 hours | 14 hours |
+| `internship-watcher-discord:watch.yml` (the old bot) | Every tick | 30 minutes | 30 minutes |
+| `internship-watcher:website.yml` | Never | No limit | None |
+| `internship-watcher:test.yml` | Never | No limit | None |
 
-All targets default to branch `main`, a **20-minute queue/wait deadline** and a
-**30-minute running deadline**. Checks are independent: a newer success cannot
-hide a failed/cancelled/timed-out run, an older stuck run, a disabled workflow,
-or an unhealthy primary schedule. A missing or late fallback GitHub cron is a
-Worker log warning, not a Discord incident, while dispatch succeeds, the workflow
-is enabled and a recent completion is healthy. Postings dispatches 12 hours after its last successful dispatch (retrying failures on the next tick); its fallback GitHub cron runs at 03:23 and 15:23 UTC.
-Only the original queued attempts of the three Dec 7 GitHub ghost runs listed in
-`GHOST_QUEUES` are ignored; remove those exceptions when GitHub clears them.
-Failure runs are keyed by run ID **and attempt**. Completed `skipped`
-and `neutral` runs are not failures.
-Website CI checks are **not hosting-provider deployment monitoring**.
+For each one, on branch `main`, it also alerts when:
 
-The Worker reads workflow state, recent runs of all statuses, the most recent
-success and scheduled run, and separately queued/running/waiting/pending/requested
-runs. Each paginated list is capped at five pages of 100. Initial failure history
-covers **24 hours**; older unobserved failures are outside coverage. Open failures
-remain open after aging out of history until a later success is observed.
-API/JSON/schema/pagination errors and unknown/future timestamps are explicit
-problems, not silent green status.
+- a run fails, is cancelled or times out. A newer success doesn't hide it;
+- a run waits over **20 minutes** to start, or runs over **30 minutes**;
+- the workflow is turned off, can't be started, or GitHub's answer can't be read.
 
-### Source health
+Skipped and neutral runs aren't failures. A late GitHub schedule is only logged while the Worker's own starts are working. `website.yml` is a code check, so this **doesn't watch the hosted website**.
 
-After saving health in Supabase, `pipeline.py` sends source keys,
-status flags, counts and timestamps to authenticated `POST /health`.
-No jobs, error bodies, database credentials or private artifacts are sent.
-The latest snapshot lives in the Durable Object; the raw snapshot is not public.
-Older snapshots cannot overwrite newer ones.
+Failures are found up to **24 hours** back. An open failure stays open until a later run succeeds. Three GitHub runs from December 7 that are stuck as queued are ignored through `GHOST_QUEUES`; remove them once GitHub clears them.
 
-After a source has returned postings, the Worker alerts when its raw results
-stay empty for **72 hours** for a company board or **5 hours** for SimplifyJobs
-or vanshb03. A Jobright page without rows already counts as a failed source, which
-alerts after 5 hours. Raw results are measured before job
-filters. A successful empty scan starts the clock, and a successful nonempty
-scan clears it. HTTP 304s, failed or skipped scans, and stale laptop results
-leave the clock unchanged and supply no evidence for a new alert or recovery.
-Workday uses the laptop's observation timestamp, so rereading a snapshot cannot
-extend the measured period. Updating the laptop collector makes its existing
-`total` field available for successful empty results. Older laptop snapshots
-with an empty job list and no total leave the raw count unknown.
+### Job sources
 
-The pipeline sends these optional fields on source records with usable evidence:
+After each run, `pipeline.py` sends source names, status, counts and times to `POST /health`. It sends no jobs, error text or credentials. The Worker alerts when:
 
-| Field | Meaning |
-|---|---|
-| `empty_since` | Unix seconds when the empty streak began. `0` means the scan returned postings. |
-| `raw_scan_at` | Unix seconds when the raw result was observed. |
-| `empty_grace_hours` | `5` for lists. Company boards use the default of 72 hours. |
+- a source has been failing for **5 hours**, even if the pipeline run succeeded;
+- the laptop's Workday results are over **3 hours** old. This is one alert, not one per board, and it doesn't prove the laptop is off;
+- the last completed scan is over **30 minutes** old, or the report is missing;
+- a source that used to return postings has been empty for **72 hours** (company board) or **5 hours** (SimplifyJobs, vanshb03). The pipeline closes an empty board's jobs at 96 hours, so the alert comes first.
 
-More than ten company-board notifications of the same kind in a tick share one
-Discord message. Each board keeps its own incident and recovery state.
+Empty is measured before our job filters. Unchanged (HTTP 304), failed, skipped and stale scans neither start nor clear that clock. For Workday it uses the time the laptop looked.
 
 ### Job data
 
-Runs can succeed and still leave the job data wrong. Each pipeline run adds a
-`data` object to its health summary (Supabase `health.json` and `POST /health`),
-read cheaply after its writes:
+A run can succeed and still leave the data wrong, so each report also has a `data` section:
 
-| Number | Read | Worker alerts (**Job data**) when |
-|---|---|---|
-| `open_jobs` | visible feed groups last seen in the site's 45-day activity window | it is 0 |
-| `open_jobs_24h_max` | highest `open_jobs` in the last 24 h, from hourly buckets kept in `health.json` (no query) | `open_jobs` is below half of it |
-| `newest_first_seen` | `max(jobs.first_seen)` (from `jobs_first_seen_idx`) | nothing new in 24 h |
-| `postings_snapshot_at` | the one `posting_snapshot` row's `generated_ms` | older than 36 h (the site turns pay/sponsorship filters off at 48 h) |
-| `open_jobs_by_source` | visible feed counts in the same site window, keyed by Greenhouse, Ashby, Lever, SmartRecruiters, Workday, SimplifyJobs, vanshb03 and Jobright source IDs | a group's count is below half its 24 h maximum, with a baseline of at least 50 |
-| `open_jobs_by_source_24h_max` | highest hourly count over 24 h for each group, kept in `health.json` | used for the source-group comparison above |
+| Number | What it is | Alerts when |
+| --- | --- | --- |
+| `open_jobs` | Open jobs the site shows (last 45 days) | It is 0, or below half of its 24-hour high |
+| `open_jobs_24h_max` | That 24-hour high, kept in `health.json` | – |
+| `newest_first_seen` | When the newest job was found | Nothing new in 24 hours |
+| `postings_snapshot_at` | Age of the website's pay and sponsorship data | Over 36 hours. The site turns those filters off at 48 |
+| `open_jobs_by_source`, `open_jobs_by_source_24h_max` | The same counts for each source type | A type is below half its high, if that high is at least 50 |
 
-Thresholds are `DATA_LIMITS` in `worker.js` (the 24 h window is also
-`OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`). A failed read is sent as `null`
-and never fails the run. A `null`, invalid or missing number is unknown: the Worker
-raises a "can't check …" incident instead of a data-wrong one and does not clear
-an open data incident. A pipeline that sends no `data` at all raises one
-"can't check job data" incident, so roll out the pipeline before the Worker.
-These incidents use the usual confirm, hourly reminder and Resolved flow. Zero is
-confirmed independently, including when the baseline is unavailable. A drop stays
-open through zero or an unknown baseline and clears only after two checks with a
-positive count at least half of a valid maximum. An unknown comparison resets that
-recovery streak; other data checks continue. The rolling maximum can fall as older
-counts leave the 24 h window. An active drop retains its pre-drop maximum across restarts; recovery requires a positive count at least half of that reference, even after the rolling maximum falls.
+The limits are `DATA_LIMITS` in `worker.js`. The 24-hour window must match `OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`.
 
-The quiet-source and source-group fields are optional during rollout. The Worker
-silently leaves a check unknown when its evidence is missing or invalid. A
-laptop-wide outage pauses both new Workday checks. Deploy the pipeline first to
-start collecting evidence, then deploy the Worker. Either order is compatible.
+A missing or invalid number counts as unknown. For the overall numbers, the Worker says it "can't check" rather than calling the data wrong. For a single source type it stays quiet. Unknown never clears an open problem. A drop clears only once the count is back to at least half of the high from before it.
+
+## How alerts work
+
+- **Confirming:** a problem must still be there at least **10 minutes** later before it alerts. Gaps in GitHub's run history must be seen in **three** checks.
+- **Reminders:** every hour while it lasts.
+- **Resolved:** one message, after two healthy checks at least 10 minutes apart. Unknown doesn't count as healthy.
+- **Grouping:** more than ten company boards with the same problem share one message.
+- **Removed items:** a workflow taken off `TARGETS`, or a board missing from reports for 30 minutes, closes without a message.
+
+Messages start with `🔴 Problem:`, `⏰ Still failing:` or `✅ Resolved:`. Friendly names are in `ALERT_NAMES` in `alert-text.js`, and times show in each reader's time zone.
+
+Messages are saved before they are sent, and retried on the next tick if Discord fails. At most 14 go out per tick, with problems and resolutions before reminders. If Discord accepts a message but its answer is lost, that message can be posted **twice**.
+
+All of this is stored in one Durable Object named `monitor-v1`. Renaming or deleting it loses the alert history and any unsent messages.
 
 ## Public status
 
-Unauthenticated `GET /status.json` returns version 1 component status from the latest
-persisted check, with run and success times, stale flags and check times. Responses
-allow cross-origin reads and cache for 60 seconds; the endpoint performs no GitHub
-requests. Missing or older-than-30-minute checks are unknown; scheduled targets
-whose latest success exceeds their deadline are stale. The endpoint exposes no
-credentials, URLs, incident IDs or raw health data. Daily history, source summaries
-and incidents are not yet provided; consumers should treat them as unavailable.
+`GET /status.json` needs no sign-in and feeds the website's status page. It shows each workflow's state, last run, last success and last check, from the latest saved check. It is cached for 60 seconds and never calls GitHub. A check over 30 minutes old shows as unknown.
 
-## Independent Worker heartbeat
+It never includes credentials, links or raw health data. Daily history isn't available yet.
 
-Create a healthchecks.io check with a **10-minute period** and **20-minute grace**,
-then configure email integrations for Sai and Avy. Store its private ping URL as
-the Worker secret `HEALTHCHECK_URL` using `wrangler secret put HEALTHCHECK_URL`.
-Do not commit or share the URL. If the secret is unset, heartbeat requests are disabled.
+`POST /health` needs the shared token (401 without it). Every other address returns 404.
 
-Healthchecks only covers a dead or mute Worker; Discord `#alerts` is the one
-place for failures. Each tick sends a start ping, then success once the tick has
-run and any required Discord alert was delivered, even if a check failed (for
-example a one-off dispatch error): the incident monitor confirms that on the next
-tick and alerts in Discord. A failure ping is sent only when Discord can't tell
-anyone: the tick crashing or the incident monitor erroring ("Worker tick failed"),
-or Discord delivery failing ("Alert delivery failed"). Heartbeat requests have a
-short timeout; failed pings do not interrupt the Worker, and a missing heartbeat
-can alert after the grace period. A successful heartbeat confirms the monitor ran
-and delivered any required alert, not that every monitored workflow is healthy. Verify the email
-destinations and missed-heartbeat alert after configuring the check.
+## Heartbeat
 
+Discord alerts can't tell you that the Worker itself has stopped, so healthchecks.io covers that:
 
-## Deploy
+1. Create a check with a **10-minute period** and **20-minute grace**, and add email alerts for Sai and Avy.
+2. Save its ping URL with `wrangler secret put HEALTHCHECK_URL`. Don't commit or share it. Without it, no pings are sent.
+3. Confirm that a missed ping really sends an email.
 
-- Any individual source failing for **5 hours** is a problem, even if the overall
-  pipeline succeeds. Blocked/skipped boards also retain an outage start; routine
-  Workday hourly throttling does not start an outage.
-- `workday:laptop-results` becomes a problem as soon as the pipeline reports it
-  stale/missing/invalid. Its existing freshness window is 3 hours. The Worker
-  does **not** wait the additional 12-hour nonfatal classification used in the
-  Supabase health summary. Missing results do not prove the laptop is powered off.
-- Missing/invalid health or a last completed scan at least **30 minutes** old is
-  a separate problem. Unavailable data cannot clear an existing source outage;
-  a laptop-wide outage cannot clear an already failing individual Workday board.
-- Source checks default on when this repository's `pipeline.yml` is a target.
-  `SOURCE_HEALTH_ENABLED=true` enables them for custom target lists; `false`
-  explicitly disables them for staged rollout. Without the handoff configured,
-  enabled source monitoring correctly reports health as missing.
+Each tick sends a start ping, then success or failure. It sends **failure** when:
 
-### Alert wording
+- the Worker couldn't do its own checks, such as when GitHub can't be read, a workflow couldn't be started, or the health report is missing ("Monitor checks failed");
+- Discord delivery failed ("Alert delivery failed");
+- the tick crashed ("Worker tick failed").
 
-Messages in `#alerts` use one of three prefixes: `🔴 Problem:`, `⏰ Still failing:`
-(the hourly reminder, with how long it has lasted) and `✅ Resolved:` (with how long
-it lasted, or "a later run succeeded" for a failed run). Targets show friendly
-names (`Pipeline`, `Website postings refresh`, `Discord bot (legacy)`, `Job sources`,
-`Alert Worker config`); the map is `ALERT_NAMES` in `alert-text.js`, and targets
-not in it keep their `repo/workflow.yml` label. Times use Discord's `<t:…>` markup,
-so each reader sees their own time zone.
+A workflow that failed is a Discord alert, not a heartbeat failure. A gap in GitHub's history doesn't fail the heartbeat until it is confirmed.
 
-### Confirmation, delivery and recovery
+## Setup and deploy
 
-A problem must still exist on a **later tick at least 10 minutes after first
-observation** before alerting. This is a re-check, not an automatic rerun of a
-monitor-only workflow. Frequently dispatched targets naturally get another run.
-Transient API/source errors can recover silently. Failed runs followed by success
-between polls are still confirmed and reported from history.
+Merging doesn't deploy the Worker. The owner deploys it by hand. Deploy the pipeline first and let it run once, so the numbers a new check needs already exist.
 
-One named SQLite Durable Object (`monitor-v1`) serializes concurrent ticks and
-stores incidents and a notification outbox. Replayed/out-of-order scheduled times
-do not dispatch again or count as confirmation. Each confirmed incident sends an
-initial alert, a reminder after each **hour since successful delivery**, and
-**one Resolved message after two healthy observations at least 10 minutes apart**.
-Unknown observations do not count as recovery. Run-failure recovery requires a
-later success; historical run tombstones remain for 7 days. A workflow taken off `TARGETS`,
-or a board missing from health reports for 30 minutes, closes quietly with no all-clear.
+1. **Storage:** `wrangler.toml` sets up the `INCIDENTS` Durable Object (class `IncidentMonitor`, migration `v1-incidents`). There is no KV or database to create.
+2. **Secrets on the Worker:** `GH_PAT` (Actions read and write on these repositories, including the old bot's), `DISCORD_WEBHOOK_URL`, `PIPELINE_HEALTH_TOKEN` and `HEALTHCHECK_URL`. Check when `GH_PAT` expires.
+3. **GitHub `production` environment:** the same `PIPELINE_HEALTH_TOKEN` as a secret, and `PIPELINE_HEALTH_URL` as a variable set to `https://<worker-host>/health`. It must be HTTPS.
+4. **Dashboard variables:** a deploy keeps them (`keep_vars = true`), so check `TARGETS` first. An old value there replaces the five defaults.
+5. **After deploying:** open `/status.json` and check for a recent `last_check_at`. Check the timer, a test alert and the heartbeat too. The automated tests use fakes, so they can't prove that a real message arrives.
 
-Outbox events persist **before** Discord delivery. Missing webhook, HTTP errors
-and timeouts never mark an event sent. Retry occurs on the next distinct cron
-tick (10-minute backoff), even if the underlying problem recovered. Initial alerts
-precede their queued all-clears. At most 14 messages are attempted per tick;
-excess stays queued. New alerts and all-clears go before reminders, oldest first. Event IDs remain internal; messages suppress link previews. Discord has no idempotency
-key: acceptance followed by a lost response, or a crash before recording delivery,
-can still duplicate a message. This is **not exactly-once delivery**.
+If both health settings are missing, as in a local run, the pipeline skips sending. If only one is set, the URL isn't HTTPS, or three tries fail, the pipeline run fails.
 
-The independent Worker heartbeat is a separate integration. These alerts alone
-cannot notify through a broken webhook or a stopped cron. `runScheduled()` returns
-`monitorOk` (checks succeeded, independent of known target outages) and `deliveryOk`
-(all due messages delivered). Missing binding/storage failures throw. The simple
-scheduled handler remains compatible with a heartbeat wrapper around that call.
+## Configuration
 
-## Target configuration
+**`TARGETS`** replaces the default list with comma-separated `owner/repo:workflow.yml` entries. Delete it to go back to all **five** defaults. `pipeline.yml`, `postings.yml` and `watch.yml` are started by the Worker; any other name is only watched. If only the old `REPO` setting exists, only that repository's `watch.yml` is used.
 
-Deploys preserve dashboard variables (`keep_vars = true`). Review `TARGETS` before rollout: a two-workflow override will not monitor the four additional default workflows.
-
-`TARGETS` replaces defaults: comma-separated `owner/repo:workflow.yml` entries.
-If only legacy `REPO` is set, only its `watch.yml` is targeted and dispatched.
-Delete stale overrides to restore **all six** defaults. Unknown/custom workflow
-names default to **monitor-only, event driven**; adding CI must not dispatch it.
-
-Optional `TARGET_CONFIG` JSON overrides metadata **for listed targets**:
+**`TARGET_CONFIG`** changes settings for listed targets:
 
 ```json
 {
@@ -212,58 +123,16 @@ Optional `TARGET_CONFIG` JSON overrides metadata **for listed targets**:
 }
 ```
 
-Deadlines must be positive numbers. Invalid entries/configuration alert after
-confirmation. Names `pipeline.yml`, `postings.yml` and `watch.yml` default to dispatch,
-including legacy overrides; others are opt-in. Checks cover the chosen branch,
-not every PR branch. Removing a target/source does not count as recovery of an
-existing incident: unobservability is not evidence that the problem is fixed.
+Times must be above zero. Invalid settings raise an alert.
 
-## Owner setup and rollout
+**`SOURCE_HEALTH_ENABLED`** turns the source and data checks on (`true`) or off (`false`). They are on by default when this repository's `pipeline.yml` is a target.
 
-**No infrastructure or settings are created by these tests or code changes.**
-
-1. Provision the **`INCIDENTS` Durable Object binding** to exported class
-   **`IncidentMonitor`**, using SQLite storage. `wrangler.toml` declares this
-   binding and migration `v1-incidents` (`new_sqlite_classes`). The owner applies
-   them during rollout. No KV namespace ID or **database migration** is needed.
-   Keep the binding, named object and storage: deleting/renaming loses dedupe and
-   pending notifications. There is no stateless fallback.
-2. Configure Worker secrets `GH_PAT` (repository-scoped Actions read/write; write
-   needed only for dispatched targets) and `DISCORD_WEBHOOK_URL`. Check PAT expiry
-   and access to the legacy repository. Missing webhook leaves messages pending
-   and makes `deliveryOk` false.
-3. Configure the same strong random **`PIPELINE_HEALTH_TOKEN`** secret in the
-   Worker and GitHub's **production environment**. Set the GitHub environment
-   variable **`PIPELINE_HEALTH_URL`** to `https://<worker-host>/health`. The workflow
-   imports both. HTTPS is required; redirects are disabled to protect credentials.
-4. Enable the intake hostname. `workers_dev = true` supplies a Workers.dev URL;
-   a custom route can be used instead. All requests except authenticated
-   `POST /health` return 404/401. No PAT or database credentials go in this request.
-5. **Subrequest budget:** the Free plan allows 50 subrequests per invocation. The six
-   default targets use about 32 GitHub requests per tick (a test caps it at 40), which
-   leaves room for Discord and the heartbeat. Each extra target adds about 5; check the
-   budget before adding targets.
-6. Verify deployed targets, cron, permissions, source handoff, webhook recipient
-   and the independent heartbeat. Test a real failure/recovery, missing health,
-   and rejected Discord delivery using a nonproduction canary. Mocked tests do
-   not prove actual recipients receive alerts.
-
-Local pipeline runs with **both** handoff settings absent skip export. Partial
-configuration, insecure URL or exhausted delivery fails the pipeline. Export
-makes three attempts with a 20-second timeout and 1/2-second backoff; it never
-logs secret-bearing response/exception text. Failed DB sync does not emit a
-healthy snapshot: workflow failure and aging health cover it.
+**Request limit:** Cloudflare's free plan allows 50 requests per tick, and the Worker counts its own to stay inside it. It keeps room for starting workflows, waiting messages and two new alerts. The defaults need at least 25 GitHub requests, and a long run history uses more, so there is little room for extra targets. Each one adds at least four. When a workflow has a long history, the Worker takes turns looking for older unfinished runs, so finding one can take a few ticks. If the limit cuts any other check short, the Worker reports incomplete coverage instead of guessing.
 
 ## Tests
 
-These tests need no external service, production database or deployment:
+No outside service is needed:
 
 ```sh
-python3 -m unittest discover -s tests -v
 node --test internship-pinger/worker.test.js
 ```
-
-Fake clocks cover cadence boundaries, pagination, hidden failures, stuck runs,
-concurrent/replayed ticks, durable restart, unknown timestamps/API data,
-disabled/schedule-vs-dispatch, monitor-only event workflows, source/laptop health,
-authentication, webhook failures/timeouts, reminders and confirmed recovery.

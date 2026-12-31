@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { writeTracking } from "@/lib/feed-tracking";
@@ -13,7 +13,7 @@ import { openingPlaces } from "@/lib/opening-places";
 import { CompanyMark } from "./company-mark";
 import type { FeedOpening, FeedRow } from "@/lib/feed";
 
-type OpeningState = { trackerId: string; status: string | null; version: string | null; busy: boolean; error: string };
+type OpeningState = { trackerId: string; status: string | null; version: string | null; busy: boolean; error: ReactNode };
 
 type Props = {
   onDismiss?: (key: string) => void; dismissBusy?: boolean;
@@ -75,7 +75,7 @@ export function JobRow({ onDismiss, dismissBusy, row, now, preferredTerm, isTop,
       });
     } catch {
       update(opening, { ...state, error: status === "saved" && !next
-        ? "Couldn’t unsave: this role has notes or changed in the tracker. Remove it from the tracker instead."
+        ? <>Couldn’t unsave: this role has notes or changed in the tracker. <Link href="/tracker">Remove it from the tracker</Link> instead.</>
         : "Couldn’t update this role. Refresh to check its latest status." });
     }
   }

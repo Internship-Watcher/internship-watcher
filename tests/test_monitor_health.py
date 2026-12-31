@@ -69,7 +69,7 @@ class MonitorHealthTests(unittest.TestCase):
         cfg = {"companies": [], "simplify": {"enabled": False}, "jobright": {"enabled": False}}
         sources = {"board": {"ok": False, "error": "HTTP 500", "failing_since": 1}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
-             patch.object(pipeline.watcher, "validate_config"), \
+             patch.object(pipeline, "validate_config"), \
              patch.object(pipeline.watcher, "discover", side_effect=lambda cfg: pipeline.watcher.SOURCE_HEALTH.update(sources) or []), \
              patch.dict(pipeline.watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(pipeline.state_db, "load_health", return_value={}), \
@@ -87,7 +87,7 @@ class MonitorHealthTests(unittest.TestCase):
     def test_failed_health_read_or_save_fails_the_run_before_stale_timers_are_published(self):
         cfg = {"companies": [], "simplify": {"enabled": False}, "jobright": {"enabled": False}}
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=json.dumps(cfg)), \
-             patch.object(pipeline.watcher, "validate_config"), \
+             patch.object(pipeline, "validate_config"), \
              patch.object(pipeline.watcher, "discover", return_value=[]), \
              patch.dict(pipeline.watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(pipeline.state_db, "load_health", return_value={}) as load, \
@@ -110,8 +110,7 @@ class MonitorHealthTests(unittest.TestCase):
 
     def test_skipped_outage_start_survives_retries_but_hourly_throttle_is_not_outage(self):
         def build(sources, previous, now):
-            return build_health(sources, previous, now=now, matching_jobs=0, new_jobs=0,
-                                pending_deliveries=0, sync_error=None)["sources"]
+            return build_health(sources, previous, now=now, matching_jobs=0, new_jobs=0)["sources"]
         first = build({"board": {"ok": False, "skipped": True, "error": "laptop board skipped"}}, {}, 100)
         self.assertEqual(first["board"]["unavailable_since"], 100)
         second = build({"board": {"ok": False, "skipped": True, "error": "laptop board skipped"}}, first, 200)

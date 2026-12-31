@@ -1,18 +1,16 @@
-import copy
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
-import requests
 import watcher
-from job_utils import canonical_url, job_identity, job_terms, fingerprint, term_matches, preference_matches, load_json
-from source_health import MAX_STALE_SOURCES
+from job_utils import canonical_url, job_identity, job_terms, term_matches, load_json
+from project_config import validate_config
 
 
-def job(jid='greenhouse:example:123', **kwargs):
+def job(jid='greenhouse:example:123', **kwargs) -> dict[str, Any]:
     return dict(id=jid, company='Example', title='SWE Intern', location='Austin, TX',
                 url='https://boards.greenhouse.io/example/jobs/123', **kwargs)
 
@@ -58,7 +56,6 @@ class CleanJobTests(unittest.TestCase):
         from job_utils import clean_job
         j = job()
         self.assertEqual(job_identity(clean_job(j)), job_identity(j))
-        self.assertEqual(fingerprint(clean_job(j)), fingerprint(j))
 
 
 class KeywordTests(unittest.TestCase):
@@ -130,82 +127,19 @@ class IdentityTests(unittest.TestCase):
         j = {**job(), "title": "2026 Software Engineering Intern"}
         self.assertFalse(term_matches(j, ["Summer 2027"]))
 
-    def test_personal_preferences_all_dimensions(self):
-        prefs = {'roles': ['SWE'], 'companies': ['Example'], 'locations': ['Austin'], 'terms': ['Summer 2027']}
-        self.assertTrue(preference_matches(job(), prefs))
-        self.assertFalse(preference_matches({**job(), 'company': 'Other'}, prefs))
-
-    def test_fingerprint_location_and_season(self):
-        self.assertNotEqual(fingerprint(job()), fingerprint({**job(), 'location': 'New York, NY'}))
-        self.assertNotEqual(fingerprint(job()), fingerprint(job(terms=['Summer 2027'])))
-
-    def test_old_norm_does_not_hide_new_season(self):
-        j = job('simplify:new', agg=True, terms=['Summer 2027'])
-        seen = {'norm:' + (j['company'] + j['title']).lower().replace(' ', '')}  # legacy key format
-        self.assertEqual(watcher.select_new([j], seen, {}, 100), [j])
-
-    def test_same_url_cross_source_dedup(self):
-        j = job()
-        duplicate = {**j, 'id': 'simplify:456', 'agg': True}
-        self.assertEqual(watcher.select_new([j, duplicate], set(), {}, 100), [j])
-
-    def test_fuzzy_expiry_and_existing_history_migration(self):
-        j = job('jobright:456', agg=True)
-        ledger = {'fingerprints': {fingerprint(j): 0}}
-        self.assertEqual(watcher.select_new([j], set(), ledger, 31 * 86400), [j])
-        old = job()
-        j['url'] = 'https://jobright.ai/jobs/info/456'
-        self.assertEqual(watcher.select_new([old, j], {old['id']}, {}, 100), [])
-
-    def test_corrupt_state_fails_closed(self):
+    def test_missing_file_uses_the_default_but_a_corrupt_one_fails(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'seen.json'
+            path = Path(directory) / 'state.json'
+            self.assertEqual(load_json(path, []), [])
             path.write_text('{')
             with self.assertRaises(json.JSONDecodeError):
                 load_json(path, [])
 
 
-class DeliveryTests(unittest.TestCase):
+class SourceReadingTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
-        self.patch = patch.multiple(watcher, ROOT=self.root, CONFIG_PATH=self.root/'config.json',
-                                    SEEN_PATH=self.root/'seen.json', MSG_MAP_PATH=self.root/'message_map.json')
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
-        self.cfg = {'companies': [], 'simplify': {'enabled': False}}
-        (self.root/'config.json').write_text(json.dumps(self.cfg))
-
-    @patch('watcher.time.sleep')
-    @patch('watcher.requests.post')
-    def test_large_batch_failure_not_acknowledged(self, post, sleep):
-        post.return_value = Mock(status_code=500, headers={})
-        jobs = [{**job(), 'id': str(i)} for i in range(26)]
-        records, failed = watcher.notify_discord('https://example.invalid/hook', jobs)
-        self.assertEqual(len(failed), 26)
-        self.assertEqual(records, [])
-
-    @patch('watcher.time.sleep')
-    @patch('watcher.requests.post')
-    def test_rate_limit_retry_and_timeout(self, post, sleep):
-        post.side_effect = [Mock(status_code=429, headers={'Retry-After': '1'}),
-                            Mock(status_code=200, json=lambda: {'id': 'm', 'channel_id': 'c'})]
-        records, failed = watcher.notify_discord('https://example.invalid/hook', [job()])
-        self.assertFalse(failed)
-        self.assertEqual(records[0]['mid'], 'm')
-        post.side_effect = requests.Timeout()
-        self.assertEqual(watcher.notify_discord('https://example.invalid/hook', [job()])[1], {job()['id']})
-
-    @patch('watcher.time.sleep')
-    @patch('watcher.requests.post')
-    def test_untrusted_text_cannot_rewrite_discord_link(self, post, sleep):
-        post.return_value = Mock(status_code=200, json=lambda: {'id': 'm', 'channel_id': 'c'})
-        hostile = {**job(), 'title': 'Intern](https://evil.example) [x', 'url': 'https://a.example/p(1) 2'}
-        watcher.notify_discord('https://example.invalid/hook', [hostile])
-        content = post.call_args.kwargs['json']['content']
-        self.assertIn('[Intern)(https://evil.example) (x](https://a.example/p%281%29%202)', content)
-        self.assertEqual(content.count('](http'), 1)
+        watcher.SOURCE_HEALTH.clear()
+        self.addCleanup(watcher.SOURCE_HEALTH.clear)
 
     def test_null_feed_fields_do_not_crash_discovery(self):
         board = [{'id': 'lever:x:1', 'title': None, 'location': None, 'url': 'javascript:alert(1)'},
@@ -216,121 +150,6 @@ class DeliveryTests(unittest.TestCase):
             found = watcher.discover(cfg)
         self.assertEqual([j['id'] for j in found], ['lever:x:2'])
         self.assertEqual(found[0]['location'], '')
-        fingerprint(found[0])  # previously AttributeError on a null location
-
-    def queue(self, *jobs):
-        return {'pending': {j['id']: {'job': j, 'destinations': ['email'], 'created': 0} for j in jobs}}
-
-    def test_unexpected_error_does_not_block_later_jobs(self):
-        bad, good = job('a:1'), job('a:2')
-        ledger = self.queue(bad, good)
-        sent = []
-        def send(cfg, jobs):
-            if jobs[0]['id'] == 'a:1':
-                raise TypeError('boom')
-            sent.append(jobs[0]['id'])
-        with patch.object(watcher, 'notify_email', side_effect=send):
-            watcher.deliver(ledger, {}, {}, lambda: None)
-        self.assertEqual(sent, ['a:2'])
-        self.assertEqual(list(ledger['pending']), ['a:1'])
-        self.assertEqual(ledger['pending']['a:1']['error'], 'TypeError')
-
-    def test_repeated_failure_is_parked_and_stops_failing_runs(self):
-        from source_health import build_health, health_exit_code, health_summary
-        ledger = self.queue(job('a:1'))
-        cfg = {'max_delivery_attempts': 3}
-        with patch.object(watcher, 'notify_email', side_effect=ValueError('bad')):
-            for _ in range(2):
-                watcher.deliver(ledger, cfg, {}, lambda: None)
-            self.assertIn('a:1', ledger['pending'])
-            watcher.deliver(ledger, cfg, {}, lambda: None)
-        self.assertEqual(ledger['pending'], {})
-        parked = ledger['dead']['a:1|email']
-        self.assertEqual((parked['attempts'], parked['error']), (3, 'ValueError'))
-        health = build_health({}, {}, now=1, matching_jobs=0, new_jobs=0, pending_deliveries=0,
-                              sync_error=None, dead_deliveries=len(ledger['dead']))
-        self.assertEqual(health_exit_code(health), 0)
-        self.assertIn('parked: 1', health_summary(health))
-
-    def test_success_clears_attempt_count(self):
-        ledger = self.queue(job('a:1'))
-        with patch.object(watcher, 'notify_email', side_effect=[ValueError('x'), None]):
-            watcher.deliver(ledger, {}, {}, lambda: None)
-            self.assertEqual(ledger['pending']['a:1']['tries'], {'email': 1})
-            watcher.deliver(ledger, {}, {}, lambda: None)
-        self.assertEqual(ledger['pending'], {})
-        self.assertEqual(ledger.get('dead', {}), {})
-
-    def test_dry_run_unchanged_even_with_credentials(self):
-        before = {p.name: p.read_bytes() for p in self.root.iterdir()}
-        with patch.dict(os.environ, {'DISCORD_WEBHOOK_URL': 'test'}, clear=True), \
-             patch.object(watcher, 'discover', return_value=[job()]), \
-             patch.object(watcher, 'notify_discord') as send:
-            self.assertEqual(watcher.main(['--dry-run']), 0)
-        self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
-        send.assert_not_called()
-
-    def test_successful_scan_writes_public_export(self):
-        with patch.dict(os.environ, {'DISCORD_WEBHOOK_URL': 'test'}, clear=True), \
-             patch.object(watcher, 'discover', return_value=[job()]), \
-             patch.object(watcher, 'notify_discord', return_value=([], set())):
-            self.assertEqual(watcher.main([]), 0)
-        exported = load_json(self.root/'jobs.json', [])
-        self.assertEqual(len(exported), 1)
-        self.assertEqual(exported[0]['company'], 'Example')
-        self.assertNotIn('greenhouse:example:123', json.dumps(exported))
-
-    def test_no_credentials_implies_dry_run(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(watcher, 'discover', return_value=[job()]):
-            watcher.main([])
-        self.assertFalse((self.root/'seen.json').exists())
-
-    def test_destination_retry_survives_disappearing_source(self):
-        j = job()
-        responses = [([], {j['id']}), ([{'mid': 'm', 'cid': 'c', 'ts': 1, 'job': j}], set())]
-        with patch.dict(os.environ, {'DISCORD_WEBHOOK_URL': 'test'}, clear=True), \
-             patch.object(watcher, 'discover', side_effect=[[j], []]), \
-             patch.object(watcher, 'notify_discord', side_effect=responses) as send:
-            self.assertEqual(watcher.main([]), 1)
-            ledger = load_json(self.root/'delivery_state.json', {})
-            self.assertIn(j['id'], ledger['pending'])
-            self.assertEqual(watcher.main([]), 0)
-            self.assertEqual(send.call_count, 2)
-        self.assertEqual(load_json(self.root/'delivery_state.json', {})['pending'], {})
-
-    def test_destinations_independent_and_budget_preserves_backlog(self):
-        j = job()
-        ledger = {'pending': {j['id']: {'job': j, 'destinations': ['discord:HOOK', 'email']}}}
-        with patch.dict(os.environ, {'HOOK': 'test'}), \
-             patch.object(watcher, 'notify_discord') as send, patch.object(watcher, 'notify_email'):
-            watcher.deliver(ledger, {'max_discord_per_run': 0}, {}, lambda: None)
-            send.assert_not_called()
-        self.assertEqual(ledger['pending'][j['id']]['destinations'], ['discord:HOOK'])
-
-    def test_completed_destinations_not_repeated(self):
-        j = job()
-        ledger = {'pending': {j['id']: {'job': j, 'destinations': ['discord:HOOK', 'email']}}}
-        with patch.dict(os.environ, {'HOOK': 'test'}), \
-             patch.object(watcher, 'notify_discord', return_value=([{'mid': 'm', 'cid': 'c', 'ts': 1, 'job': j}], set())) as send, \
-             patch.object(watcher, 'notify_email', side_effect=[ValueError('x'), None]):
-            watcher.deliver(ledger, {}, {}, lambda: None)
-            watcher.deliver(ledger, {}, {}, lambda: None)
-        self.assertEqual(send.call_count, 1)
-        self.assertEqual(ledger['pending'], {})
-
-    def test_retired_notion_destination_is_dropped_without_retry_or_redelivery(self):
-        only, mixed = job('a:1'), job('a:2')
-        ledger = {'pending': {
-            only['id']: {'job': only, 'destinations': ['notion'], 'tries': {'notion': 19}},
-            mixed['id']: {'job': mixed, 'destinations': ['notion', 'discord:HOOK']}}}
-        sent = ([{'mid': 'm', 'cid': 'c', 'ts': 1, 'job': mixed}], set())
-        with patch.dict(os.environ, {'HOOK': 'test'}), \
-             patch.object(watcher, 'notify_discord', return_value=sent) as send:
-            watcher.deliver(ledger, {'max_delivery_attempts': 20}, {}, lambda: None)
-            watcher.deliver(ledger, {'max_delivery_attempts': 20}, {}, lambda: None)
-        send.assert_called_once_with('test', [mixed])
-        self.assertEqual(ledger['pending'], {})
-        self.assertEqual(ledger['dead'], {})
 
     def test_source_failure_reported(self):
         watcher.SOURCE_HEALTH.clear()
@@ -356,77 +175,11 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(watcher.SOURCE_HEALTH[url]['last_success'], 42)
         self.assertEqual(watcher.SOURCE_HEALTH[url]['failing_since'], 50)
 
-    def test_removed_source_does_not_keep_failing_later_runs(self):
-        (self.root/'health.json').write_text(json.dumps({'sources': {
-            'old-board': {'ok': False, 'error': 'HTTP 404', 'failing_since': 1}}}))
-        with patch.dict(os.environ, {'DISCORD_WEBHOOK_URL': 'test'}, clear=True), \
-             patch.object(watcher, 'discover', return_value=[]):
-            self.assertEqual(watcher.main([]), 0)
-        self.assertEqual(load_json(self.root/'health.json', {})['sources'], {})
-
-    def run_with_sources(self, sources, previous):
-        """Run main() with prior health and a discover() that sets source results."""
-        (self.root/'health.json').write_text(json.dumps({'sources': previous}))
-        def discover(cfg):
-            watcher.SOURCE_HEALTH.update(copy.deepcopy(sources))
-            return []
-        env = {'DISCORD_WEBHOOK_URL': 'test', 'GITHUB_TOKEN': 't', 'GITHUB_REPOSITORY': 'o/r'}
-        with patch.dict(os.environ, env, clear=True), patch.object(watcher, 'discover', side_effect=discover), \
-             patch.object(watcher, 'github_api', return_value={'number': 7}) as api:
-            code = watcher.main([])
-        return code, load_json(self.root/'health.json', {})['sources'], api
-
-    def test_stale_source_opens_one_issue_without_failing_run(self):
-        url = 'https://boards-api.greenhouse.io/v1/boards/gone/jobs'
-        down = {'ok': False, 'error': 'HTTP 404', 'failing_since': 1}
-        # One dead board among many healthy ones, below the broad-outage share.
-        healthy = {f'https://example.invalid/{i}': {'ok': True, 'last_success': 1} for i in range(20)}
-        code, sources, api = self.run_with_sources({url: down, **healthy}, {url: down})
-        self.assertEqual(code, 0)
-        self.assertEqual(sources[url]['issue'], 7)
-        self.assertEqual(api.call_args.args[:2], ('POST', 'issues'))
-        code, _, api = self.run_with_sources({url: dict(sources[url]), **healthy}, sources)
-        self.assertEqual(code, 0)
-        api.assert_not_called()
-
-    def test_recovered_source_closes_issue(self):
-        url = 'https://boards-api.greenhouse.io/v1/boards/back/jobs'
-        previous = {url: {'ok': False, 'error': 'HTTP 404', 'failing_since': 1, 'issue': 7}}
-        _, sources, api = self.run_with_sources({url: {'ok': True, 'last_success': 1}}, previous)
-        self.assertNotIn('issue', sources[url])
-        self.assertIn(('PATCH', 'issues/7', {'state': 'closed', 'state_reason': 'completed'}),
-                      [c.args for c in api.call_args_list])
-
-    def test_removed_source_closes_issue(self):
-        url = 'https://boards-api.greenhouse.io/v1/boards/removed/jobs'
-        previous = {url: {'ok': False, 'error': 'HTTP 404', 'failing_since': 1, 'issue': 7}}
-        _, sources, api = self.run_with_sources({}, previous)
-        self.assertEqual(sources, {})
-        self.assertIn(('PATCH', 'issues/7', {'state': 'closed', 'state_reason': 'completed'}),
-                      [c.args for c in api.call_args_list])
-
-    def test_broad_outage_still_fails_run(self):
-        down = {f'https://example.invalid/{i}': {'ok': False, 'error': 'Timeout', 'failing_since': 1}
-                for i in range(MAX_STALE_SOURCES + 1)}
-        code, _, _ = self.run_with_sources(down, down)
-        self.assertEqual(code, 1)
-
     def test_invalid_config_rejected(self):
         with self.assertRaises(ValueError):
-            watcher.validate_config({'companies': [], 'max_discord_per_run': -1})
+            validate_config({'companies': [], 'dedup_days': -1})
         with self.assertRaises(ValueError):
-            watcher.validate_config({'companies': [], 'profiles': {'u': {'roles': 'SWE'}}})
-
-    def test_profile_secret_import_without_workflow_edits(self):
-        cfg = {**self.cfg, 'profiles': {'u': {'webhook_env': 'DISCORD_WEBHOOK_MEMBER'}}}
-        (self.root/'config.json').write_text(json.dumps(cfg))
-        secret = json.dumps({'DISCORD_WEBHOOK_MEMBER': 'https://example.invalid/hook'})
-        with patch.dict(os.environ, {'PERSONAL_WEBHOOKS_JSON': secret}, clear=True), \
-             patch.object(watcher, 'discover', return_value=[]):
-            self.assertEqual(watcher.main([]), 0)
-            self.assertEqual(os.environ['DISCORD_WEBHOOK_MEMBER'], 'https://example.invalid/hook')
-        self.assertTrue((self.root/'delivery_state.json').exists())
-
+            validate_config({'companies': [], 'terms': 'Summer 2027'})
 
 class WorkdayHostCheckTests(unittest.TestCase):
     """A Workday 429 is a skip only when the host really is Workday."""

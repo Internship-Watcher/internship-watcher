@@ -22,7 +22,7 @@ import watcher
 import workday_results
 from job_utils import job_identity
 
-TEST_URL = os.environ.get("TEST_DATABASE_URL")
+TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 ROOT = Path(__file__).resolve().parents[1]
 BOARD_URL = "https://boards.greenhouse.io/acme/jobs/123"
 SMARTRECRUITERS_LINKS = (
@@ -67,9 +67,9 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute("drop schema if exists auth cascade")
             for role in ("anon", "authenticated", "service_role"):
                 conn.execute(f"drop role if exists {role}")
-            conn.execute((ROOT / "supabase/tests/local_auth_stub.sql").read_text())
+            conn.execute((ROOT / "supabase/tests/local_auth_stub.sql").read_bytes())
             for migration in sorted((ROOT / "supabase/migrations").glob("*.sql")):
-                conn.execute(migration.read_text())
+                conn.execute(migration.read_bytes())
             conn.execute("insert into public.default_top_companies (name) values ('Acme')")
 
         now = datetime.now(timezone.utc)
@@ -101,9 +101,9 @@ class FeedDedupDatabaseTests(unittest.TestCase):
     def test_smartrecruiters_identity_migration_preserves_history_and_old_writers(self):
         from job_utils import canonical_url
 
-        migration = (ROOT / "supabase/migrations/20261228000100_smartrecruiters_identities.sql").read_text()
+        migration = (ROOT / "supabase/migrations/20261228000100_smartrecruiters_identities.sql").read_bytes()
         user_id = "00000000-0000-4000-8000-000000000101"
-        def legacy(url):
+        def legacy(url: str):
             # The old canonicalizer did not strip a SmartRecruiters posting's slug.
             p = urlsplit(url)
             return "url:" + urlunsplit(p._replace(netloc=p.netloc.lower()))
@@ -133,9 +133,10 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             self.assertEqual(conn.execute("select count(*) from public.feed_jobs where identity in (%s, %s)",
                                           (old_identity, identity)).fetchone(), (2,))
             # Measure the migration's actual UPDATE with data present, then roll back the measurement.
-            update = re.search(r"(?ms)^update public[.]jobs\b.*?;", migration)[0]
+            update = re.search(rb"(?ms)^update public[.]jobs\b.*?;", migration)
+            assert update is not None
             with conn.transaction(force_rollback=True):
-                plan = conn.execute("explain (analyze, buffers) " + update).fetchall()
+                plan = conn.execute(b"explain (analyze, buffers) " + update[0]).fetchall()
                 print("\n".join(line for (line,) in plan))
         for _ in range(2):
             with db.connect() as conn:
@@ -143,8 +144,8 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         with db.connect() as conn:
             for i, (job_id, old, url) in enumerate(links):
                 with self.subTest(url=url):
-                    sql_identity, = conn.execute("select public.smartrecruiters_identity_from_legacy(%s)",
-                                                 (old,)).fetchone()
+                    (sql_identity,), = conn.execute("select public.smartrecruiters_identity_from_legacy(%s)",
+                                                 (old,)).fetchall()
                     python_identity = job_identity({"url": url})
                     self.assertEqual(sql_identity, python_identity if python_identity.startswith("smartrecruiters:") else None)
                     self.assertEqual(sql_identity, SMARTRECRUITERS_LINKS[i][1])
@@ -242,7 +243,6 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         observed = t0
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text", return_value=cfg), \
              patch.object(watcher, "WORKDAY_RESULTS_LOADER", None), \
-             patch.object(watcher, "CONDITIONAL_FETCH", False), \
              patch.object(watcher, "get", side_effect=get), \
              patch.object(pipeline.time, "time", side_effect=lambda: observed.timestamp()), \
              patch.object(pipeline, "publish_monitor_health", return_value=True):
@@ -328,7 +328,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         db.refresh_feed_snapshot()
         with db.connect() as conn:
             checkpoint = conn.execute("""select value, updated_at from public.state_docs
-                                         where name = 'missing-feed:jobright'""").fetchone()
+                                         where name = 'missing-feed:jobright'""").fetchall()[0]
             self.assertEqual(checkpoint[0]["missing"], {old["id"]: self.feed_seen.timestamp()})
             conn.execute("""alter table public.jobs add constraint reject_replacement
                             check (id <> 'jobright:replacement')""")
@@ -336,7 +336,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         scan = watcher.DiscoveredJobs([replacement], {}, feed_present_ids=present)
         with patch.object(pipeline.CONFIG_PATH.__class__, "read_text",
                           return_value='{"companies":[],"jobright":{"missing_grace_days":1}}'), \
-             patch.object(watcher, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
+             patch.object(pipeline, "validate_config"), patch.object(watcher, "discover", return_value=scan), \
              patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(pipeline.time, "time", return_value=self.board_seen.timestamp() + 1), \
              patch.object(db, "refresh_feed_snapshot", wraps=db.refresh_feed_snapshot) as refresh, \
@@ -363,7 +363,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             conn.execute('select 1 / 0')
 
         with patch.object(pipeline.CONFIG_PATH.__class__, 'read_text', return_value='{"companies":[]}'), \
-             patch.object(watcher, 'validate_config'), patch.object(watcher, 'discover', return_value=scan), \
+             patch.object(pipeline, 'validate_config'), patch.object(watcher, 'discover', return_value=scan), \
              patch.dict(watcher.SOURCE_HEALTH, {}, clear=True), \
              patch.object(db, 'close_confirmed_jobright_jobs', side_effect=fail_in_sql), \
              redirect_stderr(StringIO()):
@@ -411,8 +411,8 @@ class FeedDedupDatabaseTests(unittest.TestCase):
             self.assertEqual(close.call_args.args[3], checked_at)
         with db.connect() as conn:
             rows = dict(conn.execute("select id, closed_at from public.jobs where source = 'jobright'"))
-            checkpoint, = conn.execute("""select value from public.state_docs
-                                          where name = 'missing-feed:jobright'""").fetchone()
+            (checkpoint,), = conn.execute("""select value from public.state_docs
+                                          where name = 'missing-feed:jobright'""").fetchall()
         self.assertIsNotNone(rows.pop(removed))
         self.assertEqual(rows, dict.fromkeys([live, unknown, present, newer]))
         self.assertNotIn(present, checkpoint['missing'])
@@ -446,7 +446,7 @@ class FeedDedupDatabaseTests(unittest.TestCase):
                          (db.Jsonb({'missing': {job_id: old.timestamp()}}),))
         def closed():
             with db.connect() as conn:
-                return conn.execute("select closed_at from public.jobs where id = %s", (job_id,)).fetchone()[0]
+                return conn.execute("select closed_at from public.jobs where id = %s", (job_id,)).fetchall()[0][0]
         feed = {'jobright': {present}}
         db.close_missing_feed_jobs(feed, now, jobright_live_ids={job_id}, jobright_checked_at=checked_at)
         # The next laptop run checks other jobs, so this one has no fresh result.

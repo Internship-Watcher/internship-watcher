@@ -22,6 +22,7 @@ export function feedAlternatives(
       }
     }
   }
+  if (filters.level === "new") return choices;
   const level = filters.level === "bs" ? "grad" : "bs";
   if (counts[level]) choices.push({ href: feedHref(filters, { level }),
     label: level === "grad" ? "Show graduate roles" : "Show undergraduate roles", count: counts[level] });

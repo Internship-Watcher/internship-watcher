@@ -1,7 +1,7 @@
 /* Settings and Login page styles (INTRN design tokens from globals.css) */
 
 .st-page {
-  max-width: 760px;
+  max-width: 900px;
 }
 
 .st-header {
@@ -10,7 +10,7 @@
 
 .st-header h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -39,20 +39,20 @@
 
 .st-section-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .st-section-sub {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: 15px;
   color: var(--muted);
 }
 
 .st-save-status {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 15px;
   color: var(--muted);
   min-height: 18px;
   white-space: nowrap;
@@ -73,7 +73,7 @@
 }
 
 .st-label {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
   color: var(--text);
 }
@@ -94,7 +94,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 15px;
   min-width: 0;
 }
 
@@ -136,7 +136,7 @@
 }
 
 .st-switch-label {
-  font-size: 13px;
+  font-size: 15px;
   color: var(--text);
   cursor: pointer;
 }
@@ -147,7 +147,7 @@
 }
 
 .st-switch-hint {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 
@@ -201,7 +201,7 @@
 
 .st-account-email {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -243,7 +243,7 @@
   background: var(--tag-bg);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 15px;
   max-width: 100%;
 }
 
@@ -263,7 +263,7 @@
   background: transparent;
   color: var(--muted);
   padding: 0;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1;
   flex: none;
 }
@@ -281,7 +281,7 @@
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: 15px;
   padding: 0 4px;
 }
 
@@ -315,7 +315,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .st-suggestion:hover,
@@ -332,7 +332,7 @@
 .st-cat-chip {
   height: 34px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .st-inline-field {
@@ -360,30 +360,6 @@
   gap: 8px;
 }
 
-.st-presets-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.st-preset-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-.st-preset-name {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  color: var(--text);
-  cursor: pointer;
-}
-
 .st-list-head {
   display: flex;
   align-items: center;
@@ -394,7 +370,7 @@
 
 .st-count {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 16px;
   color: var(--muted);
 }
 
@@ -422,13 +398,13 @@
   width: 28px;
   height: 28px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .st-company-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -437,7 +413,7 @@
 .st-list-empty {
   padding: 18px 12px;
   text-align: center;
-  font-size: 13px;
+  font-size: 15px;
   color: var(--muted);
 }
 
@@ -458,13 +434,69 @@
   width: 100%;
 }
 
-.st-companies-foot {
+/* ---------- Hidden roles, Discord and account deletion ---------- */
+
+.st-note {
+  margin: 0;
+  font-size: 15px;
+}
+
+.st-section .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.st-hidden-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.st-hidden-name {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 4px;
+  flex-direction: column;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.st-link {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.st-danger {
+  border-color: var(--bad);
+}
+
+.st-danger-btn {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.st-dialog {
+  width: min(420px, calc(100% - 32px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.st-dialog::backdrop {
+  background: rgb(5 6 9 / 55%);
+}
+
+.st-dialog-actions {
+  display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* ---------- Loading / Error ---------- */
@@ -504,7 +536,7 @@
 
 .st-login-title {
   margin: 4px 0 0;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.015em;
@@ -512,7 +544,7 @@
 
 .st-login-sub {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 15.5px;
   color: var(--muted);
   line-height: 1.45;
 }
@@ -536,10 +568,6 @@
     padding: 16px;
   }
 
-  .st-presets-grid {
-    grid-template-columns: 1fr;
-  }
-
   .st-section .btn,
   .st-section .input,
   .st-cat-chip,
@@ -548,7 +576,6 @@
   }
 
   .st-switch-row,
-  .st-preset-row,
   .st-inline-field,
   .st-company-row {
     min-height: 44px;

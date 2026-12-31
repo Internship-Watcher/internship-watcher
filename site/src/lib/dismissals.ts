@@ -13,6 +13,11 @@ export async function loadDismissals(db: DB, userId: string) {
   }
 }
 
+export async function clearDismissals(db: DB, userId: string) {
+  const { error } = await db.from("recommendation_dismissals").delete().eq("user_id", userId);
+  if (error) throw error;
+}
+
 export async function setDismissed(db: DB, userId: string, identity: string, hide: boolean) {
   const table = db.from("recommendation_dismissals");
   const { error } = hide
