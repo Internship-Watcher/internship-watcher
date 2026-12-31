@@ -2,7 +2,7 @@
 
 ## What this is
 
-This repository runs a website and its data pipeline. `README.md` explains how it works and lists the other guides; this file holds the facts and rules a coding session needs. `pipeline.py` uses `watcher.discover()` to read configured company boards and feeds, then syncs jobs and source health to Supabase. The GitHub `*/10` schedule is best effort and must not be documented as a ten-minute guarantee. The Discord bot lives in the separate legacy repository `avyukthNarra/internship-watcher-discord`.
+This repository runs a website and its data pipeline. `README.md` explains how it works and lists the other guides; this file holds the facts and rules a coding session needs. `pipeline.py` uses `watcher.discover()` to read configured company boards and feeds, then syncs jobs and source health to Supabase. The GitHub `*/10` schedule is best effort and must not be documented as a ten-minute guarantee. The legacy Discord bot lives in the separate repository `avyukthNarra/internship-watcher-discord`.
 
 The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` and the legacy Discord bot's `watch.yml` (`internship-watcher-discord`) every 10 minutes, and `postings.yml` every 12 hours. It alerts on failed or stale runs for each. GitHub's `schedule:` trigger is only a best-effort fallback. Targets are configurable with `TARGETS`; check what is deployed before assuming the Worker is live.
 
@@ -29,6 +29,7 @@ The branch rules are in `README.md` under Branches. The ones that matter most he
 ## Deployment facts
 
 - This repository is `github.com/Internship-Watcher/internship-watcher` (public; moved on 2026-12-14 from `avyukthNarra/-internship-watcher`, which now redirects for web and git but not for workflow dispatches). Its `.github/workflows/pipeline.yml` runs `pipeline.py` every 10 minutes on a best-effort schedule and writes to Supabase project `mkphndqkihjanumsyrli`.
+- The opt-in job alert sender runs separately after a successful pipeline run. It uses the restricted `alert_sender` database role and shares the site’s matching code. The [sender guide](sender/README.md) covers setup, switches, and safe rollout.
 - `DATABASE_URL` is a secret in this repository's GitHub `production` environment. Do not print or commit its value.
 
 ## Working rules
@@ -37,7 +38,7 @@ The branch rules are in `README.md` under Branches. The ones that matter most he
 - The verifier checks `config.json` by default; `--company NAME` selects an existing company and `--candidate ATS BOARD` checks a new slug without editing configuration. It exits nonzero on an HTTP or schema failure.
 - Never commit runtime state files here. The old Discord bot keeps its own state in its own repository.
 - Pipeline job data and its compact health summary live in Supabase. The workflow stages public IDs and links for the [new-job posting scan](site/README.md#pay-and-sponsorship-filters) in runner-local scratch. Do not add private state files or artifacts to the pipeline workflow.
-- Do not add a new feed merely because it sounds useful; inspect whether it duplicates SimplifyJobs, vanshb03, or Jobright. vanshb03 was added after measuring that most of its recent postings were absent from SimplifyJobs. See [Short links](README.md#short-links) for publication and cache behavior.
+- Do not add a new feed merely because it sounds useful. Check for duplication with SimplifyJobs, vanshb03, HackedRico, Jobright, and USAJOBS. vanshb03 was added after measuring that most of its recent postings were absent from SimplifyJobs. See [Short links](README.md#short-links) for publication and cache behavior.
 - When behavior changes, update the matching guide in the same PR: `README.md`, `site/`, `laptop/` or `internship-pinger/`. Say each thing in one place and link to it.
 - Record user-visible changes (new sources, config keys, behavior changes, fixes) in `CHANGELOG.md` under Unreleased; follow semver as described there. Do not tag or bump a version without the owner.
-- Run `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`.
+- Run `python3 -m unittest discover -s tests -v`, `node --test internship-pinger/worker.test.js`, and `npm test --prefix sender`.

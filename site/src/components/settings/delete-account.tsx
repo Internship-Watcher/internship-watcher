@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { clearAccountBrowserData, deleteFailureMessage } from "@/lib/account-delete-client";
+import { browserPush, forgetThisDevice, type AlertDb } from "@/lib/push";
 import { createClient } from "@/lib/supabase/client";
 
 type DeleteAccountProps = {
@@ -48,6 +49,8 @@ export function DeleteAccount({ userId, pauseSaves }: DeleteAccountProps) {
       return;
     }
     clearAccountBrowserData(userId);
+    // The saved phones went with the account; this stops the browser's own subscription.
+    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
     try {
       await createClient().auth.signOut({ scope: "local" });
     } catch {

@@ -1,0 +1,10 @@
+[
+  {"company": "Acme", "role": "Cyber Security Intern - Summer 2027", "location": "Austin, TX", "type": "intern", "category": "Security", "clearance": false, "url": "https://jobs.acme.test/1?utm_source=list&id=7", "source": "Community", "date_added": "RECENT"},
+  {"company": "Acme", "role": "Security Engineer Intern", "location": "Austin, TX", "type": "intern", "category": "Security", "clearance": false, "url": "https://jobs.acme.test/old", "source": "Community", "date_added": "OLD"},
+  {"company": "Bolt", "role": "SOC Intern", "location": "Reston, VA", "type": "intern", "category": "SOC", "clearance": true, "url": "", "last_url": "https://bolt.test/closed", "source": "Community", "date_added": "RECENT", "closed": true, "closed_date": "RECENT"},
+  {"company": "Bolt", "role": "Security Intern", "location": "Reston, VA", "type": "intern", "category": "SOC", "clearance": true, "url": "", "source": "Community", "date_added": "RECENT", "closed": true},
+  {"company": "Cobalt", "role": "Security Intern", "location": "Remote", "type": "intern", "category": "Security", "clearance": false, "url": "", "source": "Community", "date_added": "RECENT"},
+  {"company": "Cobalt", "role": "Security Intern", "location": "Remote", "type": "intern", "category": "Security", "clearance": false, "url": "mailto:jobs@cobalt.test", "source": "Community", "date_added": "RECENT", "closed": null},
+  {"company": "Dune", "role": "Security Analyst", "location": "Remote", "type": "newgrad", "category": "Security", "clearance": false, "url": "https://dune.test/newgrad", "source": "Community", "date_added": "RECENT"},
+  {"company": "Echo", "role": "Marketing Intern", "location": "Remote", "type": "intern", "category": "Other", "clearance": false, "url": "https://echo.test/marketing", "source": "Community", "date_added": "RECENT"}
+]

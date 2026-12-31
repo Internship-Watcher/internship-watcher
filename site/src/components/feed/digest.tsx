@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { CompanyMark } from "./company-mark";
 import { feedHref, type DigestEntry, type FeedFilters } from "@/lib/feed";
 
@@ -21,7 +21,7 @@ export function Digest({ noCompanies, entries, total, filters, signedIn, sinceVi
 
     </div>
     <div className="digest-chips">
-      {shown.map((entry) => <Link prefetch={false} key={entry.name} className="digest-chip" href={feedHref({ ...filters, company: entry.name, top: false })} aria-label={`${entry.name}: ${entry.count} new`}>
+      {shown.map((entry) => <Link key={entry.name} className="digest-chip" href={feedHref({ ...filters, company: entry.name, top: false })} aria-label={`${entry.name}: ${entry.count} new`}>
         <CompanyMark company={entry.name} /><span className="digest-name">{entry.name}</span> <span className="plus">+{entry.count}</span>
       </Link>)}
       {entries.length > MAX_CHIPS && <button type="button" className="digest-chip digest-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

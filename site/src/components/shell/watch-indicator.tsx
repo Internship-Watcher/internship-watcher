@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { stopWatch, useWatch } from "@/components/feed/search-watch";
 
 /** Link back to the watched search plus a one-click stop, on every page of this account. */

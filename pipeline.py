@@ -153,6 +153,7 @@ def main():
     finally:
         watcher.WORKDAY_RESULTS_LOADER = previous_loader
     unchanged_sources = getattr(all_jobs, "unchanged_sources", frozenset())
+    workday_unchanged = watcher.LAPTOP_RESULTS_URL in unchanged_sources
     current_sources = {
         url: record for url, record in watcher.SOURCE_HEALTH.items()
         if url in unchanged_sources or record is not previous_sources.get(url)
@@ -179,7 +180,7 @@ def main():
         db.sync_default_top_companies(cfg)
         feed_seen_ids = getattr(all_jobs, "feed_present_ids", {})
         eligible_ids = {source: set() for source in feed_seen_ids}
-        workday_matches = previous_workday_matches if unchanged_sources else 0
+        workday_matches = previous_workday_matches if workday_unchanged else 0
         for job in all_jobs:
             if job.get("feed") in eligible_ids:
                 eligible_ids[job["feed"]].add(job["id"])
@@ -307,7 +308,7 @@ def main():
             {group: max(n for _, n in group_history[group]) for group in counts} if counts is not None else None
         )
 
-    matching_jobs = len(all_jobs) + (previous_workday_matches if unchanged_sources else 0)
+    matching_jobs = len(all_jobs) + (previous_workday_matches if workday_unchanged else 0)
     health = build_health(
         current_sources,
         previous_sources,
@@ -317,7 +318,7 @@ def main():
         unchanged_sources=unchanged_sources,
     )
     source_records = {
-        # skipped/last_attempt/retry_at keep the Workday hourly throttle and block cooldown working.
+        # The hourly throttles and Workday block cooldown use these saved timestamps.
         url: {key: record[key] for key in ("ok", "error", "failing_since", "skipped", "last_attempt", "retry_at",
                                            "laptop_unavailable_since", "alert_only", "unavailable_since", "truncated",
                                            "empty_since", "raw_scan_at", "empty_grace_hours")
@@ -337,7 +338,7 @@ def main():
         "open_jobs_by_source_hourly": group_history,
     }
     exit_code = int(sync_failed) or health_exit_code(health)
-    completed_stamp = processed_at if unchanged_sources else workday_checked_at
+    completed_stamp = processed_at if workday_unchanged else workday_checked_at
     try:
         if (not exit_code and config_hash is not None and completed_stamp is not None
                 and completed_stamp.timestamp() <= now and laptop_checks_consumed

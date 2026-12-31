@@ -14,12 +14,13 @@ const { values } = parseArgs({ options: {
   people: { type: "string", default: "100" },
   samples: { type: "string", default: "40" },
   "cold-starts": { type: "string", default: "1000" },
-  "cdn-misses": { type: "string", default: "43200" },
   "changes-per-day": { type: "string", default: "60" },
   "public-mb": { type: "string", default: "436" },
   "refreshes": { type: "string", default: "8600" },
   deployments: { type: "string", default: "2" },
   "icon-revisions": { type: "string", default: "2" },
+  "start-units": { type: "string", default: "25" },
+  "check-units": { type: "string", default: "8" },
   before: { type: "boolean" },
   "cold-kind": { type: "string", default: "page" },
   "cold-only": { type: "boolean" },
@@ -41,7 +42,7 @@ const viewer = { id: "00000000-0000-4000-a000-000000000001", email: "reader@exam
 Object.assign(process.env, {
   NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1",
   NEXT_PUBLIC_SUPABASE_URL: project, NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture",
-  POSTING_INDEX_SOURCE: "supabase", SUPABASE_SERVICE_ROLE_KEY: "fixture", ANALYTICS_SALT: "fixture",
+  POSTING_INDEX_SOURCE: "supabase", SUPABASE_SERVICE_ROLE_KEY: "fixture",
 });
 // Disable hosted cache behavior. Shared feed-payload traffic is projected separately below.
 delete process.env.VERCEL;
@@ -83,7 +84,6 @@ const replies = new Map([
     jobs: Object.fromEntries(jobs.slice(0, 8000).map((job, i) => [job.id, signal(i)])) }, simplify: status, vanshb03: status } })],
   ["/rest/v1/user_top_company_overrides", packed(companies.slice(0, 12).map(company => ({ company })))],
   ["/rest/v1/user_jobs", empty],
-  ["/rest/v1/rpc/track_page_view", empty],
 ]);
 const sharedPaths = new Set([...replies.keys()].filter(path => path.includes("head") || path.includes("changes") || path.includes("posting")));
 let download, privateDownload, authCalls;
@@ -174,10 +174,8 @@ async function request(path, { signedIn = true, sessionCookie = cookie, headers,
 }
 
 const check = "/api/feed/watch?top=1&pay=1&since=" + (now - 30 * MIN);
-const routes = { page: "/", search: "/api/feed?q=software", watch: check, generation: "/api/feed/generation" };
-const cold = await request(routes[values["cold-kind"]] ?? "/", {
-  signedIn: values["cold-kind"] !== "generation",
-});
+const routes = { page: "/", search: "/api/feed?q=software", watch: check };
+const cold = await request(routes[values["cold-kind"]] ?? "/");
 const startup = process.cpuUsage(setupCPU);
 if (values["cold-only"] || values["cold-kind"] !== "page") {
   console.log(JSON.stringify({ route: values["cold-kind"], firstRequestMs: cold.cpu, totalMs: (startup.user + startup.system) / 1000 }));
@@ -219,14 +217,21 @@ await sample("page", routes.page);
 await sample("search", routes.search);
 await sample("watch", routes.watch);
 await sample("watchBroad", routes.watch.replace("top=1&pay=1&", ""));
-await sample("beacon", "/api/collect", { signedIn: false, body: '{"path":"/"}', statuses: [201, 204] });
 if (!values.before) {
-  await sample("generation", routes.generation, { signedIn: false });
-  const anonymous = await request(routes.generation, { signedIn: false });
-  const signed = await request(routes.generation);
-  assert.equal(signed.authCalls, 0);
-  assert.deepEqual(signed.raw, anonymous.raw);
-  assert.match(String(signed.headers["cache-control"]), /s-maxage=60/);
+  const { generation } = JSON.parse((await request(check)).raw.toString());
+  assert(generation, "a check reports the version it searched");
+  // The answer while nothing new is published: no search, session or database read.
+  await sample("unchanged", `${check}&known=${generation}`, { statuses: [204] });
+  assert.equal(summary.unchanged.authCalls + summary.unchanged.download, 0);
+}
+
+let checkpoint;
+if (!values.before) {
+  const day = Math.floor(Date.now() / 86_400_000);
+  checkpoint = await request(`/api/feed/checkpoint/${day}`, { signedIn: false });
+  assert.match(String(checkpoint.headers["cache-control"]), /s-maxage=172800/);
+  assert(checkpoint.raw.length < 4_500_000, "Vercel refuses larger responses");
+  await request(`/api/feed/checkpoint/${day}?x=1`, { signedIn: false, statuses: [404] });
 }
 
 const markup = cold.raw.toString();
@@ -251,10 +256,9 @@ const views = people * 10 * 30, searches = views * 0.3;
 // a change by default, with every reader watching a personal companies/pay search.
 const polls = people * 30 * (values.before ? 96 : 60);
 const watches = values.before ? polls : Math.min(polls, people * 30 * integer("changes-per-day"));
-const misses = values.before ? 0 : Math.min(polls, integer("cdn-misses"));
 const coldStarts = Math.min(views, integer("cold-starts"));
 const coldExtra = (setup.user + setup.system) / 1000 + Math.max(0, cold.cpu - summary.page.cpu);
-const traffic = { page: views, search: searches, watch: watches, beacon: views, generation: misses };
+const traffic = { page: views, search: searches, watch: watches, unchanged: polls - watches };
 const sum = key => Object.entries(traffic).reduce((total, [name, count]) => {
   const sample = summary[name]?.[key] ?? 0;
   return total + (name === "watch" ? Math.max(sample, summary.watchBroad[key]) : sample) * count;
@@ -296,14 +300,18 @@ const warmCPU = sum("cpu") + integer("refreshes") * refreshExtra;
 const results = {
   "Active CPU hours (3×)": [3 * (warmCPU + coldStarts * coldExtra) / 3_600_000, 2],
   "Function invocations": [invocations + middleware, 500_000],
-  "CDN requests": [invocations - misses + (values.before ? 0 : polls) + fixedRequests + iconRequests, 500_000],
+  // Units of 8 KB from the Data Cache. A start reads the pay snapshot, new-job signals, version markers and the
+  // day's changes; a running server reads a little every five minutes, on up to three servers at once.
+  "Cache read units": [coldStarts * integer("start-units") + 3 * 8640 * integer("check-units"), 500_000],
+  "CDN requests": [(values.before ? 0 : coldStarts) + invocations + fixedRequests + iconRequests, 500_000],
   "Origin transfer GB": [(sum("bytes") + people * deployments * assetBytes + iconTransfer) / 1e9, 5],
   "Supabase downloads GB": [(sum("privateDownload") + publicMB * 1e6) / 1e9, 0.6],
 };
 const coldHeadroom = Math.floor((2 * 3_600_000 / 3 - warmCPU) / Math.max(1, coldExtra));
+if (checkpoint) console.log(`A starting server reads the job list from the CDN: ${(checkpoint.raw.length / 1000).toFixed(0)} KB, made in ${checkpoint.cpu.toFixed(0)} ms CPU once a day.`);
 console.log(`Publication refresh adds ${refreshExtra.toFixed(1)} ms CPU across ${integer("refreshes")} modeled warm reloads.`);
 console.log(`CPU budget covers up to ${Math.max(0, coldHeadroom).toLocaleString()} first-page-equivalent cold starts at these warm rates.`);
-console.log(`Monthly projection • ${coldStarts} cold starts • ${misses} generation misses • ${deployments} deployments • ${publicMB} MB public Supabase baseline`);
+console.log(`Monthly projection • ${coldStarts} cold starts • ${deployments} deployments • ${publicMB} MB public Supabase baseline`);
 console.table(Object.fromEntries(Object.entries(results).map(([name, [estimate, target]]) =>
   [name, { estimate: Number(estimate.toFixed(3)), target, within: estimate < target }])));
 await app.close();

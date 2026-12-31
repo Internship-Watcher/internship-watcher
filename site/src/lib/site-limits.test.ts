@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { watchPollDelay, watchNeedsCheck, matchedWatchGeneration } from "./watch-gate.ts";
-import { verifyViewer, sessionCookieName, hasSessionCookie } from "./supabase/viewer.ts";
+import { watchPollDelay, knownGeneration, matchedWatchGeneration } from "./watch-gate.ts";
+import { verifyViewer, sessionCookieName, hasSessionCookie, sessionUnavailable } from "./supabase/viewer.ts";
 import { companyAssetRevision } from "../../scripts/company-assets.mjs";
 import { prepareFeed } from "./feed-selection.ts";
 import type { Candidate } from "./recommendation-types.ts";
@@ -16,14 +16,11 @@ test("icon URLs change with the bytes and the published URLs get long cache head
   assert.match(await readFile(new URL("../components/feed/company-mark.tsx", import.meta.url), "utf8"), /company-icons.*NEXT_PUBLIC_COMPANY_ICON_REV/);
 });
 
-test("an unchanged public generation skips a private check, except for a missing marker or unfinished work", () => {
-  assert.equal(watchNeedsCheck("27:2:3", "27:2:3"), false);
-  assert.equal(watchNeedsCheck("27:2:3", "27:2:3", 100, 100), true);
-  assert.equal(watchNeedsCheck("27:2:3", "28:2:3"), true);
-  assert.equal(watchNeedsCheck("27:2:3", "27:3:3"), true);
-  assert.equal(watchNeedsCheck("27:2:3", "27:2:4"), true);
-  assert.equal(watchNeedsCheck(undefined, "27:2:3"), true);
-  assert.equal(watchNeedsCheck("27:2:3", null), true);
+test("a check says which version it last saw, unless that version has expired or left work unfinished", () => {
+  assert.equal(knownGeneration("27:2:3"), "27:2:3");
+  assert.equal(knownGeneration("27:2:3", 100, 99), "27:2:3");
+  assert.equal(knownGeneration("27:2:3", 100, 100), null);
+  assert.equal(knownGeneration(undefined), null);
   assert.equal(matchedWatchGeneration(["27:2:3", "27:2:3"], false), "27:2:3");
   assert.equal(matchedWatchGeneration(["26:2:3", "27:2:3"], false), undefined);
   assert.equal(matchedWatchGeneration(["27:2:3"], true), undefined);
@@ -71,7 +68,7 @@ test("a forged cookie cannot authenticate as its embedded user", async () => {
 test("a refreshed feed reuses prepared entries for unchanged jobs", () => {
   const job = { id: "a", company: "Acme", title: "Software Engineer Intern", location: "Seattle", category: null,
     first_seen: "2026-12-30T00:00:00Z", last_seen: "2026-12-30T00:00:00Z" } as Candidate;
-  assert.equal(prepareFeed([job])[0], prepareFeed([job])[0]);
+  assert.equal(prepareFeed([job]).entries[0], prepareFeed([job]).entries[0]);
 });
 
 test("watch selection returns the same roles without building page summaries", async () => {
@@ -131,7 +128,35 @@ test("a page never spends the refresh token, because it could not save the new c
   const { user, error } = await verifyViewer(db.auth);
   assert.equal(user, null);
   assert.ok(error && error.name !== "AuthSessionMissingError");
+  assert.equal(sessionUnavailable(error), true);
   assert.equal(mock.mock.callCount(), 0);
+});
+
+test("an unreachable Supabase stops the refresh within seconds", async t => {
+  const { createServerClient } = await import("@supabase/ssr");
+  const { limitRefresh } = await import("./supabase/viewer.ts");
+  const url = "https://site-limits.invalid";
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const exp = Math.floor(Date.now() / 1000) - 10;
+  const cookie = { name: sessionCookieName(url), value: "base64-" + encode({
+    access_token: encode({ alg: "HS256" }) + "." + encode({ exp }) + ".fixture", refresh_token: "still-good", expires_at: exp,
+    user: { id: "unverified-from-cookie" },
+  }) };
+  const mock = t.mock.method(globalThis, "fetch", async () => new Response("", { status: 503 }));
+  const db = createServerClient(url, "fixture", { global: { fetch: limitRefresh(url, 500) },
+    cookies: { getAll: () => [cookie], setAll: () => {} },
+  });
+  const started = Date.now();
+  const { error } = await db.auth.getSession();
+  assert.equal(sessionUnavailable(error), true);
+  assert.ok(Date.now() - started < 3000);
+  assert.ok(mock.mock.callCount() >= 2, "it retries before giving up");
+});
+
+test("a session is unavailable only when it couldn't be checked, not when it was rejected", () => {
+  assert.equal(sessionUnavailable({ name: "AuthRetryableFetchError" }), true);
+  for (const error of [null, { name: "AuthSessionMissingError" }, { name: "AuthApiError" },
+    { name: "AuthApiError", code: "refresh_token_not_found" }]) assert.equal(sessionUnavailable(error), false);
 });
 
 test("no request header can name the viewer, and pages use the client that cannot refresh", async () => {
@@ -140,7 +165,7 @@ test("no request header can name the viewer, and pages use the client that canno
     assert.doesNotMatch(await read(path), /refreshed-viewer|REFRESHED_VIEWER/);
   }
   assert.doesNotMatch(await read("./supabase/server.ts"), /\bheaders\(/);
-  for (const page of ["layout", "page", "login/page", "tracker/page", "settings/page", "status/page", "analytics/page"]) {
+  for (const page of ["layout", "page", "login/page", "tracker/page", "settings/page"]) {
     assert.doesNotMatch(await read(`../app/${page}.tsx`), /\bcreateClient\b/, page);
   }
 });

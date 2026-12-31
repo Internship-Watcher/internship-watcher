@@ -286,6 +286,26 @@ class RecordingBoardConnection:
 
 
 class WorkdayUpsertUnitTests(unittest.TestCase):
+    def test_legacy_upsert_checks_columns_once_without_reading_jobs(self):
+        from unittest.mock import MagicMock
+
+        conn = MagicMock()
+        conn.execute.return_value.fetchone.return_value = (False,)
+        conn.execute.return_value.fetchall.return_value = [("greenhouse:acme:1",)]
+        jobs = [{"id": f"greenhouse:acme:{i}"} for i in range(1001)]
+        with patch.object(db, "release_new_jobs") as release:
+            self.assertEqual(db.upsert_jobs(jobs, datetime.now(timezone.utc), conn=conn), {"greenhouse:acme:1"})
+        release.assert_not_called()
+        statements = [str(call.args[0]) if isinstance(call.args[0], str) else call.args[0].as_string()
+                      for call in conn.execute.call_args_list]
+        self.assertEqual(len(statements), 3)
+        self.assertIn("pg_catalog.pg_attribute", statements[0])
+        self.assertNotIn("from public.jobs", statements[0])
+        for upsert in statements[1:]:
+            self.assertIn("insert into public.jobs", upsert)
+            self.assertNotIn("posted_at", upsert)
+            self.assertNotIn("alert_suppressed", upsert)
+
     def test_upsert_locks_all_workday_checkpoints_before_jobs(self):
         from unittest.mock import MagicMock
 
@@ -326,7 +346,12 @@ class WorkdayUpsertUnitTests(unittest.TestCase):
                 if not isinstance(statement, str):
                     self.statements.append(statement.as_string())
                     return self
+                if "pg_catalog.pg_attribute" in statement:
+                    return self
                 return super().execute(statement, params)
+
+            def fetchone(self):
+                return (True,)
 
             def fetchall(self):
                 return []  # Identical listing inside the hourly update window.
@@ -607,6 +632,9 @@ class JobsDatabaseTests(unittest.TestCase):
                          "20270101000500_workday_link_candidates.sql",
                          "20270101000700_board_closing.sql"):
                 conn.execute((root / "supabase/migrations" / name).read_bytes())
+            # The alerts migration needs the whole schema; these tests need only its columns.
+            conn.execute("""alter table public.jobs add column posted_at timestamptz,
+                            add column alert_suppressed boolean not null default true""")
 
     @staticmethod
     def job(**changes):
@@ -855,7 +883,8 @@ class JobsDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL, cursor_factory=CountingCursor) as conn:
             CountingCursor.returned_rows = 0
             self.assertEqual(db.upsert_jobs([*jobs, added], refreshed_at, conn=conn), {added["id"]})
-            self.assertEqual(CountingCursor.returned_rows, 1)
+            # The schema check returns one boolean, and the upsert returns only the new ID.
+            self.assertEqual(CountingCursor.returned_rows, 2)
             self.assertEqual(conn.execute("select count(*) from public.jobs where first_seen = %s "
                                           "and last_seen = %s", (now, refreshed_at)).fetchone(), (3000,))
 
@@ -1277,6 +1306,29 @@ class JobsDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL) as conn:
             closed = {row[0] for row in conn.execute("select id from public.jobs where closed_at is not null")}
         self.assertEqual(closed, {"simplify:2", "simplify:3"})
+
+    def test_usajobs_expirations_and_missing_jobs_share_the_drop_guard(self):
+        now = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        ids = [f"usajobs:{i}" for i in range(5)]
+        db.upsert_jobs([self.job(id=job_id, source="usajobs") for job_id in ids], now)
+
+        def closed():
+            with psycopg.connect(TEST_URL) as conn:
+                return dict(conn.execute("select id, closed_at from public.jobs where closed_at is not null"))
+
+        inactive = {"usajobs": {ids[1]}}
+        db.close_missing_feed_jobs({"usajobs": {ids[0]}}, now, inactive)
+        self.assertEqual(closed(), {})
+        db.close_missing_feed_jobs({}, now + timedelta(minutes=30), inactive)
+        self.assertEqual(closed(), {})
+
+        retained = {"usajobs": {ids[0], ids[2]}}
+        first_complete = now + timedelta(hours=1)
+        db.close_missing_feed_jobs(retained, first_complete, inactive)
+        self.assertEqual(closed(), {ids[1]: first_complete})
+        confirmed = first_complete + timedelta(hours=24)
+        db.close_missing_feed_jobs(retained, confirmed, inactive)
+        self.assertEqual(closed(), {ids[1]: first_complete, ids[3]: confirmed, ids[4]: confirmed})
 
     def test_reappearance_resets_grace_and_failed_fetch_cannot_confirm(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc)

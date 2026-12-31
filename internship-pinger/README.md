@@ -33,7 +33,7 @@ After each run, `pipeline.py` sends source names, status, counts and times to `P
 - a source has been failing for **5 hours**, even if the pipeline run succeeded;
 - the laptop's Workday results are over **3 hours** old. This is one alert, not one per board, and it doesn't prove the laptop is off;
 - the last completed scan is over **30 minutes** old, or the report is missing;
-- a source that used to return postings has been empty for **72 hours** (company board) or **5 hours** (SimplifyJobs, vanshb03). The pipeline closes an empty board's jobs at 96 hours, so the alert comes first.
+- a source that used to return postings has been empty for **72 hours** (company board) or **5 hours** (SimplifyJobs, vanshb03, HackedRico, USAJOBS). The pipeline closes an empty board's jobs at 96 hours, so the alert comes first.
 
 Empty is measured before our job filters. Unchanged (HTTP 304), failed, skipped and stale scans neither start nor clear that clock. For Workday it uses the time the laptop looked.
 
@@ -70,7 +70,7 @@ All of this is stored in one Durable Object named `monitor-v1`. Renaming or dele
 
 ## Public status
 
-`GET /status.json` needs no sign-in and feeds the website's status page. It shows each workflow's state, last run, last success and last check, from the latest saved check. It is cached for 60 seconds and never calls GitHub. A check over 30 minutes old shows as unknown.
+`GET /status.json` needs no sign-in. Use it to check a deployment. It shows each workflow's state, last run, last success and last check, from the latest saved check. It is cached for 60 seconds and never calls GitHub. A check over 30 minutes old shows as unknown.
 
 It never includes credentials, links or raw health data. Daily history isn't available yet.
 

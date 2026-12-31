@@ -1,0 +1,11 @@
+{
+  "extends": "../site/tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "incremental": false,
+    "plugins": [],
+    "types": ["node"],
+    "typeRoots": ["../site/node_modules/@types"]
+  },
+  "include": ["*.ts"]
+}

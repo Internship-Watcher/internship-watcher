@@ -92,6 +92,7 @@ def validate_config(cfg):
 
     for name, list_keys in (("simplify", ("terms", "company_keywords", "include_categories")),
                             ("vanshb03", ()),
+                            ("hackedrico", ()),
                             ("jobright", ("repos",))):
         feed = cfg.get(name, {})
         if not isinstance(feed, dict):
@@ -107,6 +108,11 @@ def validate_config(cfg):
         _booleans(feed, ("enabled",), name + ".")
         if "url" in feed and not isinstance(feed["url"], str):
             raise ValueError(name + ".url must be a string")
+
+    usajobs = cfg.get("usajobs", {})
+    if not isinstance(usajobs, dict):
+        raise ValueError("usajobs must be an object")
+    _booleans(usajobs, ("enabled",), "usajobs.")
 
     grace = cfg.get("jobright", {}).get("missing_grace_days", DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS)
     if type(grace) is not int or grace < 1:

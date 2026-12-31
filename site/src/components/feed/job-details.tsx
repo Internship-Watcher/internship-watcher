@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { ArrowIcon, PinIcon } from "@/components/shell/icons";
@@ -14,7 +14,8 @@ import { CompanyMark } from "./company-mark";
 
 const sources = new Map(Object.entries({
   ashby: "Ashby", greenhouse: "Greenhouse", lever: "Lever", jobright: "Jobright",
-  oracle: "Oracle", simplify: "Simplify", smartrecruiters: "SmartRecruiters", workday: "Workday", vanshb03: "Vansh",
+  oracle: "Oracle", simplify: "Simplify", smartrecruiters: "SmartRecruiters", workday: "Workday", vanshb03: "Vansh", hackedrico: "HackedRico",
+  usajobs: "USAJOBS",
 }));
 
 function Description({ row, onPay }: { row: FeedRow; onPay: Props["onPay"] }) {

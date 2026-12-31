@@ -1,4 +1,4 @@
-import { readBounded } from "./analytics-collect.ts";
+import { readBounded } from "./read-bounded.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 
 const MAX_BODY_BYTES = 1024;
@@ -11,7 +11,7 @@ export type AccountDeleteDeps = {
   clearSession: () => Promise<void>;
 };
 
-function isSameOrigin(request: Request) {
+export function isSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin) return false;
 

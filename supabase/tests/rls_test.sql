@@ -39,8 +39,7 @@ begin
     ('user_top_company_overrides', array['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
     ('user_top_companies', array['SELECT']),
     ('recommendation_dismissals', array['SELECT', 'INSERT', 'DELETE']),
-    ('notifications', array[]::text[]),
-    ('site_owners', array[]::text[])
+    ('notifications', array[]::text[])
   ) as allowlist(name, allowed)
   loop
     foreach privilege in array array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']
@@ -397,7 +396,6 @@ do $$ begin
 end $$;
 rollback;
 do $$ begin
-  assert not has_function_privilege('anon', 'public.is_site_owner()', 'EXECUTE');
   assert has_function_privilege('authenticated', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
   assert not has_function_privilege('anon', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
   assert not has_function_privilege('service_role', 'public.remove_tracked_job(uuid,text,timestamptz)', 'EXECUTE');
@@ -502,8 +500,6 @@ insert into public.recommendation_dismissals values ('00000000-0000-0000-0000-00
 insert into public.notifications (user_id, job_id, channel) values
   ('00000000-0000-0000-0000-00000000000a', 'greenhouse:acme:1', 'dm'),
   ('00000000-0000-0000-0000-00000000000b', 'greenhouse:acme:1', 'email');
-insert into public.site_owners (user_id) values
-  ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
 
 do $$
 declare
@@ -511,7 +507,7 @@ declare
   account_b constant uuid := '00000000-0000-0000-0000-00000000000b';
   user_tables regclass[] := array['auth.identities', 'public.profiles', 'public.user_preferences',
     'public.user_jobs', 'public.user_job_events', 'public.user_top_company_overrides',
-    'public.recommendation_dismissals', 'public.notifications', 'public.site_owners']::regclass[];
+    'public.recommendation_dismissals', 'public.notifications']::regclass[];
   user_table regclass;
   has_rows boolean;
   rows_b jsonb;
@@ -540,94 +536,57 @@ begin
     assert rows_b is not distinct from (original_b -> user_table::text), format('B rows unchanged in %s', user_table);
   end loop;
 end $$;
--- B is an ordinary user again for the analytics checks below.
-delete from public.site_owners;
 
 select 'ALL RLS TESTS PASSED' as result;
 
--- Analytics writes are server-only.
-set role anon;
-select set_config('request.jwt.claim.sub', '', false);
-do $$ begin
-  begin
-    perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
-    raise exception 'FAIL: client wrote page view';
-  exception when insufficient_privilege then null; end;
-  begin
-    perform 1 from public.page_views;
-    raise exception 'FAIL: anon read page views';
-  exception when insufficient_privilege then null; end;
-  begin
-    perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
-    raise exception 'FAIL: anon called analytics';
-  exception when insufficient_privilege then null; end;
-end $$;
-reset role;
+-- Alert preferences and targets are accessible only through caller-scoped RPCs.
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000aa'),
+  ('00000000-0000-0000-0000-0000000000bb');
+insert into auth.identities (user_id, provider, provider_id)
+  values ('00000000-0000-0000-0000-0000000000aa', 'discord', '1003');
 set role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000aa', false);
+select public.add_alert_device(auth.uid(), 'https://fcm.googleapis.com/fcm/send/rls-a', 'key', 'auth', 'A phone');
 do $$ begin
+  assert jsonb_array_length(public.get_alert_settings(auth.uid())->'channels') = 2;
+  assert jsonb_array_length(public.get_alert_settings(auth.uid())->'devices') = 1;
   begin
-    perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
-    raise exception 'FAIL: client wrote page view';
-  exception when insufficient_privilege then null; end;
-  assert public.is_site_owner() is false, 'an ordinary user is not an owner';
-  begin
-    perform public.analytics_summary(now() - interval '1 day', now(), 'hour');
-    raise exception 'FAIL: non-owner called analytics';
-  exception when raise_exception then
-    if sqlerrm <> 'forbidden' then raise; end if;
-  end;
-  begin
-    perform public.product_metrics();
-    raise exception 'FAIL: non-owner called product metrics';
-  exception when raise_exception then
-    if sqlerrm <> 'forbidden' then raise; end if;
-  end;
+    perform public.add_alert_device(auth.uid(), 'https://fcm.googleapis.com.evil.example/test', 'k', 'a', 'bad');
+    raise exception 'FAIL: accepted bad push host';
+  exception when invalid_parameter_value then null; end;
 end $$;
 reset role;
 
--- First session receives two distinct seeds; next session follows inactivity.
-set role service_role;
-do $$ begin
-  perform public.track_page_view('/test?secret=1', null, null, null, null, null, 'abcdef', 'abcdef');
-  perform public.track_page_view('/second', null, null, null, null, null, 'abcdef', 'bbb');
-end $$;
-reset role;
-do $$ begin
-  assert (select count(distinct session) from public.page_views where visitor = 'abcdef') = 1, 'active session reused';
-end $$;
-update public.page_views set at = now() - interval '31 minutes' where visitor = 'abcdef';
-set role service_role;
-select public.track_page_view('/third', null, null, null, null, null, 'abcdef', 'ccc');
-reset role;
-do $$ begin
-  assert (select path from public.page_views where visitor = 'abcdef' order by id limit 1) = '/test', 'query removed from stored path';
-end $$;
-set role service_role;
-do $$ begin
-  for i in 1..65 loop
-    perform public.track_page_view('/cap', null, null, null, null, null, 'aabbcc', 'aabbcc');
-  end loop;
-end $$;
-reset role;
-do $$ begin
-  assert (select count(*) from public.page_views where visitor = 'aabbcc') = 60, 'collector enforces visitor cap';
-end $$;
-insert into public.site_owners (user_id) values ('00000000-0000-0000-0000-00000000000b');
 set role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
-do $$ declare summary jsonb; product jsonb; begin
-  assert public.is_site_owner() is true, 'an owner is recognised';
-  summary := public.analytics_summary(now() - interval '1 day', now() + interval '1 second', 'hour');
-  product := public.product_metrics();
-  assert (summary->>'visits')::int = 3, 'inactivity starts new session';
-  assert abs((summary->>'bounce_rate')::numeric - 1.0/3) < 0.00001, 'bounce is a fraction';
-  assert (summary->>'views')::int = 63, 'owner can read aggregate views';
-  assert jsonb_typeof(summary->'series') = 'array', 'series has the expected shape';
-  assert jsonb_typeof(product->'signups') = 'object', 'owner can read product metrics';
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000bb', false);
+do $$ begin
+  assert public.get_alert_settings(auth.uid())->'devices' = '[]'::jsonb, 'B sees none of A phones';
   begin
-    perform 1 from public.site_owners;
-    raise exception 'FAIL: owner read owner table directly';
+    perform 1 from public.alert_devices;
+    raise exception 'FAIL: browser read another account target';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.alert_settings set status = 'off';
+    raise exception 'FAIL: browser modified settings directly';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.alert_discord_action('1003', 'stop', '100000000000000001');
+    raise exception 'FAIL: browser invoked Discord service RPC';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+
+set role alert_sender;
+do $$ declare rel record; begin
+  for rel in select oid, relname from pg_class
+    where relnamespace = 'public'::regnamespace and relkind in ('r', 'p', 'v', 'm', 'f')
+  loop
+    assert not has_table_privilege(current_user, rel.oid, 'SELECT'), rel.relname;
+    assert not has_any_column_privilege(current_user, rel.oid, 'SELECT'), rel.relname;
+  end loop;
+  begin
+    perform public.get_alert_settings('00000000-0000-0000-0000-0000000000aa');
+    raise exception 'FAIL: sender called site RPC';
   exception when insufficient_privilege then null; end;
 end $$;
 reset role;

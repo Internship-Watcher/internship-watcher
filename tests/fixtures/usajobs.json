@@ -1,0 +1,98 @@
+[
+  {
+    "MatchedObjectId": "897953400",
+    "MatchedObjectDescriptor": {
+      "PositionTitle": "Student Trainee (Information Technology)",
+      "OrganizationName": "Government Accountability Office",
+      "PositionLocationDisplay": "District of Columbia, District of Columbia",
+      "PublicationStartDate": "2026-12-28T09:41:23.2230",
+      "ApplicationCloseDate": "2027-01-14T23:59:59.9970",
+      "JobCategory": [
+        {
+          "Name": "Information Technology Student Trainee",
+          "Code": "2299"
+        }
+      ]
+    }
+  },
+  {
+    "MatchedObjectId": "897153900",
+    "MatchedObjectDescriptor": {
+      "PositionTitle": "STUDENT TRAINEE (ENGINEERING AND ARCHITECTURE)",
+      "OrganizationName": "U.S. Army Corps of Engineers",
+      "PositionLocationDisplay": "Multiple Locations",
+      "PublicationStartDate": "2026-12-17T13:54:33.3070",
+      "ApplicationCloseDate": "2027-06-01T23:59:59.9970",
+      "JobCategory": [
+        {
+          "Name": "Engineering And Architecture Student Trainee",
+          "Code": "0899"
+        }
+      ]
+    }
+  },
+  {
+    "MatchedObjectId": "891497900",
+    "MatchedObjectDescriptor": {
+      "PositionTitle": "CISA - Scholarship for Service (SFS) Internship - Accepting Resumes, Transcripts, and SFS Agreements",
+      "OrganizationName": "Cybersecurity and Infrastructure Security Agency",
+      "PositionLocationDisplay": "Multiple Locations",
+      "PublicationStartDate": "2026-11-03T16:12:38.3030",
+      "ApplicationCloseDate": "2027-01-25T23:59:59.9970",
+      "JobCategory": [
+        {
+          "Name": "Information Technology Student Trainee",
+          "Code": "2299"
+        }
+      ]
+    }
+  },
+  {
+    "MatchedObjectId": "891154500",
+    "MatchedObjectDescriptor": {
+      "PositionTitle": "Summer High-school Intern Program (SHIP) -Gaithersburg, MD (Volunteer; STEM Fields)",
+      "OrganizationName": "National Institute of Standards and Technology",
+      "PositionLocationDisplay": "Gaithersburg, Maryland",
+      "PublicationStartDate": "2026-10-31T18:09:10.5330",
+      "ApplicationCloseDate": "2027-02-09T23:59:59.9970",
+      "JobCategory": [
+        {
+          "Name": "Physical Science Student Trainee",
+          "Code": "1399"
+        }
+      ]
+    }
+  },
+  {
+    "MatchedObjectId": "894914600",
+    "MatchedObjectDescriptor": {
+      "PositionTitle": "Spring 2027 Human Resources Intern",
+      "OrganizationName": "Administrative Office of the U.S. Courts",
+      "PositionLocationDisplay": "Washington, District of Columbia",
+      "PublicationStartDate": "2026-12-08T00:00:00.0000",
+      "ApplicationCloseDate": "2027-01-08T23:59:59.9970",
+      "JobCategory": [
+        {
+          "Name": "Human Resources Management Student Trainee",
+          "Code": "0299"
+        }
+      ]
+    }
+  },
+  {
+    "MatchedObjectId": "897396900",
+    "MatchedObjectDescriptor": {
+      "PositionTitle": "Student Trainee (Electrical, Electronics, Civil, Mechanical Engineer)",
+      "OrganizationName": "Bonneville Power Administration",
+      "PositionLocationDisplay": "Multiple Locations",
+      "PublicationStartDate": "2026-12-18T00:00:00.0000",
+      "ApplicationCloseDate": "2027-01-08T23:59:59.9970",
+      "JobCategory": [
+        {
+          "Name": "Engineering And Architecture Student Trainee",
+          "Code": "0899"
+        }
+      ]
+    }
+  }
+]

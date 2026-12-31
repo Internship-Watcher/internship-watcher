@@ -5,7 +5,7 @@ import { createViewerClient } from "@/lib/supabase/server";
 import { ROLE_ID_LENGTH } from "@/lib/feed-groups";
 import { MAX_SHOWN_ROLES, ROLE_CURSOR_OPENING_LIMIT, type RoleCursor, type RolePageRequest } from "@/lib/feed-pagination";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
-import { readBounded } from "@/lib/analytics-collect";
+import { readBounded } from "@/lib/read-bounded";
 
 // Per network address: a campus or office NAT can put many readers behind one IP.
 const limiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
