@@ -14,6 +14,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Added
 
+- 150 more company boards are read directly. Their companies posted tech internships between January and May 2026 or have one open now, so spring openings show up sooner.
 - Cybersecurity internships from the [HackedRico/2027-cyber-jobs](https://github.com/HackedRico/2027-cyber-jobs) list (new `hackedrico` config block; 14-day window).
 - Settings offers opt-in Discord DMs and phone alerts for new roles that match your preferences, with a delivery schedule and quiet hours.
 - Oracle career boards bring in internships and co-ops from Texas Instruments, Vertiv, Navy Federal, and Nokia. A direct board posting takes precedence over its SimplifyJobs copy when the posting URLs match.
