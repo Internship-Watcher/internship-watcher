@@ -67,13 +67,13 @@ export function FilterBar({ indexed, filters, openSearch, signedIn, onChange: go
           {POSTED_OPTIONS.map((posted) => <button type="button" className="option option-btn mono" key={posted} aria-pressed={filters.posted === posted} onClick={() => { go({ posted }); close(); }}>{posted}</button>)}
         </div>}
       </FilterChip>
-      <FilterChip label="Term" value={filters.term || "Any"} active={Boolean(filters.term)}>
+      {filters.level !== "new" && <FilterChip label="Term" value={filters.term || "Any"} active={Boolean(filters.term)}>
         {(close) => <div role="group" aria-label="Term">
           <div className="popover-title" aria-hidden="true">Term</div>
           {[...TERM_OPTIONS, ""].map((term) => <button type="button" className="option option-btn" key={term || "any"} aria-pressed={filters.term === term} onClick={() => { go(term ? { term } : { term, listedTerm: false }); close(); }}>{term || "Any"}</button>)}
           {filters.term && <label className="option"><input type="checkbox" checked={!filters.listedTerm} onChange={() => go({ listedTerm: !filters.listedTerm })} />Include roles with no listed term</label>}
         </div>}
-      </FilterChip>
+      </FilterChip>}
       <FilterChip label="Location" value={locationValue} active={Boolean(filters.loc || filters.remote)}>
         {(close) => <form onSubmit={(event) => { event.preventDefault(); go({ loc: loc.trim() }); close(); }} className="location-form">
           <label className="popover-title" htmlFor="loc-input" style={{ padding: 0 }}>City, state or country</label>

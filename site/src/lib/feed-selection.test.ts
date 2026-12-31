@@ -49,7 +49,7 @@ test("search matches across candidate text and preserves input order", () => {
   assert.deepEqual(result.jobs.map(({ id }) => id), ["first"]);
 });
 
-test("category filters select matching categories and counts cover both levels", () => {
+test("category filters select matching categories and counts cover each tab", () => {
   const jobs = [
     job({ id: "bs-swe" }),
     job({ id: "bs-data", title: "Data Analyst Intern", category: "Data" }),
@@ -57,7 +57,7 @@ test("category filters select matching categories and counts cover both levels",
   ];
   const result = selectFeed(jobs, filters({ cats: ["Data"] }), ctx());
   assert.deepEqual(result.jobs.map(({ id }) => id), ["bs-data"]);
-  assert.deepEqual(result.counts, { bs: 1, grad: 0, newSince: 1 });
+  assert.deepEqual(result.counts, { bs: 1, new: null, newSince: 1 });
 });
 
 test("pay and sponsorship filters combine with AND semantics", () => {
@@ -77,7 +77,7 @@ test("closed jobs are excluded from selected jobs, counts, company counts and di
   ];
   const result = selectFeed(jobs, filters(), ctx({ closed: ["closed"] }));
   assert.deepEqual(result.jobs.map(({ id }) => id), ["open"]);
-  assert.deepEqual(result.counts, { bs: 1, grad: 0, newSince: 1 });
+  assert.deepEqual(result.counts, { bs: 1, new: null, newSince: 1 });
   assert.equal(result.companyCounts.get("acme"), 1);
   assert.deepEqual(result.digest, { total: 1, companies: [{ name: "Acme", count: 1 }] });
 });
@@ -89,9 +89,9 @@ test("level, term and search boundaries select only exact seasonal and degree ma
     job({ id: "summer-grad", title: "PhD Software Engineering Intern", terms: ["Summer 2027"] }),
     job({ id: "summer-substring", terms: ["Late Summer 2027"] }),
   ];
-  const result = selectFeed(jobs, filters({ level: "grad", term: "Summer 2027" }), ctx());
-  assert.deepEqual(result.jobs.map(({ id }) => id), ["summer-grad"]);
-  assert.deepEqual(result.counts, { bs: 1, grad: 1, newSince: 1 });
+  const result = selectFeed(jobs, filters({ term: "Summer 2027" }), ctx());
+  assert.deepEqual(result.jobs.map(({ id }) => id), ["summer-bs"]);
+  assert.deepEqual(result.counts, { bs: 1, new: null, newSince: 1 });
 });
 
 test("company counts use the selected degree level before user filters", () => {
@@ -135,7 +135,7 @@ test("selections do not mutate inputs or leak state between calls", () => {
 test("feed URL serialization round-trips filter state", () => {
   const initial = filters({
     forYou: true, pay: true, sponsor: "welcome", q: "ML internship",
-    level: "grad", cats: ["Data", "SWE"], posted: "7d", term: "Fall 2027",
+    level: "bs", cats: ["Data", "SWE"], posted: "7d", term: "Fall 2027",
     loc: "Austin, TX", remote: true, top: true, company: "O'Reilly",
   });
   const href = feedHref(initial);
@@ -247,7 +247,7 @@ test("groups matching openings before dating and counting roles", () => {
   const result = selectFeed([repeat, fall, old], filters(), ctx());
   assert.deepEqual(result.jobs.map(group => group.openings.map(opening => opening.id)), [["fall"], ["repeat", "old"]]);
   assert.equal(result.jobs[1].first_seen, old.first_seen);
-  assert.deepEqual(result.counts, { bs: 2, grad: 0, newSince: 1 });
+  assert.deepEqual(result.counts, { bs: 2, new: null, newSince: 1 });
   assert.equal(result.companyCounts.get("acme"), 2);
   assert.equal(result.digest.total, 1);
 });
@@ -309,28 +309,90 @@ test("a term filter keeps roles with no listed term unless asked not to", () => 
   assert.deepEqual(ids({ q: "summer 2027" }), ["summer"], "a typed season stays exact");
 });
 
-test("a role open to both degree levels shows and counts under both", () => {
-  const jobs = [job({ id: "both", title: "Quant Research Intern (BS/MS)" }), job({ id: "ms", title: "Graduate Data Intern" })];
-  const bs = selectFeed(jobs, filters(), ctx()), grad = selectFeed(jobs, filters({ level: "grad" }), ctx());
-  assert.deepEqual(bs.jobs.map(({ id }) => id), ["both"]);
-  assert.deepEqual(grad.jobs.map(({ id }) => id).sort(), ["both", "ms"]);
-  for (const { counts } of [bs, grad]) assert.deepEqual([counts.bs, counts.grad], [1, 2]);
+test("roles only for graduate students are left out, and BS/MS roles stay", () => {
+  const jobs = [job({ id: "both", title: "Quant Research Intern (BS/MS)" }), job({ id: "ms", title: "Graduate Data Intern" }),
+    job({ id: "phd", title: "PhD Research Intern" })];
+  const result = selectFeed(jobs, filters(), ctx());
+  assert.deepEqual(result.jobs.map(({ id }) => id), ["both"]);
+  assert.deepEqual([result.counts.bs, result.companyCounts.get("acme"), result.digest.total], [1, 1, 1]);
+  assert.deepEqual(selectFeed(jobs, filters(), { ...ctx(), lastVisit: null }, 0).jobs.map(({ id }) => id), ["both"]);
+  assert.equal(parseFilters({ level: "grad" }).level, "bs", "old Grad links open Undergrad");
 });
 
-test("the New grad tab stays empty while the other tabs keep their counts", () => {
-  const jobs = [job({ id: "bs" }), job({ id: "ms", title: "Graduate Data Intern" }), job({ id: "both", title: "Quant Research Intern (BS/MS)" })];
-  const result = selectFeed(jobs, filters({ level: "new" }), ctx());
+test("the New grad tab stays empty while Undergrad keeps its count", () => {
+  const result = selectFeed([job({ id: "bs" }), job({ id: "both", title: "Quant Research Intern (BS/MS)" })], filters({ level: "new" }), ctx());
   assert.deepEqual(result.jobs, []);
-  assert.deepEqual([result.counts.bs, result.counts.grad], [2, 2]);
+  assert.equal(result.counts.bs, 2);
   assert.equal(result.digest.total, 0);
 });
 
 test("copies of a role spelled with different apostrophes agree on their level", () => {
   const jobs = [job({ id: "new", title: "Research Intern (Bachelor's/Master's)" }),
     job({ id: "old", title: "Research Intern (Bachelor\u2019s/Master\u2019s)", first_seen: "2026-12-01T00:00:00Z" })];
-  for (const level of ["bs", "grad", "new"] as const) {
+  for (const level of ["bs", "new"] as const) {
     const { counts, jobs: shown } = selectFeed(jobs, filters({ level }), ctx());
-    assert.deepEqual([counts.bs, counts.grad], [1, 1], level);
+    assert.equal(counts.bs, 1, level);
     assert.equal(shown.length, level === "new" ? 0 : 1, level);
   }
+});
+
+test("job kinds stay separate in the list, tab counts, company counts and digest", () => {
+  const jobs = [
+    job({ id: "intern" }),
+    job({ id: "unknown-kind", title: "Research Intern", kind: "future_kind" as Candidate["kind"] }),
+    job({ id: "newer", title: "Data Engineer", kind: "new_grad", first_seen: "2026-12-11T11:00:00Z" }),
+    job({ id: "same-title-grad", kind: "new_grad" }),
+  ];
+  const bs = selectFeed(jobs, filters(), ctx());
+  const newGrad = selectFeed(jobs, filters({ level: "new" }), ctx());
+  assert.deepEqual(bs.jobs.map(group => group.openings.map(opening => opening.id)), [["intern"], ["unknown-kind"]]);
+  assert.equal(bs.jobs[0].roleId, "ZY-RVhpQFP8FN4fS", "legacy role ID is stable");
+  assert.deepEqual(newGrad.jobs.map(group => group.id), ["newer", "same-title-grad"]);
+  assert.notEqual(newGrad.jobs[1].roleId, bs.jobs[0].roleId);
+  for (const [result, expected] of [[bs, 2], [newGrad, 2]] as const) {
+    assert.deepEqual(result.counts, { bs: 2, new: 2, newSince: expected });
+    assert.equal(result.companyCounts.get("acme"), expected);
+    assert.equal(result.digest.total, expected);
+  }
+});
+
+test("New grad distinguishes a snapshot without listings from filters that match none", () => {
+  const intern = job();
+  const newGrad = job({ id: "new-grad", kind: "new_grad" });
+  const search = filters({ level: "new", q: "no such role" });
+  assert.equal(selectFeed([intern], search, ctx()).counts.new, null);
+  const empty = selectFeed([intern, newGrad], search, ctx());
+  assert.equal(empty.counts.new, 0);
+  assert.deepEqual(empty.jobs, []);
+});
+
+test("New grad ignores seasons from filters and search while keeping other filters", () => {
+  const jobs = [
+    job({ id: "new-grad", kind: "new_grad", terms: [] }),
+    job({ id: "other", kind: "new_grad", title: "Data Engineer", terms: ["Fall 2027"] }),
+  ];
+  const params = new URLSearchParams({ level: "new", term: "Fall 2027", listed: "1", q: "software fall 2027" });
+  const search = parseFilters(params);
+  assert.equal(search.term, "");
+  assert.equal(search.listedTerm, false);
+  assert.doesNotMatch(feedHref({ ...search, term: "Fall 2027", listedTerm: true }), /[?&](term|listed)=/);
+  for (const f of [search, { ...search, term: "Fall 2027", listedTerm: true }]) {
+    assert.deepEqual(selectFeed(jobs, f, ctx()).jobs.map(group => group.id), ["new-grad"]);
+  }
+});
+
+test("each watch sees only its own kind, even where both lists have the same role title", () => {
+  const jobs = [
+    job({ id: "intern", first_seen: "2026-12-09T11:00:00Z" }),
+    job({ id: "new-grad", kind: "new_grad" }),
+    job({ id: "different-intern", title: "Analyst Intern" }),
+  ];
+  function hits(level: FeedFilters["level"]) {
+    const selection = selectFeed(jobs, filters({ level }), ctx(), lastVisit);
+    return pageWatchHits(selection.jobs.map(group => ({
+      id: group.roleId, company: group.company, title: group.title, firstSeen: group.first_seen,
+    })), lastVisit, null).hits.map(hit => hit.title);
+  }
+  assert.deepEqual(hits("bs"), ["Analyst Intern"]);
+  assert.deepEqual(hits("new"), ["Software Engineering Intern"]);
 });

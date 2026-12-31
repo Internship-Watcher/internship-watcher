@@ -103,3 +103,15 @@ test("unrecognized or empty input needs no board requests", async () => {
     assert.deepEqual(result, { eligible: 0, attempted: 0, checked: 0, failed: 0, rows: [] });
   }
 });
+
+test("new grad board IDs share one board scan and retain the original posting key", async () => {
+  const grad = { id: "new_grad:greenhouse:acme:1", url: "https://example.test/custom-job" };
+  const requests: string[] = [];
+  const scan = await scanNewPostings([direct(1), grad], { fetchBoard: async (url) => {
+    requests.push(url);
+    return json(positive);
+  } });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(scan.rows.map(row => row.job_id), [direct(1).id, grad.id]);
+  assert.equal(scan.rows[1].signals.sponsorship, "welcome");
+});

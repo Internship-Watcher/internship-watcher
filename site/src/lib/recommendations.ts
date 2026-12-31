@@ -2,6 +2,8 @@
 // and explicit feed filters; this module applies the saved preferences and orders what is left.
 import { CATEGORIES, inferCategory, type Category } from "./classify.ts";
 import { memberDismissalKeys } from "./dismissal-keys.ts";
+import type { JobKind } from "./database.types";
+import { jobKind } from "./job-kind.ts";
 import { roleId, type RoleGroup } from "./feed-groups.ts";
 import { companyKey, PLACEHOLDER_TERM } from "./listing-text.ts";
 import { placeMatcher } from "./places.ts";
@@ -59,9 +61,9 @@ function savedCategorySet(profile: Profile): Set<Category> {
 }
 
 /** True when saved preferences or saved jobs carry a positive signal. Exclusions, toggles and default top companies do not count. */
-export function hasPreferences(profile: Profile): boolean {
+export function hasPreferences(profile: Profile, kind: JobKind = "internship"): boolean {
   const p = profile.preferences;
-  return clean(p.roles).length > 0 || clean(p.locations).length > 0 || clean(p.terms).length > 0
+  return clean(p.roles).length > 0 || clean(p.locations).length > 0 || (kind === "internship" && clean(p.terms).length > 0)
     || preferredCategories(p.categories).size > 0 || savedCategorySet(profile).size > 0;
 }
 
@@ -99,7 +101,7 @@ export function rankRecommendations(candidates: Candidate[], profile: Profile, n
 
     // Term policy: a listed term must match; an unlisted one passes only when unknown terms are kept.
     let termMatch: string | null = null;
-    if (terms.length) {
+    if (terms.length && jobKind(job) === "internship") {
       const jobTerms = clean(job.terms).filter((term) => !PLACEHOLDER_TERM.test(term));
       if (jobTerms.length) {
         termMatch = jobTerms.find((term) => terms.includes(term.toLowerCase())) ?? null;

@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
 import { parseFilters } from "@/lib/feed";
-import { feedPage, latestPage, visitTime } from "@/lib/feed-server";
+import { feedPage, latestPage } from "@/lib/feed-server";
 import { createViewerClient } from "@/lib/supabase/server";
+import { lastFeedVisit } from "@/lib/feed-visit";
 import { ROLE_ID_LENGTH } from "@/lib/feed-groups";
 import { MAX_SHOWN_ROLES, ROLE_CURSOR_OPENING_LIMIT, type RoleCursor, type RolePageRequest } from "@/lib/feed-pagination";
 import { createRateLimiter, rejectIfLimited } from "@/lib/rate-limit";
@@ -35,8 +36,7 @@ export async function GET(request: NextRequest) {
     if (error && error.name !== "AuthSessionMissingError") throw error;
     const headers = { "Cache-Control": "private, no-store" };
     if (!id || !firstSeen) {
-      const visit = request.cookies.get("intrn_lv_s") ?? request.cookies.get("intrn_lv");
-      return Response.json(await feedPage(db, filters, user?.id ?? null, visitTime(visit?.value)), { headers });
+      return Response.json(await feedPage(db, filters, user?.id ?? null, lastFeedVisit(filters.level, request.cookies)), { headers });
     }
     const page = await latestPage(db, filters, user?.id ?? null, Date.now(), null, { id, firstSeen });
     if (!page.coverage && (filters.pay || filters.sponsor)) return new Response(null, { status: 503 });

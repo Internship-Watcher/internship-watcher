@@ -11,6 +11,7 @@ import { PushSync } from "@/components/shell/push-sync";
 import "./globals.css";
 import "@/styles/watch.css";
 import "@/styles/legal.css";
+import "@/styles/research.css";
 
 // Each page's title and description carry over to its Open Graph and Twitter tags.
 export const metadata: Metadata = {

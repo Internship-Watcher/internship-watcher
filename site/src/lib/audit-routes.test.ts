@@ -94,8 +94,8 @@ test("a repeated filter is read the same way by the server render, the APIs and 
   const data = job("simplify:data", "Data Science Intern");
   snapshot.jobs = [software, data];
   state.snapshot = null;
-  const query = "?cat=SWE&cat=Data&level=bs&level=grad&loc=Seattle&loc=Boston";
-  const server = parseFilters({ cat: ["SWE", "Data"], level: ["bs", "grad"], loc: ["Seattle", "Boston"] });
+  const query = "?cat=SWE&cat=Data&level=bs&level=new&loc=Seattle&loc=Boston";
+  const server = parseFilters({ cat: ["SWE", "Data"], level: ["bs", "new"], loc: ["Seattle", "Boston"] });
   // Categories take several values, so repeats are combined; other filters take the first.
   assert.deepEqual([server.cats, server.level, server.loc], [["SWE", "Data"], "bs", "Seattle"]);
   assert.deepEqual(parseFilters(new URLSearchParams(query)), server);

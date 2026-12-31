@@ -36,13 +36,15 @@ export function RecommendationHeader({ filters, state, count, topOnly }: { filte
   const content: Record<Exclude<RecommendationState, "ready">, { title: string; body: string; action: string; href: string }> = {
     "signed-out": {
       title: "Recommendations start with your preferences",
-      body: "Sign in to set the roles, locations, and terms you’re looking for.",
+      body: filters.level === "new" ? "Sign in to set the roles and locations you’re looking for."
+        : "Sign in to set the roles, locations, and terms you’re looking for.",
       action: "Sign in",
       href: loginHref,
     },
     setup: {
       title: "Tell us what you’re looking for",
-      body: "Choose roles, locations, or terms in Settings, or save a role from Latest.",
+      body: filters.level === "new" ? "Choose roles, locations, or categories in Settings, or save a role from Latest."
+        : "Choose roles, locations, or terms in Settings, or save a role from Latest.",
       action: "Set preferences",
       href: "/settings#st-prefs-heading",
     },

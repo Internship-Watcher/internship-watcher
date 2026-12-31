@@ -1,5 +1,6 @@
 // Pure logic for the alert settings: shapes, plain-language descriptions and the preview count.
 import type { AlertJob, AlertPrefs } from "./alert-match.ts";
+import { jobKind } from "./job-kind.ts";
 import { companyKey } from "./listing-text.ts";
 
 export type AlertChannel = "discord" | "phone";
@@ -95,7 +96,7 @@ export function describeWhat(prefs: AlertPrefs, scope: AlertScope, onlyTopCompan
   return `New roles${at}${matching}.${never}`;
 }
 
-type RecentJob = Omit<AlertJob, "top"> & { company: string; first_seen: string };
+type RecentJob = Omit<AlertJob, "top"> & { company: string; first_seen: string; kind?: string };
 const WEEK_MS = 7 * 86_400_000;
 const loose = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -106,7 +107,7 @@ export function countRecentMatches<J extends RecentJob>(
   const top = new Set(companies.map(companyKey).filter(Boolean));
   const matches = new Set<string>(), atTop = new Set<string>();
   for (const job of jobs) {
-    if (!(Date.parse(job.first_seen) >= now - WEEK_MS)) continue;
+    if (jobKind(job) === "new_grad" || !(Date.parse(job.first_seen) >= now - WEEK_MS)) continue;
     const isTop = top.has(companyKey(job.company));
     const key = [companyKey(job.company), loose(job.title), loose(job.location)].join("|");
     // As the sender does it: limited to companies means those only, even when the list is empty.

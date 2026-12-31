@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ApplicationStatus, Database } from "./database.types";
+import { postingKind, trackingIdentity } from "./job-kind.ts";
 import { identityFilters } from "./feed-tracking.ts";
 
 type DB = SupabaseClient<Database>;
@@ -58,13 +59,18 @@ export async function trackerPage(db: DB, userId: string, query: TrackerQuery, o
           .filter("identity", "in", `(${filter})`)
           .order("id").range(start, start + batchSize - 1);
         if (copiesError) throw copiesError;
-        for (const copy of page) copies.set(copy.identity, [...copies.get(copy.identity) ?? [], copy]);
+        for (const copy of page) {
+          const key = trackingIdentity(copy.identity, postingKind(copy.id));
+          const group = copies.get(key);
+          if (group) group.push(copy);
+          else copies.set(key, [copy]);
+        }
         if (page.length < batchSize) break;
         start += page.length;
       }
     }
     for (const row of data) {
-      const known = copies.get(row.jobs.identity);
+      const known = copies.get(trackingIdentity(row.jobs.identity, postingKind(row.job_id)));
       const state = known ? postingState(known) : null;
       const postingClosed = state ? state.closed : row.jobs.closed_at !== null;
       if (filtered && postingClosed !== (query.posting === "closed")) continue;

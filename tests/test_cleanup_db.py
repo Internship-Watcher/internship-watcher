@@ -186,8 +186,8 @@ class CleanupDatabaseTests(unittest.TestCase):
 
     def test_closed_cutoff_and_reopen_after_preview(self):
         self.job("ashby:reopens", closed=OLD)
-        self.job("ashby:cutoff", closed=NOW - timedelta(days=30))
-        self.job("ashby:recent", closed=NOW - timedelta(days=29))
+        self.job("ashby:cutoff", closed=NOW - timedelta(days=14))
+        self.job("ashby:recent", closed=NOW - timedelta(days=13))
         self.assertEqual(cleanup.preview(NOW), 2)
         db.upsert_jobs([{"id": "ashby:reopens", "url": "https://example.test/reopened"}], NOW)
         self.assertEqual(self.delete_batch(NOW), 1)

@@ -5,6 +5,8 @@ import re
 from job_feeds import BOARD_APIS, oracle_board_parts
 
 DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS = 30
+DEFAULT_NEW_GRAD_MAX_AGE_DAYS = 14
+NEW_GRAD_FEED_SOURCES = frozenset({"simplify_new_grad", "vanshb03_new_grad"})
 
 
 def workday_link_checks_enabled(cfg) -> bool:
@@ -108,6 +110,12 @@ def validate_config(cfg):
         _booleans(feed, ("enabled",), name + ".")
         if "url" in feed and not isinstance(feed["url"], str):
             raise ValueError(name + ".url must be a string")
+
+    new_grad = cfg.get("new_grad", {})
+    if not isinstance(new_grad, dict):
+        raise ValueError("new_grad must be an object")
+    _booleans(new_grad, ("enabled",), "new_grad.")
+    _non_negative_integers(new_grad, ("max_age_days",), "new_grad.")
 
     usajobs = cfg.get("usajobs", {})
     if not isinstance(usajobs, dict):

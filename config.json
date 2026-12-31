@@ -1,14 +1,18 @@
 {
   "delete_old_jobs": false,
+  "new_grad": {"enabled": false, "max_age_days": 14},
   "include_keywords": [
     "intern",
     "internship",
     "co-op",
-    "coop"
+    "coop",
+    "student researcher",
+    "student worker",
+    "summer analyst",
+    "summer associate"
   ],
   "exclude_keywords": [
     "chemical",
-    "chemistry",
     "structural",
     "geotechnical",
     "hvac",
@@ -16,26 +20,18 @@
     "unpaid",
     "civil engineer",
     "civil engineering",
-    "legal",
-    "paralegal",
-    "recruiting",
-    "accounting",
-    "finance intern",
-    "supply chain",
-    "communications intern",
-    "hr intern",
     "phd",
     "ph.d",
     " mba",
     "mba ",
-    "human resources",
     "pharmacy intern",
     "pharmacy grad intern",
     "pharmacy pre-grad intern",
     "pharmacy pre grad intern",
     "pre grad intern - sam's",
     "mechanical",
-    "skillbridge"
+    "skillbridge",
+    "business developer"
   ],
   "exclude_locations": [
     "scotland",
@@ -225,7 +221,21 @@
     "thailand",
     "europe",
     "emea",
-    "apac"
+    "apac",
+    "abu dhabi",
+    "são paulo",
+    "baku",
+    "toulouse",
+    "petah tikva",
+    "petah-tikva",
+    "burnaby",
+    "markham",
+    "auckland",
+    "queretaro",
+    "querétaro",
+    "suzhou",
+    "kanagawa",
+    "mexicali"
   ],
   "companies": [
     {
@@ -5115,7 +5125,19 @@
         "ux",
         "user experience",
         "quality engineer",
-        "qa"
+        "qa",
+        "cloud",
+        "compiler",
+        "networking",
+        "computer",
+        "computing",
+        "systems administrator",
+        "systems administration",
+        "application development",
+        "power bi",
+        "salesforce",
+        "technical support",
+        "hpc"
       ],
       "exclude_roles": [
         "embedded",
@@ -5163,7 +5185,12 @@
         "generative",
         "perception",
         "autonomy",
-        "autonomous"
+        "autonomous",
+        "reinforcement learning",
+        "foundation model",
+        "foundational model",
+        "robot learning",
+        "genai"
       ]
     },
     {
@@ -5242,7 +5269,21 @@
         "satellite",
         "spacecraft",
         "controls engineering",
-        "flight software"
+        "flight software",
+        "electronic",
+        "cpu",
+        "risc-v",
+        "memory",
+        "rfic",
+        "antenna",
+        "microwave",
+        "electromagnetics",
+        "photonic",
+        "photodiode",
+        "opto-electronic",
+        "power engineer",
+        "power engineering",
+        "power systems"
       ],
       "exclude_roles": [
         "embedded",
@@ -5300,11 +5341,13 @@
   "title_exclude": [
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:retail|store|merchandis\\w*|fashion)\\b",
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:sales|account executive|business development)\\b",
-    "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:marketing|brand|advertising)\\b",
+    "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:marketing|brand|advertising|visual displays?)\\b",
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:human resources|hr|recruit\\w*|talent acquisition|people operations|people partner)\\b",
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:finance|financial|accounting|accountant|audit|tax|treasury)\\b",
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:legal|paralegal|attorney|law clerk)\\b",
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:communications?|public relations|pr)\\b",
-    "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:events?|hospitality|hotel|guest services)\\b"
+    "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:events?|hospitality|hotel|guest services)\\b",
+    "^(?!.*\\b(?:software|data|developer|machine learning|artificial intelligence|ai|ml|llm|site reliability|cloud|cyber\\w*|business intelligence|automation|embedded|firmware|hardware|electrical|electronics?|simulation|information (?:technology|systems)|forward deployed|computational|generative|python)\\b).*\\b(?:chemistry|legal|paralegal|recruiting|accounting|finance intern|supply chain|communications intern|hr intern|human resources)s?\\b",
+    "^(?!.*\\b(?:interns?|internships?|co-?ops?)\\b)(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\bsummer (?:analyst|associate)s?\\b"
   ]
 }
