@@ -458,7 +458,8 @@ begin
       perform public.alert_pause_channel(caller, 'discord', 'user', changed_at + interval '7 days');
       return 'paused';
     end if;
-    return existing.status;
+    -- Paused for another reason, such as blocked DMs. A week from now it would still be paused.
+    return case when existing.status = 'paused' then 'already_paused' else existing.status end;
   end if;
   if existing.status <> 'paused' or existing.paused_reason in ('account_changed', 'unlinked', 'admin') then
     return existing.status;
@@ -653,9 +654,9 @@ begin
   ), recent as materialized (
     select j.id, j.identity, j.company, j.title, j.location, j.terms, j.category,
            born.first_seen, j.url,
-           -- Another source's copy may already have been sent, so look for every copy's key.
-           public.alert_job_keys(j) || array(select public.alert_fingerprint('identity:' || member)
-                                             from unnest(f.member_identities) member) as keys,
+           -- Another source's copy may already have been sent, so look for every copy's keys.
+           public.alert_job_keys(j) || array(select unnest(public.alert_job_keys(copy)) from public.jobs copy
+                                             where copy.identity = any(f.member_identities)) as keys,
            coalesce(f.id, 'identity:' || j.identity) as feed_row, public.alert_company_key(j.company) as company_key,
            f.member_identities,
            array[j.identity, public.alert_dismissal_key(j.company, j.title)]
@@ -724,7 +725,8 @@ begin
         cursor_at = case when v.kind = 'jobs' and c.candidates is null then greatest(v.cursor_at, tick_at)
                          else v.cursor_at end,
         next_due_at = case when v.kind = 'jobs' and c.candidates is null
-          then public.alert_next_due(tick_at, v.frequency, v.timezone, v.daily_hour) else v.next_due_at end
+          then greatest(public.alert_next_due(tick_at, v.frequency, v.timezone, v.daily_hour),
+                        tick_at + interval '5 minutes') else v.next_due_at end
     from viewers v left join candidate_lists c using (user_id, channel)
     where (s.user_id, s.channel) = (v.user_id, v.channel)
     returning v.*, c.candidates
@@ -760,6 +762,7 @@ declare
   ctl public.alert_control;
   linked text;
   at_time timestamptz;
+  next_run timestamptz;
   today date;
   batch bigint;
   prepared jsonb;
@@ -769,6 +772,8 @@ declare
 begin
   select * into s from public.alert_settings where user_id = p_user and channel = p_channel for update;
   at_time := clock_timestamp();
+  -- Longer than one sender run, so nobody is looked at twice in it.
+  next_run := at_time + interval '5 minutes';
   today := (at_time at time zone 'UTC')::date;
   if not found or p_worker is null or s.worker is distinct from p_worker or s.lease_until <= at_time
     or s.claim_kind is distinct from p_kind or s.claim_through is distinct from p_through
@@ -785,7 +790,7 @@ begin
   if p_kind = 'jobs' and coalesce(cardinality(p_identities), 0) = 0 then
     update public.alert_settings set worker = null, lease_until = null, claim_kind = null, claim_through = null,
       cursor_at = greatest(cursor_at, p_through),
-      next_due_at = public.alert_next_due(at_time, s.frequency, s.timezone, s.daily_hour)
+      next_due_at = greatest(public.alert_next_due(at_time, s.frequency, s.timezone, s.daily_hour), next_run)
     where user_id = p_user and channel = p_channel;
     return '[]'::jsonb;
   end if;
@@ -840,7 +845,8 @@ begin
     -- A job may have changed while the sender formatted it. Re-evaluate on
     -- another tick rather than send a stale digest or advance beyond healthy jobs.
     if available <> requested or available = 0 then
-      update public.alert_settings set worker = null, lease_until = null, claim_kind = null, claim_through = null
+      update public.alert_settings set worker = null, lease_until = null, claim_kind = null, claim_through = null,
+        next_due_at = next_run
       where user_id = p_user and channel = p_channel;
       return '[]'::jsonb;
     end if;
@@ -878,7 +884,7 @@ begin
     tests_pending = case when p_kind = 'test' then greatest(0, tests_pending - 1) else tests_pending end,
     cursor_at = case when p_kind = 'jobs' then greatest(cursor_at, p_through) else cursor_at end,
     next_due_at = case when p_kind = 'jobs'
-      then public.alert_next_due(at_time, s.frequency, s.timezone, s.daily_hour) else next_due_at end
+      then greatest(public.alert_next_due(at_time, s.frequency, s.timezone, s.daily_hour), next_run) else next_due_at end
   where user_id = p_user and channel = p_channel;
   return prepared;
 end;

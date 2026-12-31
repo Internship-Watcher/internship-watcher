@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import os
 import struct
 from pathlib import Path
+import subprocess
 from time import perf_counter
 import unittest
 from uuid import UUID, uuid4
@@ -332,7 +333,23 @@ class AlertsDatabaseTests(unittest.TestCase):
         self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery))
         self.rpc("alert_finish", WORKER, delivery, "sent", Jsonb({}))
         self.job("later")
+        self.make_due()
         self.assertEqual(self.candidates(self.claim()), ["later"])
+
+    def test_a_retitled_copy_of_a_reposted_role_does_not_alert_again(self):
+        self.activate()
+        # One role posted twice, and another list's copy of one posting under a different title.
+        self.job("vanshb03:3", identity="workday:acme:1", title="Product Intern, Enterprise Security", source="vanshb03")
+        self.job("simplify:1", identity="workday:acme:1", title="Product Intern - Security", source="simplify")
+        self.job("simplify:2", identity="workday:acme:2", title="Product Intern - Security", source="simplify")
+        self.feed_row("workday:acme:1")
+        for _ in range(3):
+            result = self.claim()
+            if result["claims"]:
+                self.batch(result["claims"][0], self.candidates(result))
+                self.conn.execute("update public.alert_deliveries set state = 'sent'")
+            self.make_due()
+        self.assertEqual(self.conn.execute("select count(*) from public.alert_batches where kind = 'jobs'").fetchone(), (1,))
 
     def test_opening_a_dm_checks_without_marking_the_message(self):
         self.activate()
@@ -449,6 +466,57 @@ class AlertsDatabaseTests(unittest.TestCase):
         self.assertEqual(self.rpc("alert_retries", uuid4(), 10), [])
         self.assertEqual(self.conn.execute("select state, payload from public.alert_deliveries where id = %s",
                                            (delivery,)).fetchone(), ("unknown", None))
+
+    def make_due(self):
+        self.conn.execute("update public.alert_settings set next_due_at = now()")
+
+    def tick(self):
+        """Run the real sender once, with Discord and the push service faked."""
+        if not (ROOT / "sender/node_modules/postgres").exists() and not os.environ.get("CI"):
+            self.skipTest("run npm ci --prefix sender to test the sender against Postgres")
+        done = subprocess.run(["node", str(ROOT / "tests/sender_tick.ts")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def test_the_real_sender_delivers_each_job_once(self):
+        self.channel()
+        self.device()
+        self.channel(channel="phone")
+        confirm = self.tick()
+        self.assertEqual(confirm["summary"].get("sent"), 1, confirm)
+        opened, posted = confirm["requests"]
+        self.assertEqual(opened["body"], {"recipient_id": "1001"})
+        self.assertEqual(opened["states"], ["queued"], "opening a DM must not mark the message as sending")
+        self.assertTrue(posted["url"].endswith("/channels/555/messages"))
+        self.assertEqual({c["status"] for c in self.settings()["channels"]}, {"active"})
+
+        self.job("greenhouse:acme:1", title="Robotics Intern")
+        self.job("greenhouse:acme:2", title="Robotics Technician")
+        self.make_due()
+        jobs = self.tick()
+        # Someone whose new jobs don't all match is looked at once a run, not until the run gives up.
+        self.assertEqual(jobs["summary"].get("claims"), 2, jobs)
+        self.assertEqual(jobs["summary"].get("sent"), 2, jobs)
+        for request in jobs["requests"]:
+            self.assertIn("Robotics Intern", json.dumps(request["body"]))
+        self.make_due()
+        self.assertEqual(self.tick()["requests"], [])
+
+    def test_a_job_that_changed_mid_run_waits_for_the_next_run(self):
+        self.activate()
+        self.job("greenhouse:acme:1")
+        claim = self.claim()["claims"][0]
+        self.conn.execute("update public.jobs set closed_at = now()")
+        self.assertIsNone(self.batch(claim, ["greenhouse:acme:1"]))
+        self.job("greenhouse:acme:2")
+        self.assertEqual(self.claim()["claims"], [])
+        self.make_due()
+        self.assertEqual(len(self.claim()["claims"]), 1)
+
+    def test_pausing_an_already_blocked_channel_does_not_claim_a_week(self):
+        self.activate()
+        self.conn.execute("update public.alert_settings set status = 'paused', paused_reason = 'dm_blocked'")
+        self.assertNotEqual(self.rpc("alert_discord_action", "1001", "pause_week", role="service_role"), "paused")
 
     @unittest.skipUnless(os.environ.get("ALERT_PEAK_TEST") == "1", "set ALERT_PEAK_TEST=1 for the alert peak benchmark")
     def test_peak_wire_bytes_storage_and_claim_plan(self):

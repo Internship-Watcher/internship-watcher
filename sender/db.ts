@@ -19,6 +19,8 @@ export function unpackCandidates(packed: string): Claim["candidates"] {
   return candidates;
 }
 
+// The postgres package rewrites a parameter to suit its type: times lose their microseconds, and the
+// string "true" becomes false. Send those as text and let the database convert them.
 export function makeDatabase(sql: Sql): Database {
   return {
     async alert_tick_begin(worker) {
@@ -52,13 +54,13 @@ export function makeDatabase(sql: Sql): Database {
       const [row] = await sql<{ value: Prepared[] }>`
         select public.alert_create_batch(${worker}::uuid, ${user}::uuid, ${channel}::text,
           ${kind}::text, array(select jsonb_array_elements_text(${sql.json(identities)}::jsonb)),
-          ${through}::timestamptz, ${sql.json(deliveries)}::jsonb) as value`;
+          ${through}::text::timestamptz, ${sql.json(deliveries)}::jsonb) as value`;
       return row.value;
     },
 
     async alert_begin_send(worker, delivery, checkOnly = false) {
       const [row] = await sql<{ value: boolean }>`
-        select public.alert_begin_send(${worker}::uuid, ${String(delivery)}::bigint, ${String(checkOnly)}::boolean) as value`;
+        select public.alert_begin_send(${worker}::uuid, ${String(delivery)}::bigint, ${String(checkOnly)}::text::boolean) as value`;
       return row.value;
     },
 
