@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { feedHref, POSTED_LABEL, type FeedFilters } from "@/lib/feed";
 
 const fmt = (value: number) => value.toLocaleString("en-US");

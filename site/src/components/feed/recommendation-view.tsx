@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { feedHref, type FeedFilters } from "@/lib/feed";
 
 type RecommendationState = "signed-out" | "setup" | "empty" | "error" | "ready";
@@ -28,7 +28,7 @@ export function RecommendationHeader({ filters, state, count, topOnly }: { filte
           <p className="recommendation-eyebrow">{topOnly ? "From your companies" : "Your shortlist"}</p>
           <h2>{count} {count === 1 ? "match" : "matches"} for you</h2>
         </div>
-        <Link prefetch={false} className="recommendation-secondary" href="/settings#st-prefs-heading">Preferences</Link>
+        <Link className="recommendation-secondary" href="/settings#st-prefs-heading">Preferences</Link>
       </section>
     );
   }

@@ -5,6 +5,7 @@
 
 import hashlib
 import json
+import os
 import re
 import time
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from urllib.parse import quote, urlparse
 import requests
 
 import oracle_boards
+import usajobs_feed
 from job_feeds import BOARD_APIS, INVALID_DB_TEXT, board_text, board_url, company_board, feed_items, valid_posting_id
 from job_utils import canonical_url, clean_job, clean_text, term_matches
 from project_config import workday_link_checks_enabled
@@ -36,6 +38,8 @@ VANSHB03_URL = (
     "https://raw.githubusercontent.com/vanshb03/"
     "Summer2027-Internships/dev/.github/scripts/listings.json"
 )
+
+HACKEDRICO_URL = "https://raw.githubusercontent.com/HackedRico/2027-cyber-jobs/main/listings.json"
 
 HEADERS = {"User-Agent": "internship-watcher/1.0 (personal job alert script)"}
 TIMEOUT = 20
@@ -223,7 +227,9 @@ def _fetch_direct_board(ats, board, title_field, location_fields, url_fields):
                 raise ValueError("Invalid board URL")
             jobs.append({"id": f"{ats}:{board}:{row['id']}",
                          "title": board_text(row.get(title_field)),
-                         "location": board_text(location), "url": link})
+                         "location": board_text(location), "url": link,
+                         **({"posted_at": row["publishedAt"]} if ats == "ashby"
+                            and isinstance(row.get("publishedAt"), str) else {})})
         except ValueError:
             SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False, "alert_only": True,
                                   "error": "Malformed board posting"}
@@ -302,6 +308,7 @@ def fetch_smartrecruiters(company_id: str):
                         "title": job["name"],
                         "location": place,
                         "url": f"{public_url}/{quote(posting_id, safe='')}",
+                        **({"posted_at": job["releasedDate"]} if isinstance(job.get("releasedDate"), str) else {}),
                     })
                 if offset + len(items) >= total or len(items) < SMARTRECRUITERS_PAGE_SIZE:
                     break
@@ -502,8 +509,11 @@ def title_excluded(title, cfg):
 def listing_matches(job, cfg):
     title = job["title"]
     terms = cfg.get("terms", cfg.get("simplify", {}).get("terms", []))
+    include = cfg.get("include_keywords", ["intern"])
+    if job.get("feed") == "usajobs" and matches("intern", include, []):
+        include = [*include, "student trainee"]
     return (not title_excluded(title, cfg)
-            and matches(title, cfg.get("include_keywords", ["intern"]), cfg.get("exclude_keywords", []))
+            and matches(title, include, cfg.get("exclude_keywords", []))
             and not location_excluded(job.get("location", ""), cfg.get("exclude_locations", []))
             and term_matches(job, terms, cfg.get("keep_unknown_terms", True)))
 
@@ -628,6 +638,7 @@ def fetch_simplify(cfg):
             "url": j.get("url", ""),
             "category": category,
             "date_posted": j.get("date_posted"),
+            "posted_at": j.get("date_posted"),
         }
         (aged if isinstance(j.get("date_posted"), (int, float)) and j["date_posted"] < cutoff else out).append(job)
     return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(data, "simplify", cfg), aged_jobs=aged)
@@ -666,6 +677,7 @@ def fetch_vanshb03(cfg):
             "location": ", ".join((j.get("locations") or [])[:3]),
             "url": j.get("url") or "",
             "date_posted": j.get("date_posted"),
+            "posted_at": j.get("date_posted"),
         })
     posting_links = ()
     if workday_link_checks_enabled(cfg):
@@ -673,6 +685,113 @@ def fetch_vanshb03(cfg):
                               for item in items if item.get("url"))
     return FeedJobs(out, present_ids, inactive_ids, _excluded_feed_ids(items, "vanshb03", cfg),
                     aged_jobs=aged, posting_links=posting_links)
+
+
+def _hackedrico_row(item):
+    """The row with its job ID and first-added day, or None if its shape is wrong."""
+    if not isinstance(item, dict):
+        return None
+    texts = [item.get(field) for field in ("company", "role", "location", "type", "url", "date_added")]
+    # A closed row has an empty url and may keep the old link in last_url.
+    last_url = item.get("last_url")
+    texts.append("" if last_url is None else last_url)
+    if (any(not isinstance(text, str) or INVALID_DB_TEXT.search(text) for text in texts)
+            or not (item.get("closed") is None or type(item["closed"]) is bool)):
+        return None
+    try:
+        added = datetime.strptime(item["date_added"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        link = clean_text(item["url"] or (last_url if item.get("closed") else ""))
+        job_id = None
+        if urlparse(link).scheme.lower() in ("http", "https"):
+            key = canonical_url(link)
+            # The list has no IDs. The database and site cap an ID at 512 characters.
+            job_id = "hackedrico:" + (key if len(key) <= 500 else hashlib.sha256(key.encode()).hexdigest())
+    except ValueError:
+        return None
+    return item, job_id, added
+
+
+def fetch_hackedrico(cfg):
+    """The internships in HackedRico/2027-cyber-jobs. The list has no season field."""
+    feed = cfg.get("hackedrico", {})
+    url = feed.get("url", HACKEDRICO_URL)
+    items = source_items(url, allow_bad_rows=True)
+    rows = [_hackedrico_row(item) for item in items]
+    valid = [row for row in rows if row is not None]
+    if len(valid) != len(rows):
+        SOURCE_HEALTH[url] = {**SOURCE_HEALTH.get(url, {}), "ok": False,
+                              "alert_only": True, "error": "Malformed feed listing"}
+    interns = [row for row in valid if row[0]["type"] == "intern"]
+    if "raw_postings" in SOURCE_HEALTH.get(url, {}):
+        # Count internships only, so a list that stops labelling them shows as empty.
+        SOURCE_HEALTH[url].update(raw_postings=len(interns), empty_grace_hours=5)
+
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=feed.get("max_age_days", 14))
+    present, inactive, excluded, kept = set(), set(), set(), set()
+    out, aged = {}, {}
+    for item, job_id, added in interns:
+        if job_id is None:
+            continue
+        if item.get("closed"):
+            inactive.add(job_id)
+            continue
+        present.add(job_id)
+        (excluded if title_excluded(item["role"], cfg) else kept).add(job_id)
+        (aged if added.date() < cutoff else out)[job_id] = {
+            "id": job_id,
+            "terms": [],
+            "company": item["company"],
+            "title": item["role"],
+            "location": item["location"],
+            "url": item["url"],
+            "date_posted": added.timestamp(),
+        }
+    complete = len(valid) == len(rows)
+    return FeedJobs(list(out.values()), present if complete else None,
+                    inactive - present if complete else None,
+                    title_excluded_ids=excluded - kept, aged_jobs=list(aged.values()))
+
+
+def fetch_usajobs(searches, cfg, started_at):
+    """Collect USAJOBS searches already running alongside the other feeds."""
+    postings = {}
+    error = None
+    for future in searches:
+        rows, search_error = future.result()
+        error = error or search_error
+        for job_id, row in rows.items():
+            # The searches can overlap. A later deadline keeps a live posting open.
+            if job_id not in postings or row.closes_at > postings[job_id].closes_at:
+                postings[job_id] = row
+
+    roles = board_roles(cfg)
+    now = time.time()
+    present, inactive, jobs = set(), set(), []
+    for row in postings.values():
+        if row.closes_at <= now:
+            inactive.add(row.id)
+            continue
+        present.add(row.id)
+        title = row.internship_title(roles)
+        if title:
+            jobs.append({
+                "id": row.id,
+                "feed": "usajobs",
+                "company": row.company,
+                "title": title,
+                "location": row.location,
+                "url": f"https://www.usajobs.gov/job/{row.id.removeprefix('usajobs:')}",
+                "date_posted": row.posted_at,
+                "posted_at": row.posted_at,
+            })
+
+    record = {"ok": error is None, "last_attempt": started_at, "alert_only": True}
+    if error:
+        record["error"] = error
+    else:
+        record.update(raw_postings=len(jobs), empty_grace_hours=5)
+    SOURCE_HEALTH[usajobs_feed.URL] = record
+    return FeedJobs(jobs, present if not error else None, inactive if not error else None)
 
 
 JOBRIGHT_MIN_ROWS_PER_REPO = 20
@@ -755,6 +874,7 @@ def fetch_jobright(cfg):
                     "location": m["location"],
                     "url": link,
                     "date_posted": posted.timestamp(),
+                    "posted_at": posted.timestamp(),
                 }
             )
         if not table_ended or malformed or len(repo_ids) < JOBRIGHT_MIN_ROWS_PER_REPO or len(repo_ids) != parsed_rows:
@@ -790,6 +910,22 @@ class DiscoveredJobs(list):
 
 
 def discover(cfg):
+    if not cfg.get("usajobs", {}).get("enabled", True):
+        return _discover(cfg)
+    email = os.getenv("USAJOBS_EMAIL", "").strip()
+    key = os.getenv("USAJOBS_API_KEY", "").strip()
+    if not email or not key:
+        return _discover(cfg)
+    now = time.time()
+    last_attempt = SOURCE_HEALTH.get(usajobs_feed.URL, {}).get("last_attempt")
+    if type(last_attempt) in (int, float) and 0 <= now - last_attempt < usajobs_feed.READ_INTERVAL:
+        return _discover(cfg, unchanged_sources=frozenset({usajobs_feed.URL}))
+    with ThreadPoolExecutor(max_workers=len(usajobs_feed.SEARCHES)) as executor:
+        searches = [executor.submit(usajobs_feed.search, title, email, key) for title in usajobs_feed.SEARCHES]
+        return _discover(cfg, usajobs_searches=searches, usajobs_started_at=now)
+
+
+def _discover(cfg, *, usajobs_searches=(), usajobs_started_at=0.0, unchanged_sources=frozenset()):
     jobs = []
     aged = []
     boards = {}
@@ -822,12 +958,11 @@ def discover(cfg):
     link_checks_enabled = workday_link_checks_enabled(cfg)
     laptop = None
     laptop_checked_at = None
-    unchanged_sources = frozenset()
     if use_laptop and (workday or jobright_enabled or link_checks_enabled):
         try:
             loaded = loader([company_board(c) for c in workday])
             if isinstance(loaded, UnchangedResults):
-                unchanged_sources = frozenset([LAPTOP_RESULTS_URL, *(
+                unchanged_sources = unchanged_sources.union([LAPTOP_RESULTS_URL, *(
                     board_url("workday", company_board(c)) for c in workday
                 )])
             else:
@@ -888,7 +1023,7 @@ def discover(cfg):
     with ThreadPoolExecutor(max_workers=24) as executor:
         other_results = list(executor.map(company_jobs, others))
     roles = board_roles(cfg)
-    workday_results = [] if unchanged_sources else [workday_jobs(c) for c in workday]
+    workday_results = [] if LAPTOP_RESULTS_URL in unchanged_sources else [workday_jobs(c) for c in workday]
     for company, found in other_results + workday_results:
         # Non-top boards are broad employers: keep only titles in a configured role.
         wanted = found if company.get("top", True) or roles is None else [
@@ -902,8 +1037,9 @@ def discover(cfg):
         feeds.add("boards")
     link_checks = laptop.get("link_checks", {}) if laptop and link_checks_enabled else {}
     workday_link_feed_jobs = []
+    feed_urls = {"simplify": SIMPLIFY_URL, "vanshb03": VANSHB03_URL, "hackedrico": HACKEDRICO_URL}
     for name, fetcher in (("simplify", fetch_simplify), ("vanshb03", fetch_vanshb03),
-                           ("jobright", fetch_jobright)):
+                           ("hackedrico", fetch_hackedrico), ("jobright", fetch_jobright)):
         if cfg.get(name, {}).get("enabled", name == "simplify"):
             try:
                 before = dict(SOURCE_HEALTH)
@@ -913,7 +1049,7 @@ def discover(cfg):
                                               if link["id"] in link_checks]
                 jobs.extend({**j, "feed": name} for j in found)
                 aged.extend({**j, "feed": name} for j in getattr(found, "aged_jobs", ()))
-                urls = ([cfg.get(name, {}).get("url", SIMPLIFY_URL if name == "simplify" else VANSHB03_URL)]
+                urls = ([cfg.get(name, {}).get("url", feed_urls[name])]
                         if name != "jobright" else
                         [f"https://raw.githubusercontent.com/jobright-ai/{repo}/master/README.md"
                          for repo in cfg.get(name, {}).get("repos", [])])
@@ -928,6 +1064,13 @@ def discover(cfg):
                         feed_title_excluded_ids[name] = getattr(found, "title_excluded_ids", set())
             except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 SOURCE_HEALTH[name] = {"ok": False, "error": type(exc).__name__}
+    if usajobs_searches:
+        found = fetch_usajobs(usajobs_searches, cfg, usajobs_started_at)
+        jobs.extend(found)
+        if found.present_ids is not None:
+            feeds.add("usajobs")
+            feed_present_ids["usajobs"] = found.present_ids
+            feed_inactive_ids["usajobs"] = found.inactive_ids
     def eligible(listings):
         for job in listings:
             try:

@@ -4,20 +4,20 @@ import { cacheSlot, type SharedRead } from "./shared-public-cache.ts";
 
 import { feedHeadAt, validateFeedHead, type FeedHead as Head } from "./publication-heads.ts";
 
-export { validateFeedHead } from "./publication-heads.ts";
-
 export type PublicFeedSnapshot = { jobs: Candidate[]; companies: string[]; updatedAt?: number; version?: number };
 export type FeedUpdate = Head & { jobs: Candidate[]; removed: string[]; companies?: string[]; reset?: boolean };
 type FeedState = PublicFeedSnapshot & Head;
 type FeedSource = {
   now?: () => number;
   shared: SharedRead;
+  /** The CDN's copy of a day's checkpoint, or null. Tried before the shared one. */
+  published?: (day: number) => Promise<unknown>;
   head: () => Promise<Head | null>;
   read: (since: number | null) => Promise<FeedUpdate>;
   fallback: () => Promise<PublicFeedSnapshot>;
 };
 
-const CHECKPOINT_MS = 24 * 60 * 60_000;
+export const CHECKPOINT_MS = 24 * 60 * 60_000;
 const LEGACY_MS = 60 * 60_000;
 
 const strings = (value: unknown): value is string[] =>
@@ -32,6 +32,10 @@ function validJob(job: Candidate) {
       job.member_role_labels.every(label => typeof label?.company === "string" && typeof label.title === "string"))) &&
     Number.isFinite(Date.parse(job.first_seen)) && Number.isFinite(Date.parse(job.last_seen));
 }
+
+/** One full copy a day, shared by every server. */
+export const readCheckpoint = (shared: SharedRead, day: number, read: FeedSource["read"]) =>
+  shared(`feed-checkpoint:${day}`, async () => checked(await read(null), null));
 
 function checked(update: FeedUpdate, since: number | null) {
   validateFeedHead(update);
@@ -76,19 +80,28 @@ function merge(update: FeedUpdate, base?: FeedState): FeedState {
   };
 }
 
-export function createFeedLoader({ now = Date.now, shared, head, read, fallback }: FeedSource) {
+export function createFeedLoader({ now = Date.now, shared, published, head, read, fallback }: FeedSource) {
   let current: FeedState | undefined;
   let legacy: PublicFeedSnapshot | undefined;
   let legacySlot: number | undefined;
 
   const full = (key: string) => shared(key, async () => checked(await read(null), null));
 
+  const daily = async (day: number) => {
+    try {
+      const update = await published?.(day);
+      if (update) return merge(checked(update as FeedUpdate, null));
+    } catch (error) {
+      console.error("CDN feed checkpoint unavailable, using the shared copy", error);
+    }
+    return merge(await readCheckpoint(shared, day, read));
+  };
+
   return async (): Promise<PublicFeedSnapshot> => {
     const at = now();
     const day = cacheSlot(at, CHECKPOINT_MS);
     // Just after midnight UTC, only yesterday's checkpoint may be cached.
-    const checkpoint = () => full(`feed-checkpoint:${day}`).then(value => merge(value))
-      .catch(() => full(`feed-checkpoint:${day - 1}`).then(value => merge(value)));
+    const checkpoint = () => daily(day).catch(() => daily(day - 1));
     let tip: Head | null;
     try {
       tip = await feedHeadAt(shared, at, head);

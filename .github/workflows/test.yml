@@ -9,6 +9,10 @@ on:
       - 'scripts/db_test.sh'
       - 'requirements.txt'
       - 'internship-pinger/**'
+      - 'sender/**'
+      - 'site/src/lib/**'
+      - 'site/package-lock.json'
+      - 'site/eslint.config.mjs'
       - '.github/workflows/**'
 permissions:
   contents: read
@@ -27,6 +31,12 @@ jobs:
         with:
           node-version: '22'
       - run: node --test internship-pinger/worker.test.js
+      - run: npm test --prefix sender
+      - run: npm ci --prefix site --ignore-scripts
+      - name: Check alert sender and matcher
+        run: |
+          site/node_modules/.bin/eslint --config site/eslint.config.mjs sender/*.ts site/src/lib/alert-match*.ts
+          site/node_modules/.bin/tsc -p sender
 
   db:
     runs-on: ubuntu-latest
@@ -59,6 +69,10 @@ jobs:
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/feed_snapshot_test.sql
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - run: npm ci --prefix sender --ignore-scripts
       - run: python -m unittest discover -s tests -v
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres

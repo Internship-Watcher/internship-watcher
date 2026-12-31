@@ -34,6 +34,8 @@ jobs:
         id: sync-jobs
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
+          USAJOBS_EMAIL: ${{ secrets.USAJOBS_EMAIL }}
           PIPELINE_HEALTH_URL: ${{ vars.PIPELINE_HEALTH_URL }}
           PIPELINE_HEALTH_TOKEN: ${{ secrets.PIPELINE_HEALTH_TOKEN }}
           POSTING_CANDIDATES: ${{ runner.temp }}/posting-candidates.json

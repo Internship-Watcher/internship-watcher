@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 
 const SOLE_SIGN_IN = "Discord is your only way to sign in, so it can’t be disconnected.";
 
-export function DiscordRow({ userId, user }: { userId: string; user: User | null }) {
+export function DiscordRow({ userId, user, onDisconnected }: { userId: string; user: User | null; onDisconnected?: () => void }) {
   const [identities, setIdentities] = useState(user?.identities ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -65,6 +65,7 @@ export function DiscordRow({ userId, user }: { userId: string; user: User | null
       }
       setIdentities(data.identities.filter((identity) => identity.provider !== "discord"));
       setDisconnected(true);
+      onDisconnected?.();
     } catch (err) {
       console.error("Failed to unlink Discord", err);
       setError("Couldn’t disconnect Discord right now. Please try again.");

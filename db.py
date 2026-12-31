@@ -1,6 +1,7 @@
 """Database writes for discovered jobs and the repository default company list."""
 from collections.abc import Set
 from contextlib import nullcontext
+import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -9,6 +10,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from alert_suppression import posted_at, release_new_jobs
 from compressed_json import storable_text
 from job_utils import job_identity
 from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, default_top_names
@@ -89,18 +91,16 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
             job.get("category"),
             now,
             now,
+            posted_at(job),
         )
     rows = list(rows_by_id.values())
     if not rows:
         return set()
 
     batch_size = 1000
-    row_placeholders = sql.SQL("({})").format(
-        sql.SQL(", ").join(sql.Placeholder() for _ in rows[0])
-    )
     statement = sql.SQL("""with written as (
         insert into public.jobs
-        (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen)
+        (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen{alert_columns})
         values {values}
         on conflict (id) do update set
           identity = excluded.identity,
@@ -111,6 +111,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
           terms = excluded.terms,
           source = excluded.source,
           category = excluded.category,
+          {update_posted_at}
           last_seen = greatest(public.jobs.last_seen, excluded.last_seen),
           closed_at = null
         where (public.jobs.closed_at is null or public.jobs.closed_at <=
@@ -125,6 +126,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
            or public.jobs.terms is distinct from excluded.terms
            or public.jobs.source is distinct from excluded.source
            or public.jobs.category is distinct from excluded.category
+           {check_posted_at}
            or public.jobs.closed_at is not null
            or public.jobs.last_seen <= excluded.last_seen - interval '1 hour')
         returning id, (xmax = 0) as inserted
@@ -150,14 +152,39 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None):
                                        then %s::double precision else %s::double precision end""",
                          (Jsonb([{"name": key, "ids": ids} for key, ids in workday_returns.items()]),
                           observed.timestamp(), now.timestamp()))
+        columns = conn.execute("""select count(*) = 2 from pg_catalog.pg_attribute
+                                  where attrelid = 'public.jobs'::regclass and not attisdropped
+                                    and attname in ('posted_at', 'alert_suppressed')""").fetchone()
+        alerts = bool(columns and columns[0] is True)
+        alert_columns = sql.SQL(", posted_at, alert_suppressed" if alerts else "")
+        update_posted_at = sql.SQL("posted_at = coalesce(excluded.posted_at, public.jobs.posted_at)," if alerts else "")
+        check_posted_at = sql.SQL(
+            "or (excluded.posted_at is not null and public.jobs.posted_at is distinct from excluded.posted_at)" if alerts else ""
+        )
+        if not alerts:
+            rows = [row[:-1] for row in rows]
+        row_placeholders = sql.SQL("({}{})").format(
+            sql.SQL(", ").join(sql.Placeholder() for _ in rows[0]), sql.SQL(", true" if alerts else "")
+        )
         for start in range(0, len(rows), batch_size):
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
-            query = statement.format(values=values_sql)
+            query = statement.format(values=values_sql, alert_columns=alert_columns,
+                                     update_posted_at=update_posted_at, check_posted_at=check_posted_at)
             params = [value for row in batch for value in row]
             params.append(_timestamp(workday_checked_at))
             returned = conn.execute(query, params).fetchall()
             inserted_ids.update(job_id for (job_id,) in returned)
+        if alerts and inserted_ids:
+            try:
+                with conn.transaction():
+                    release_new_jobs(conn, {job_id: rows_by_id[job_id][-1] for job_id in inserted_ids}, now)
+            except psycopg.Error as exc:
+                if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+                    raise
+                logging.getLogger(__name__).warning(
+                    "New jobs remain suppressed after alert classification failed (%s)", type(exc).__name__
+                )
     return inserted_ids
 
 
@@ -211,7 +238,7 @@ def close_confirmed_workday_jobs(removed_ids, seen_ids, now, checked_at):
 
 # A feed must retain at least this fraction of its previously open jobs.
 MIN_FEED_RETAINED_FRACTION = 0.5
-FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "jobright"})
+FEEDS_SUPPORTING_CLOSURE = frozenset({"simplify", "vanshb03", "hackedrico", "jobright", "usajobs"})
 
 
 MISSING_GRACE_SECONDS = 24 * 60 * 60
@@ -432,11 +459,12 @@ def read_data_summary(now):
     - newest_first_seen: max(jobs.first_seen), read from jobs_first_seen_idx;
     - postings_snapshot_at: the one posting_snapshot row's generated_ms, in seconds.
     - open_jobs_by_source: the same visible feed groups, counted by source;
-    - database_bytes: the size of the whole database.
+    - database_bytes: the size of the whole database;
+    - alerts: whether job alerts can send, why they stopped, and when the sender last ran.
     Never raises: these checks must not fail a pipeline run.
     """
     summary: dict[str, Any] = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None,
-                               "database_bytes": None}
+                               "database_bytes": None, "alerts": None}
     reads = {
         "open_jobs": ("""select count(*) from public.feed_jobs
                          where last_seen >= %s - make_interval(days => %s)""",
@@ -447,6 +475,11 @@ def read_data_summary(now):
         "open_jobs_by_source": (OPEN_JOBS_BY_SOURCE_SQL, (_timestamp(now), SITE_WINDOW_DAYS),
                                 _open_jobs_by_source),
         "database_bytes": ("select pg_database_size(current_database())", None, int),
+        # Fails, and so stays unknown, until the alert tables exist.
+        "alerts": ("""select jsonb_build_object('sends_enabled', sends_enabled, 'pause_reason', pause_reason,
+                        'last_tick_at', extract(epoch from last_tick_at),
+                        'failed', coalesce(last_summary ? 'error', false)) from public.alert_control where id""",
+                   None, dict),
     }
     try:
         conn = connect()

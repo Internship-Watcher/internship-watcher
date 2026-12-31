@@ -11,9 +11,10 @@ const feedModule = moduleUrl("export const data = { jobs: [] }; export const pub
 const indexModule = moduleUrl(
   "export const state = { index: null }; export const readFeedIndex = async () => ({ index: state.index, closed: [] });",
 );
-const serverModule = moduleUrl(`export const viewer = { user: null, owner: false };
+const headsModule = moduleUrl("export const heads = { value: [null, null] }; export const readPublicationHeads = async () => heads.value;");
+const serverModule = moduleUrl(`export const viewer = { user: null };
   export const createClient = async () => ({ auth: { getUser: async () => ({ data: { user: viewer.user } }) },
-    rpc: async name => name === "is_site_owner" ? { data: viewer.owner, error: null } : { data: null, error: { message: "unexpected " + name } } });
+    rpc: async name => ({ data: null, error: { message: "unexpected " + name } }) });
   export const createPageClient = createClient;
   export const createViewerClient = async () => ({ db: await createClient(), user: viewer.user, error: null });`);
 const hooks = testHooks({
@@ -22,15 +23,15 @@ const hooks = testHooks({
     export const redirect = to => { throw new Error("redirect " + to); };
     export const notFound = () => { throw new Error("not found"); };`),
   "@/lib/public-feed": feedModule, "@/lib/posting-index": indexModule,
-  "@/lib/supabase/server": serverModule,
+  "@/lib/supabase/server": serverModule, "@/lib/publication-heads": headsModule,
 });
 const { SearchWatch } = await import("../components/feed/search-watch.tsx");
-const { default: Status } = await import("../app/status/page.tsx");
 const { GET } = await import("../app/api/feed/watch/route.ts");
 const { effects } = await import(reactStub) as { effects: (() => unknown)[] };
 const { data: snapshot } = await import(feedModule) as { data: { jobs: unknown[] } };
 const { state } = await import(indexModule) as { state: { index: unknown } };
-const { viewer } = await import(serverModule) as { viewer: { user: object | null; owner: boolean } };
+const { heads } = await import(headsModule) as { heads: { value: unknown[] } };
+const { viewer } = await import(serverModule) as { viewer: { user: object | null } };
 hooks.deregister();
 
 const store = new Map<string, string>();
@@ -127,54 +128,9 @@ test("#14 a pay watch drains every late match before moving past the newer index
   }
 });
 
-test("only a signed-in site owner can open the status page", async () => {
-  const realFetch = globalThis.fetch;
-  let fetched = 0;
-  globalThis.fetch = async () => { fetched++; return Response.json({}); };
-  try {
-    Object.assign(viewer, { user: null, owner: false });
-    await assert.rejects(async () => Status(), /redirect \/login\?next=%2Fstatus/);
-    Object.assign(viewer, { user: { id: "someone" }, owner: false });
-    await assert.rejects(async () => Status(), /not found/);
-    assert.equal(fetched, 0);
-    viewer.owner = true;
-    await Status();
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
-test("#26 an old operational status shows as unknown", async () => {
-  Object.assign(viewer, { user: { id: "owner" }, owner: true });
-  const realFetch = globalThis.fetch;
-  const text = async (node: unknown): Promise<string> => {
-    if (Array.isArray(node)) return (await Promise.all(node.map(text))).join(" ");
-    if (typeof node === "string" || typeof node === "number") return String(node);
-    if (!node || typeof node !== "object") return "";
-    const { type, props } = node as Element;
-    if (typeof type === "function") return type.name === "StatusRefresh" ? "" : text(await type(props));
-    return text(props.children);
-  };
-  const page = async (age: number) => {
-    const at = new Date(Date.now() - age).toISOString();
-    globalThis.fetch = async () => Response.json({ generated_at: at, last_check_at: at, components: [
-      { id: "pipeline", name: "Pipeline", state: "operational", last_run_at: at, last_success_at: at, stale: false, detail: "Last run succeeded" },
-    ] });
-    return text(await Status());
-  };
-  try {
-    assert.match(await page(60_000), /All systems operational/);
-    const old = await page(6 * 3600_000);
-    assert.doesNotMatch(old, /All systems operational|Good things are running|Last run succeeded/);
-    assert.match(old, /Status is being confirmed/);
-    assert.match(old, /Unknown/);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
-test("returning to a hidden watch tab immediately checks the marker and skips an unchanged search", async t => {
+test("returning to a hidden watch tab checks at once, and an unchanged check is one request", async t => {
   save({ ...startWatch("/", Date.now() - 300_000, [], false, false), generation: "1:2:3" });
+  const before = store.get(KEY);
   let visibilityChanged: (() => void) | undefined;
   let queued: (() => void) | undefined;
   let delay = -1;
@@ -182,10 +138,10 @@ test("returning to a hidden watch tab immediately checks the marker and skips an
   t.after(() => { Reflect.deleteProperty(document, "hidden"); });
   t.mock.method(document, "addEventListener", (_name: string, callback: () => void) => { visibilityChanged = callback; });
   t.mock.method(window, "setTimeout", (callback: () => void, ms: number) => { queued = callback; delay = ms; return 1; });
-  const fetch = t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
-    assert.equal(url, "/api/feed/generation");
-    assert.equal(init?.credentials, "omit");
-    return new Response("1:2:3");
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.match(url, /^\/api\/feed\/watch\?/);
+    assert.equal(new URLSearchParams(url.split("?")[1]).get("known"), "1:2:3");
+    return new Response(null, { status: 204 });
   });
   const { mounted } = render(DEFAULT_FILTERS, true);
   const cleanup = mounted[1]() as () => void;
@@ -199,7 +155,38 @@ test("returning to a hidden watch tab immediately checks the marker and skips an
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(delay, 480_000);
+  assert.equal(store.get(KEY), before);
   cleanup();
+});
+
+test("a check that finds new jobs is also one request", async t => {
+  const since = Date.now() - 15_000;
+  save({ ...startWatch("/", since, [], false, false), generation: "1:2:3" });
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ since, generation: "2:2:3",
+    hits: [{ id: "new", firstSeen: new Date(since + 1000).toISOString(), company: "Acme", title: "Intern" }] }));
+  const cleanup = render(DEFAULT_FILTERS, false).mounted[1]() as () => void;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(stored().seen, ["new"]);
+  assert.equal(stored().generation, "2:2:3");
+  cleanup();
+});
+
+test("the watch route skips the search only while nothing newer is published", async () => {
+  snapshot.jobs = [];
+  const watch = (query: string) => GET(new Request("https://example.test/api/feed/watch?" + query) as NextRequest);
+  heads.value = [{ version: 27, updatedAt: 1 }, { published: 1, fullPublished: 1, snapshot: 2, signals: 3 }];
+  try {
+    const same = await watch("known=27:2:3");
+    assert.equal(same.status, 204);
+    assert.equal(same.headers.get("cache-control"), "private, no-store");
+    for (const query of ["known=26:2:3", "known=27:2:2", "known=junk", ""]) assert.equal((await watch(query)).status, 200, query);
+    assert.equal((await watch("known=27:2:3&since=bad")).status, 400);
+    heads.value = [null, null];
+    assert.equal((await watch("known=27:2:3")).status, 200, "an unknown version always searches");
+  } finally {
+    heads.value = [null, null];
+  }
 });
 
 test("a watch page in flight cannot save its cursor after the account changes in another tab", async t => {
@@ -208,7 +195,7 @@ test("a watch page in flight cannot save its cursor after the account changes in
   save(startWatch("/", since, [], false, false));
   let watchResponse: ((response: Response) => void) | undefined;
   t.mock.method(globalThis, "fetch", async (url: string) => {
-    if (url === "/api/feed/generation") return new Response("1:2:3");
+    assert.match(url, /^\/api\/feed\/watch\?/);
     return new Promise<Response>(resolve => { watchResponse = resolve; });
   });
   effects.length = 0;

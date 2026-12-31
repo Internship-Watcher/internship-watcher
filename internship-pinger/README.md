@@ -33,7 +33,7 @@ After each run, `pipeline.py` sends source names, status, counts and times to `P
 - a source has been failing for **5 hours**, even if the pipeline run succeeded;
 - the laptop's Workday results are over **3 hours** old. This is one alert, not one per board, and it doesn't prove the laptop is off;
 - the last completed scan is over **30 minutes** old, or the report is missing;
-- a source that used to return postings has been empty for **72 hours** (company board) or **5 hours** (SimplifyJobs, vanshb03). The pipeline closes an empty board's jobs at 96 hours, so the alert comes first.
+- a source that used to return postings has been empty for **72 hours** (company board) or **5 hours** (SimplifyJobs, vanshb03, HackedRico, USAJOBS). The pipeline closes an empty board's jobs at 96 hours, so the alert comes first.
 
 Empty is measured before our job filters. Unchanged (HTTP 304), failed, skipped and stale scans neither start nor clear that clock. For Workday it uses the time the laptop looked.
 
@@ -48,6 +48,7 @@ A run can succeed and still leave the data wrong, so each report also has a `dat
 | `newest_first_seen` | When the newest job was found | Nothing new in 24 hours |
 | `postings_snapshot_at` | Age of the website's full posting scan | Over 36 hours. Full-scan coverage expires at 48 |
 | `database_bytes` | Size of the Supabase database (500 MB is free) | It reaches 250 MB. Clears below 240 MB |
+| `alerts` | Whether job alerts can send, and when the sender last ran | The sender stopped itself (Discord flagged the bot or rejected its token), a run failed, or sending is on and nothing has run for an hour. Quiet when a person turned sending off |
 | `open_jobs_by_source`, `open_jobs_by_source_24h_max` | The same counts for each source type | A type is below half its high, if that high is at least 50 |
 
 The limits are `DATA_LIMITS` in `worker.js`. The 24-hour window must match `OPEN_JOBS_BASELINE_SECONDS` in `source_health.py`.
@@ -70,7 +71,7 @@ All of this is stored in one Durable Object named `monitor-v1`. Renaming or dele
 
 ## Public status
 
-`GET /status.json` needs no sign-in and feeds the website's status page. It shows each workflow's state, last run, last success and last check, from the latest saved check. It is cached for 60 seconds and never calls GitHub. A check over 30 minutes old shows as unknown.
+`GET /status.json` needs no sign-in. Use it to check a deployment. It shows each workflow's state, last run, last success and last check, from the latest saved check. It is cached for 60 seconds and never calls GitHub. A check over 30 minutes old shows as unknown.
 
 It never includes credentials, links or raw health data. Daily history isn't available yet.
 

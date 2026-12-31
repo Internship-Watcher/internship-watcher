@@ -1,9 +1,10 @@
+import { fetchCheckpoint } from "./feed-checkpoint.ts";
 import { loadFeedHead, publicDataClient } from "./publication-heads.ts";
 import { prepareFeed } from "./feed-selection.ts";
 import { cleanListing } from "./listing-text.ts";
 import type { Candidate } from "./recommendation-types";
 import { PUBLIC_CHECK_MS, readSharedPublic } from "./shared-public-cache.ts";
-import { createFeedLoader, normalizeFeedCompanies, type FeedUpdate, type PublicFeedSnapshot } from "./versioned-feed.ts";
+import { createFeedLoader, normalizeFeedCompanies, readCheckpoint, type FeedUpdate, type PublicFeedSnapshot } from "./versioned-feed.ts";
 
 const FRESH_MS = 60_000;
 const MAX_STALE_MS = 5 * 60_000;
@@ -104,15 +105,20 @@ async function loadSnapshot(): Promise<PublicFeedSnapshot> {
   return { jobs, companies };
 }
 
+async function readUpdate(since: number | null) {
+  const { data, error } = await publicDataClient().rpc("read_feed_changes", { since_version: since })
+    .abortSignal(AbortSignal.timeout(10_000));
+  if (error) throw new Error(`Could not load public feed changes: ${error.message}`);
+  return data as unknown as FeedUpdate;
+}
+
+export const sharedCheckpoint = (day: number) => readCheckpoint(readSharedPublic, day, readUpdate);
+
 const loadPublishedFeed = createFeedLoader({
   shared: readSharedPublic,
+  published: fetchCheckpoint,
   head: loadFeedHead,
-  read: async since => {
-    const { data, error } = await publicDataClient().rpc("read_feed_changes", { since_version: since })
-      .abortSignal(AbortSignal.timeout(10_000));
-    if (error) throw new Error(`Could not load public feed changes: ${error.message}`);
-    return data as unknown as FeedUpdate;
-  },
+  read: readUpdate,
   fallback: loadSnapshot,
 });
 

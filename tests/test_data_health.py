@@ -34,7 +34,7 @@ class ReadDataSummaryTests(unittest.TestCase):
         with patch.object(db, "connect", return_value=conn):
             summary = db.read_data_summary(NOW)
         self.assertEqual(summary, {"open_jobs": 812, "newest_first_seen": newest.timestamp(),
-                                   "postings_snapshot_at": 1_765_700_000.0, "database_bytes": None})
+                                   "postings_snapshot_at": 1_765_700_000.0, "database_bytes": None, "alerts": None})
         # Each read stands alone: one failure must not abort the others' transaction.
         self.assertTrue(conn.autocommit)
         queries = [c.args[0] for c in conn.execute.call_args_list]
@@ -49,19 +49,19 @@ class ReadDataSummaryTests(unittest.TestCase):
         conn = fake_conn(RuntimeError("boom"), (None,), None)
         with patch.object(db, "connect", return_value=conn):
             self.assertEqual(db.read_data_summary(NOW),
-                             {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None, "database_bytes": None})
+                             {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None, "database_bytes": None, "alerts": None})
 
     def test_no_database_is_all_unknown(self):
         with patch.object(db, "connect", side_effect=RuntimeError("DATABASE_URL is not set")):
             self.assertEqual(db.read_data_summary(NOW),
-                             {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None, "database_bytes": None})
+                             {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None, "database_bytes": None, "alerts": None})
 
     def test_source_counts_include_zeroes_and_use_the_site_window(self):
         conn = fake_conn((812,), (None,), (None,), ({"ashby": 400, "workday": 412},))
         with patch.object(db, "connect", return_value=conn):
             counts = db.read_data_summary(NOW).get("open_jobs_by_source")
         self.assertEqual(counts, dict.fromkeys(
-            ("greenhouse", "lever", "smartrecruiters", "oracle", "simplify", "vanshb03", "jobright"), 0)
+            ("greenhouse", "lever", "smartrecruiters", "oracle", "simplify", "vanshb03", "hackedrico", "jobright", "usajobs"), 0)
             | {"ashby": 400, "workday": 412})
         query, params = conn.execute.call_args_list[3].args
         self.assertIn("from public.feed_jobs", query)
@@ -169,7 +169,7 @@ class MonitorPayloadTests(unittest.TestCase):
              patch("pipeline.requests.post", return_value=MagicMock(status_code=204)) as post:
             self.assertTrue(pipeline.publish_monitor_health(health))
         self.assertEqual(post.call_args.kwargs["json"], {"last_completed_scan": 1000, "sources": {}, "data": {
-            "database_bytes": None, "open_jobs": 5, "newest_first_seen": 900.5, "postings_snapshot_at": None, "open_jobs_24h_max": 9}})
+            "database_bytes": None, "alerts": None, "open_jobs": 5, "newest_first_seen": 900.5, "postings_snapshot_at": None, "open_jobs_24h_max": 9}})
 
 
 class DatabaseSizeTests(unittest.TestCase):

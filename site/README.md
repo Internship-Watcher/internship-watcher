@@ -2,7 +2,7 @@
 
 The Internship Watcher website: a Next.js app that shows the jobs the pipeline saves in Supabase. People sign in with Discord or Google to track applications.
 
-**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Feed filters and Your companies](#feed-filters-and-your-companies) · [Tracker](#tracker) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Public pages](#public-pages) · [Status page and analytics](#status-page-and-analytics) · [Company icons](#company-icons)
+**Contents:** [Run it locally](#run-it-locally) · [Environment variables](#environment-variables) · [Sign-in](#sign-in) · [Hosting on Vercel](#hosting-on-vercel) · [Checks](#checks) · [How the feed loads](#how-the-feed-loads) · [Feed filters and Your companies](#feed-filters-and-your-companies) · [Tracker](#tracker) · [Alerts](#alerts) · [Role details](#role-details) · [Pay and sponsorship filters](#pay-and-sponsorship-filters) · [Public pages](#public-pages) · [Company icons](#company-icons)
 
 ## Run it locally
 
@@ -26,12 +26,12 @@ To use your own Supabase project instead, apply every migration in `supabase/mig
 | `NEXT_PUBLIC_SUPABASE_URL` | Yes | Public project URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes | Public key (`sb_publishable_…`) |
 | `POSTING_INDEX_SOURCE` | On a host | Set to `supabase` to read [pay and sponsorship data](#pay-and-sponsorship-filters) from the database instead of local files |
-| `STATUS_JSON_URL` | No | The alert Worker's `/status.json`, if it isn't at the default address |
-| `ANALYTICS_SALT` | For analytics | Random **private** value that makes visitor IDs anonymous |
-| `SUPABASE_SERVICE_ROLE_KEY` | For analytics and deleting accounts | **Private** Supabase key with full access |
+| `SUPABASE_SERVICE_ROLE_KEY` | For deleting accounts | **Private** Supabase key with full access |
 | `NEXT_PUBLIC_SITE_URL` | No | The site's public address, used in link previews. Without it, Vercel's production address is used, then `localhost` |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | For phone alerts | Public Web Push key, the same as the sender's `VAPID_PUBLIC_KEY` |
+| `DISCORD_APP_PUBLIC_KEY` | For Discord alerts | The Discord app's public key, used to check button clicks |
 
-The two public values are safe in a browser, because database rules control what each account can reach. The two analytics values are not. Set them only on the server, never with a `NEXT_PUBLIC_` prefix, and never commit them. Leave both empty to turn analytics off. Git ignores `.env.local`.
+The two `NEXT_PUBLIC_SUPABASE_` values are safe in a browser, because database rules control what each account can reach. `SUPABASE_SERVICE_ROLE_KEY` is not. Set it only on the server, never with a `NEXT_PUBLIC_` prefix, and never commit it. Git ignores `.env.local`.
 
 ## Sign-in
 
@@ -44,7 +44,7 @@ In **Supabase Dashboard → Authentication → URL Configuration**, set the Site
 
 For Discord and Google, set each provider's OAuth callback/redirect URI to the Supabase callback URL shown in that provider's Supabase configuration panel. In Supabase Auth provider settings, enable **Allow manual linking** so an existing signed-in account can connect Discord from Settings.
 
-Feed pages and searches share one verified account lookup per request. A signed-out feed visit or watch check makes no session lookup. The server uses Supabase Auth to verify the session. Middleware refreshes an expired one before a page renders, because pages cannot save the new cookies. Account deletion and owner pages still use `getUser()` for their authorization checks.
+Feed pages and searches share one verified account lookup per request. A signed-out feed visit or watch check makes no session lookup. The server uses Supabase Auth to verify the session. Middleware refreshes an expired one before a page renders, because pages cannot save the new cookies. It stops retrying after about 5 seconds; if Supabase could not be reached, the cookie is kept and the page offers a retry instead of a sign-in. Account deletion still uses `getUser()` for its authorization check.
 
 ### If sign-in fails
 
@@ -92,17 +92,17 @@ NEXT_PUBLIC_SUPABASE_URL=https://load-check.invalid NEXT_PUBLIC_SUPABASE_ANON_KE
 node scripts/load-check.mjs --people 100
 ```
 
-The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, watched searches, the public generation check, and analytics. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--cdn-misses`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before the public generation route was added.
+The script runs the production request handler in memory with 22,750 synthetic jobs and fixture Auth and database responses. It measures CPU and gzip bytes for HTML, search, and watched searches with and without new jobs. The monthly estimate uses 10 page views, three extra searches, and eight watched hours per person per day, and triples local CPU. It counts a full watch check at every polling interval by default. Use `--changes-per-day 48` to model one publication every 10 minutes. `--cold-starts`, `--start-units`, `--check-units`, `--deployments`, `--icon-revisions`, `--refreshes`, and `--public-mb` let you vary the hosting assumptions. `--dir <site-directory> --before` measures a build from before watched searches could skip an unchanged version.
 
-The default estimate allows 1,000 first-page-equivalent cold starts and 43,200 CDN misses per month. These are planning assumptions. The shared Supabase payload budget is estimated separately at 436 MB per month. It includes 30 daily feed checkpoints, 60 posting snapshots, 4,300 warm deltas, 2,500 distinct cold catch-ups, and 17,280 metadata reads. The model adds the measured private response bytes and prints the cold-start headroom at the measured request costs.
+The default estimate allows 1,000 first-page-equivalent cold starts per month. This is a planning assumption: Vercel doesn't say how long an idle server stays up on the free plan. Each start is charged 25 Data Cache read units of 8 KB, and each five-minute check 8. The shared Supabase payload budget is estimated separately at 436 MB per month. It includes 30 daily feed checkpoints, 60 posting snapshots, 4,300 warm deltas, 2,500 distinct cold catch-ups, and 17,280 metadata reads. The model adds the measured private response bytes and prints the cold-start headroom at the measured request costs.
 
 ## How the feed loads
 
-Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
+Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the last 45 days and the default companies. On the live site, a starting server downloads that checkpoint from the CDN through `/api/feed/checkpoint/<day>`, because the free plan limits Data Cache reads by size. It reads the Data Cache directly if that fails, and always does on previews. This needs Vercel's system environment variables, which are on by default. Don't set `maxDuration`, `runtime` or `preferredRegion` on a page or route: Vercel would give it a separate server with its own copy of the jobs. Servers keep the merged copy in memory, check the publication version every five minutes and read only the changes they missed. Personal results are calculated per request.
 
 The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed.
 
-A watched search checks every eight minutes while visible and every nine minutes while hidden. Returning to the tab checks immediately. The browser asks `/api/feed/generation` first, without cookies. The CDN can serve that public feed and posting version for one minute. The browser runs the saved search when the underlying data changes, when it has more matches to read, or when it cannot get a usable version. Changes to **Your companies** made in this browser also invalidate that watch. A running tab normally alerts within 15 minutes of publication. The browser can pause background tabs, and closing the tab stops checks.
+A watched search checks every eight minutes while visible and every nine minutes while hidden. Returning to the tab checks immediately. Each check is one request to `/api/feed/watch` with the last feed and posting version the tab saw. The server answers 204 without searching while that version is still current. The browser leaves the version out, so the search always runs, when it has more matches to read, when a posting's pay or sponsorship data expires, or after **Your companies** changes in this browser. A running tab normally alerts within 15 minutes of publication. The browser can pause background tabs, and closing the tab stops checks.
 A server starting after midnight UTC can recover from yesterday's shared checkpoint during an outage.
 
 The database snapshot keeps the other source's posting when it and a Jobright listing uniquely match each other. The match uses the same title words (ignoring intern and internship variants), equivalent company names, a shared city, and compatible seasons. It recognizes select longer company names and common standalone cities. Ambiguous listings stay separate. A matched company board's closure wins. If a matched aggregate listing closes and Jobright still lists the job, the feed can show the Jobright link. Either copy keeps its saved or hidden history in the merged opening.
@@ -122,6 +122,13 @@ The first page and `GET /api/feed` use the same filters and order. Changing a fi
 ## Tracker
 
 The tracker opens sorted by last activity. Applied and follow-up dates can be changed or cleared, and **Remove** deletes a role with its notes and status history after asking. The feed's quick unsave never deletes notes.
+
+## Alerts
+
+**Settings → Alerts** has three cards. Desktop is the existing **Watch search**. Discord and Phone are off until turned on, and say "Coming soon" while their key above is missing or migration `20270101000900_alerts.sql` isn't applied. Matching is shared with the sender in `src/lib/alert-match.ts`. The daily estimate runs over the last seven days of the feed for the account shown in Settings. Turn off, Discord Stop, and Pause cancel any earlier Turn on still in progress.
+
+- **Phone:** web push. `public/sw.js` only shows alerts and opens links on this site. Signing out removes that browser's subscription. Removing a phone in Settings only unsubscribes this browser when it still uses the address saved for the displayed account. `/phone-alerts` is the setup guide for iPhone and Android.
+- **Discord buttons:** in the Discord Developer Portal, set **Interactions Endpoint URL** to `https://<site>/api/discord/interactions` after the site has `DISCORD_APP_PUBLIC_KEY` and `SUPABASE_SERVICE_ROLE_KEY`. Discord saves the URL only if the site answers its signed test.
 
 ## Role details
 
@@ -187,22 +194,13 @@ It runs at login and at 17 minutes past each hour, only while you are signed in.
 
 ## Public pages
 
-`/privacy` and `/terms` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder for now. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
+`/privacy` and `/phone-alerts` work signed out and are linked from the footer; the sign-in page links to `/privacy`. `/terms` is a placeholder that nothing links to yet. Keep the privacy page true to what the code stores, and change its "Last updated" date when you change the text. Contact links are constants in `src/lib/contact.ts`: problems go to public GitHub issues, and a Discord feedback link appears once `DISCORD_FEEDBACK_URL` is set. Unknown addresses show `src/app/not-found.tsx`, and `src/app/opengraph-image.tsx` draws the link preview image.
 
-## Status page and analytics
+`src/app/robots.ts` asks search engines to skip filter links, account pages and `/api/`, and asks a few heavy crawlers to stay away. Each filter combination is its own address, so without this a crawler could use up the hosting plan. Crawlers can ignore the file: if Vercel's usage page shows a jump, block that crawler's user agent in the Vercel Firewall.
 
-**Status page:** `/status` is only for accounts listed in `public.site_owners`, and nothing links to it. It reads the alert Worker's `/status.json`, which anyone with that address can open. Open tabs ask again every minute, and a check over 30 minutes old shows as Unknown. Before relying on it, confirm the address returns a recent `last_check_at` and some `components`.
+Import `Link` from `@/components/app-link`, not `next/link`: it turns off background loading of linked pages, which would add one or two server renders to every page view.
 
-**Analytics:** `/analytics` is only for accounts listed in `public.site_owners`. To turn it on:
-
-1. Apply the migrations, then have a database administrator add the owners' account IDs to `public.site_owners`.
-2. Set `ANALYTICS_SALT` and `SUPABASE_SERVICE_ROLE_KEY` on the server, for the same Supabase project.
-3. Visit the site, then check that the visit shows on the dashboard. The collector answers 204 even when it saves nothing, so also look for write warnings in the server log.
-4. Check that an account that isn't an owner can't open `/analytics` or `/status`.
-
-The pipeline purges page views older than 13 months in daily batches.
-
-Daily visitors are estimates, not unique people across days. A session ends after 30 minutes without activity, or at midnight UTC. Open jobs are counted without duplicates, while discovery volume counts every source's copy.
+The job list, sign-in page and header get the Supabase browser client through `loadClient` in `src/lib/supabase/lazy-client.ts`, so it downloads only when someone signs in, saves something or is already signed in. `next.config.mjs` stops other sites from showing this one in a frame.
 
 ## Company icons
 

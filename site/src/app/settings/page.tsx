@@ -1,4 +1,7 @@
-import { createPageClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
+import { createPageClient, getPageViewer } from "@/lib/supabase/server";
+import { sessionUnavailable } from "@/lib/supabase/viewer";
+import { SessionError } from "@/components/session-error";
 import { SettingsPage } from "@/components/settings/settings-page";
 import { uniqueCompanies } from "@/lib/companies";
 import { loadDismissals } from "@/lib/dismissals";
@@ -31,18 +34,17 @@ async function loadKnownCompanies() {
 }
 
 export default async function Settings() {
-  const supabase = await createPageClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
+  const [supabase, { viewer: user, error }] = await Promise.all([createPageClient(), getPageViewer()]);
+  if (sessionUnavailable(error)) return <div className="container page"><SessionError href="/settings" /></div>;
+  if (!user) redirect("/login?next=%2Fsettings");
   const [hiddenRoles, knownCompanies] = await Promise.all([loadHiddenRoles(supabase, user.id), loadKnownCompanies()]);
   return (
     <SettingsPage
       userId={user.id}
-      email={user.email ?? ""}
+      email={user.email}
       hiddenRoles={hiddenRoles}
       knownCompanies={knownCompanies}
+      discordReady={Boolean(process.env.DISCORD_APP_PUBLIC_KEY)}
     />
   );
 }

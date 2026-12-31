@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import Link from "next/link";
+import Link from "@/components/app-link";
 import { useRouter } from "next/navigation";
 import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, parseSearch, searchTerms, type FeedFilters } from "@/lib/feed";
 import type { FeedPage } from "@/lib/feed-server";
 import { setDismissed } from "@/lib/dismissals";
-import { createClient } from "@/lib/supabase/client";
+import { loadClient } from "@/lib/supabase/lazy-client";
 import { Digest } from "./digest";
 import { FeedControls } from "./feed-controls";
 import { FeedList } from "./feed-list";
@@ -87,17 +87,24 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   }, [navigate]);
 
   useEffect(() => {
-    const { data: { subscription } } = createClient().auth.onAuthStateChange((event, session) => {
-      // The server already checked the session this page loaded with. Reacting to it here
-      // could refresh forever when the browser still holds a session the server rejects.
-      if (event === "INITIAL_SESSION") return;
-      if ((session?.user.id ?? null) === page.userId) return;
-      active.current?.abort();
-      watchViewer.abort();
-      setViewerChanged(true);
-      router.refresh();
-    });
-    return () => subscription.unsubscribe();
+    // Signed out, the next request notices a sign-in from another tab.
+    if (!page.userId) return;
+    let stop: (() => void) | null = null, left = false;
+    loadClient().then(({ auth }) => {
+      if (left) return;
+      const { data: { subscription } } = auth.onAuthStateChange((event, session) => {
+        // The server already checked the session this page loaded with. Reacting to it here
+        // could refresh forever when the browser still holds a session the server rejects.
+        if (event === "INITIAL_SESSION") return;
+        if ((session?.user.id ?? null) === page.userId) return;
+        active.current?.abort();
+        watchViewer.abort();
+        setViewerChanged(true);
+        router.refresh();
+      });
+      stop = () => subscription.unsubscribe();
+    }).catch(error => console.error("Failed to follow the signed-in account", error));
+    return () => { left = true; stop?.(); };
   }, [page.userId, router, watchViewer]);
 
   function change(patch: Partial<FeedFilters>) {
@@ -123,7 +130,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
     setSaving(true);
     setSaveFailed(false);
     try {
-      await setDismissed(createClient(), userId, key, hide);
+      await setDismissed(await loadClient(), userId, key, hide);
       setUndo(hide ? { user: userId, key } : null);
       if (request === active.current) await navigate(page.filters, false);
     } catch {
