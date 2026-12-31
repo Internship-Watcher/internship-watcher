@@ -124,18 +124,18 @@ test("posting payload is shared by generated_ms and a missing publication retain
   });
   const firstServer = server();
   const secondServer = server();
-  assert.deepEqual(await Promise.all([firstServer(), secondServer()]), [{ snapshot: { version: now }, signals: [], publication: { published: 0, fullPublished: 0 } }, { snapshot: { version: now }, signals: [], publication: { published: 0, fullPublished: 0 } }]);
+  assert.deepEqual(await Promise.all([firstServer(), secondServer()]), [{ snapshot: { version: now }, generation: { snapshot: now, signals: 0, published: 0, fullPublished: 0 }, signals: [], publication: { published: 0, fullPublished: 0 } }, { snapshot: { version: now }, generation: { snapshot: now, signals: 0, published: 0, fullPublished: 0 }, signals: [], publication: { published: 0, fullPublished: 0 } }]);
   time += 300_000;
-  assert.deepEqual(await firstServer(), { snapshot: { version: now }, signals: [], publication: { published: 0, fullPublished: 0 } });
+  assert.deepEqual(await firstServer(), { snapshot: { version: now }, generation: { snapshot: now, signals: 0, published: 0, fullPublished: 0 }, signals: [], publication: { published: 0, fullPublished: 0 } });
   assert.deepEqual(requests, [now]);
   time += 300_000;
   generation = time;
-  assert.deepEqual(await secondServer(), { snapshot: { version: time }, signals: [], publication: { published: 0, fullPublished: 0 } });
-  assert.deepEqual(await firstServer(), { snapshot: { version: time }, signals: [], publication: { published: 0, fullPublished: 0 } });
+  assert.deepEqual(await secondServer(), { snapshot: { version: time }, generation: { snapshot: time, signals: 0, published: 0, fullPublished: 0 }, signals: [], publication: { published: 0, fullPublished: 0 } });
+  assert.deepEqual(await firstServer(), { snapshot: { version: time }, generation: { snapshot: time, signals: 0, published: 0, fullPublished: 0 }, signals: [], publication: { published: 0, fullPublished: 0 } });
   const good = time;
   time += 300_000;
   generation = null;
-  assert.deepEqual(await firstServer(), { snapshot: { version: good }, signals: [], publication: { published: 0, fullPublished: 0 } });
+  assert.deepEqual(await firstServer(), { snapshot: { version: good }, generation: { snapshot: good, signals: 0, published: 0, fullPublished: 0 }, signals: [], publication: { published: 0, fullPublished: 0 } });
   assert.deepEqual(requests, [now, good]);
 });
 
@@ -209,15 +209,15 @@ test("posting head shares independent payloads and only reloads the part that ch
     readSignals: async version => { signals.push(version); return [version]; },
   });
   const a = server(), b = server();
-  assert.deepEqual(await a(), { snapshot: now, signals: [], publication: { published: 0, fullPublished: 0 } });
+  assert.deepEqual(await a(), { snapshot: now, signals: [], generation: { snapshot: now, signals: 0, published: 0, fullPublished: 0 }, publication: { published: 0, fullPublished: 0 } });
   time += 300_000;
-  assert.deepEqual(await b(), { snapshot: now, signals: [], publication: { published: 0, fullPublished: 0 } });
+  assert.deepEqual(await b(), { snapshot: now, signals: [], generation: { snapshot: now, signals: 0, published: 0, fullPublished: 0 }, publication: { published: 0, fullPublished: 0 } });
   head = { ...head, signals: 1, published: time };
   time += 300_000;
-  assert.deepEqual(await Promise.all([a(), b()]), Array(2).fill({ snapshot: now, signals: [1],
+  assert.deepEqual(await Promise.all([a(), b()]), Array(2).fill({ snapshot: now, signals: [1], generation: head,
     publication: { published: now + 300_000, fullPublished: 0 } }));
   time += 300_000;
-  assert.deepEqual(await a(), { snapshot: now, signals: [1], publication: { published: now + 300_000, fullPublished: 0 } });
+  assert.deepEqual(await a(), { snapshot: now, signals: [1], generation: head, publication: { published: now + 300_000, fullPublished: 0 } });
   assert.deepEqual(heads, [now, now + 300_000, now + 600_000, now + 900_000]);
   assert.deepEqual(snapshots, [now]);
   assert.deepEqual(signals, [1]);

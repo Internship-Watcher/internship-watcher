@@ -18,7 +18,7 @@ SIGNAL_HOSTS = frozenset({
     "boards.greenhouse.io", "job-boards.greenhouse.io", "jobs.lever.co", "jobs.ashbyhq.com",
 })
 SIGNAL_SOURCES = frozenset({"greenhouse", "lever", "ashby"})
-OTHER_BOARDS = frozenset({"workday", "jobright", "smartrecruiters"})
+OTHER_BOARDS = frozenset({"workday", "jobright", "smartrecruiters", "oracle"})
 ROOT = Path(__file__).resolve().parent
 
 

@@ -1,0 +1,82 @@
+{
+  "first": {
+    "items": [
+      {
+        "SiteNumber": "nfcu",
+        "Keyword": "internship",
+        "TotalJobsCount": 3,
+        "Limit": 2,
+        "Offset": 0,
+        "requisitionList": [
+          {
+            "Id": "32341",
+            "Title": "Summer Associate Internship (Internal Audit - Operational Audit)",
+            "PrimaryLocation": "Vienna, VA, United States",
+            "PostedDate": "2026-09-09"
+          },
+          {
+            "Id": "32362",
+            "Title": "Summer Associate Internship (Internal Communications Specialist)",
+            "PrimaryLocation": "Vienna, VA, United States",
+            "PostedDate": "2026-09-09"
+          }
+        ]
+      }
+    ]
+  },
+  "second": {
+    "items": [
+      {
+        "SiteNumber": "nfcu",
+        "Keyword": "internship",
+        "TotalJobsCount": 3,
+        "Limit": 2,
+        "Offset": 2,
+        "requisitionList": [
+          {
+            "Id": "32106",
+            "Title": "Summer Associate Internship (Decision Quality & Portfolio Signal Effectiveness)",
+            "PrimaryLocation": "Pensacola, FL, United States",
+            "PostedDate": "2026-09-09"
+          }
+        ]
+      }
+    ]
+  },
+  "co-op": {
+    "items": [
+      {
+        "SiteNumber": "nfcu",
+        "Keyword": "co-op",
+        "TotalJobsCount": 0,
+        "Limit": 2,
+        "Offset": 0,
+        "requisitionList": []
+      }
+    ]
+  },
+  "coop": {
+    "items": [
+      {
+        "SiteNumber": "nfcu",
+        "Keyword": "coop",
+        "TotalJobsCount": 0,
+        "Limit": 2,
+        "Offset": 0,
+        "requisitionList": []
+      }
+    ]
+  },
+  "empty": {
+    "items": [
+      {
+        "SiteNumber": "nfcu",
+        "Keyword": "internship",
+        "TotalJobsCount": 0,
+        "Limit": 2,
+        "Offset": 0,
+        "requisitionList": []
+      }
+    ]
+  }
+}

@@ -1,8 +1,9 @@
+import { userCompanies } from "./companies";
 import { loadDismissals } from "./dismissals";
 import { loadProfile } from "./recommendation-profile";
 import { hasPreferences } from "./recommendations";
 import { shortlist } from "./recommendation-feed";
-import { hasActiveFilters, dedupeCompanies, type DB, type FeedFilters, type FeedRow } from "./feed";
+import { hasActiveFilters, type DB, type FeedFilters, type FeedRow } from "./feed";
 import { feedAlternatives } from "./feed-alternatives";
 import { selectFeed } from "./feed-selection";
 import { pageRoles, pageWindow, type Cursor, type RolePageRequest } from "./feed-pagination";
@@ -14,11 +15,7 @@ import { companyKey } from "./listing-text";
 import { roleRow } from "./feed-row";
 import { PAGE_SIZE } from "./utils";
 
-export async function userCompanies(db: DB, userId: string) {
-  const { data, error } = await db.from("user_top_company_overrides").select("company").eq("user_id", userId).eq("action", "add").limit(1000);
-  if (error) throw error;
-  return dedupeCompanies(data.map(row => row.company));
-}
+export { userCompanies } from "./companies";
 
 // Public data is shared. Personal lists, filters, tracker state and counts live only for this request.
 export async function latestPage(db: DB, filters: FeedFilters, userId: string | null, now: number,

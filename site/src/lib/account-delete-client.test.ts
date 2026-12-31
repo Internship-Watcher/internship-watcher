@@ -18,7 +18,7 @@ test("each delete failure says what happened", () => {
 
 test("deleting clears this account's saved search and the visit cookies, nothing else", () => {
   const store = new Map([
-    ["intrn:watch:v1:me", "{}"], ["intrn:watch:v1:me:polled", "1"],
+    ["intrn:watch:v1:me", "{}"], ["intrn:watch:v1:me:polled", "1"], ["intrn:watch:v1:me:companies", "revision"],
     ["intrn:watch:v1:anon", "{}"], ["theme", "light"],
   ]);
   const cookies: string[] = [];

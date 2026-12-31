@@ -229,6 +229,29 @@
   ],
   "companies": [
     {
+      "name": "Texas Instruments",
+      "ats": "oracle",
+      "board": "edbz.fa.us2.oraclecloud.com/CX"
+    },
+    {
+      "name": "Vertiv",
+      "ats": "oracle",
+      "board": "egup.fa.us2.oraclecloud.com/CX",
+      "top": false
+    },
+    {
+      "name": "Navy Federal",
+      "ats": "oracle",
+      "board": "fa-etbx-saasfaprod1.fa.ocs.oraclecloud.com/nfcu",
+      "top": false
+    },
+    {
+      "name": "Nokia",
+      "ats": "oracle",
+      "board": "fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com/CX_1",
+      "top": false
+    },
+    {
       "name": "NVIDIA",
       "ats": "workday",
       "tenant": "nvidia",
@@ -2724,6 +2747,1272 @@
       "site": "Radiance_External",
       "host": "wd12",
       "top": false
+    },
+    {
+      "name": "Federal Reserve",
+      "ats": "workday",
+      "tenant": "rb",
+      "site": "FRS",
+      "host": "wd5",
+      "top": false,
+      "workday_facets": {
+        "jobFamilyGroup": [
+          "7d6846e26d9a015f1a7eb38300023a0b"
+        ]
+      }
+    },
+    {
+      "name": "Moog",
+      "ats": "workday",
+      "tenant": "moog",
+      "site": "moog_external_career_site",
+      "host": "wd5",
+      "top": false,
+      "workday_facets": {
+        "workerSubType": [
+          "5601b8111949102e1147d236ce4a0000",
+          "5601b8111949102e1147d2d08ef60000"
+        ]
+      }
+    },
+    {
+      "name": "Highmark Health",
+      "ats": "workday",
+      "tenant": "highmarkhealth",
+      "site": "highmark",
+      "host": "wd1",
+      "top": false,
+      "workday_facets": {
+        "jobFamilyGroup": [
+          "a5e8692f5a3101037aedbf73176faee6"
+        ]
+      }
+    },
+    {
+      "name": "CoStar Group",
+      "ats": "workday",
+      "tenant": "costar",
+      "site": "Costar_Campus",
+      "host": "wd1",
+      "top": false
+    },
+    {
+      "name": "Bosch",
+      "ats": "smartrecruiters",
+      "board": "BoschGroup",
+      "top": false
+    },
+    {
+      "name": "Renesas Electronics",
+      "ats": "smartrecruiters",
+      "board": "RenesasElectronics",
+      "top": false
+    },
+    {
+      "name": "Klaviyo",
+      "ats": "greenhouse",
+      "board": "klaviyocampus",
+      "top": false
+    },
+    {
+      "name": "Wabtec",
+      "ats": "smartrecruiters",
+      "board": "Wabtec",
+      "top": false
+    },
+    {
+      "name": "Garda Capital Partners",
+      "ats": "greenhouse",
+      "board": "gardacp",
+      "top": false
+    },
+    {
+      "name": "Gallup",
+      "ats": "greenhouse",
+      "board": "gallup",
+      "top": false
+    },
+    {
+      "name": "Brain Co.",
+      "ats": "ashby",
+      "board": "brainco",
+      "top": false
+    },
+    {
+      "name": "Audax Group",
+      "ats": "greenhouse",
+      "board": "audaxgroup",
+      "top": false
+    },
+    {
+      "name": "Mill",
+      "ats": "greenhouse",
+      "board": "mill",
+      "top": false
+    },
+    {
+      "name": "Amperesand",
+      "ats": "greenhouse",
+      "board": "amperesand",
+      "top": false
+    },
+    {
+      "name": "Stand Together",
+      "ats": "lever",
+      "board": "standtogether",
+      "top": false
+    },
+    {
+      "name": "Graphcore",
+      "ats": "greenhouse",
+      "board": "graphcore",
+      "top": false
+    },
+    {
+      "name": "National Life",
+      "ats": "greenhouse",
+      "board": "nationallifeinsurancecompany",
+      "top": false
+    },
+    {
+      "name": "Sigma Computing",
+      "ats": "greenhouse",
+      "board": "sigmacomputing",
+      "top": false
+    },
+    {
+      "name": "Quadric",
+      "ats": "ashby",
+      "board": "quadric",
+      "top": false
+    },
+    {
+      "name": "Farmers Mutual Hail",
+      "ats": "greenhouse",
+      "board": "farmersmutualhailinsurancecompany",
+      "top": false
+    },
+    {
+      "name": "Assured Guaranty",
+      "ats": "greenhouse",
+      "board": "assuredguaranty",
+      "top": false
+    },
+    {
+      "name": "Interco",
+      "ats": "smartrecruiters",
+      "board": "Interco",
+      "top": false
+    },
+    {
+      "name": "Normal Computing",
+      "ats": "ashby",
+      "board": "normalcomputing",
+      "top": false
+    },
+    {
+      "name": "Armadin",
+      "ats": "ashby",
+      "board": "armadin",
+      "top": false
+    },
+    {
+      "name": "Niantic Spatial",
+      "ats": "ashby",
+      "board": "niantic-spatial",
+      "top": false
+    },
+    {
+      "name": "OpenGov",
+      "ats": "ashby",
+      "board": "opengov",
+      "top": false
+    },
+    {
+      "name": "G2",
+      "ats": "ashby",
+      "board": "G2",
+      "top": false
+    },
+    {
+      "name": "Genesis Molecular AI",
+      "ats": "ashby",
+      "board": "genesis-molecular-ai",
+      "top": false
+    },
+    {
+      "name": "Gas South",
+      "ats": "greenhouse",
+      "board": "gassouth",
+      "top": false
+    },
+    {
+      "name": "IEX",
+      "ats": "greenhouse",
+      "board": "iex-interns",
+      "top": false
+    },
+    {
+      "name": "Patreon",
+      "ats": "ashby",
+      "board": "patreon",
+      "top": false
+    },
+    {
+      "name": "Cartesian Systems",
+      "ats": "greenhouse",
+      "board": "cartesiansystems",
+      "top": false
+    },
+    {
+      "name": "Diversified Automation",
+      "ats": "lever",
+      "board": "diversified-automation",
+      "top": false
+    },
+    {
+      "name": "Valstad",
+      "ats": "ashby",
+      "board": "valstad",
+      "top": false
+    },
+    {
+      "name": "Canva",
+      "ats": "smartrecruiters",
+      "board": "Canva",
+      "top": false
+    },
+    {
+      "name": "Composio",
+      "ats": "ashby",
+      "board": "composio",
+      "top": false
+    },
+    {
+      "name": "Ambrook",
+      "ats": "ashby",
+      "board": "ambrook",
+      "top": false
+    },
+    {
+      "name": "Sage",
+      "ats": "greenhouse",
+      "board": "sage49",
+      "top": false
+    },
+    {
+      "name": "Rivet Industries",
+      "ats": "ashby",
+      "board": "rivet",
+      "top": false
+    },
+    {
+      "name": "WhiteWater Midstream",
+      "ats": "greenhouse",
+      "board": "whitewatermidstream",
+      "top": false
+    },
+    {
+      "name": "Bland AI",
+      "ats": "ashby",
+      "board": "bland",
+      "top": false
+    },
+    {
+      "name": "TELUS Digital",
+      "ats": "ashby",
+      "board": "telus-digital",
+      "top": false
+    },
+    {
+      "name": "Geotab",
+      "ats": "greenhouse",
+      "board": "internshiplist2000",
+      "top": false
+    },
+    {
+      "name": "Syngenta Group",
+      "ats": "smartrecruiters",
+      "board": "SyngentaGroup",
+      "top": false
+    },
+    {
+      "name": "Winsupply",
+      "ats": "smartrecruiters",
+      "board": "Winsupply1",
+      "top": false
+    },
+    {
+      "name": "The Exploration Company",
+      "ats": "ashby",
+      "board": "the-exploration-company",
+      "top": false
+    },
+    {
+      "name": "Loram",
+      "ats": "smartrecruiters",
+      "board": "Loram1",
+      "top": false
+    },
+    {
+      "name": "Garner Health",
+      "ats": "greenhouse",
+      "board": "garnerhealth",
+      "top": false
+    },
+    {
+      "name": "Man Group",
+      "ats": "greenhouse",
+      "board": "mangroup",
+      "top": false
+    },
+    {
+      "name": "CHAOS Industries",
+      "ats": "greenhouse",
+      "board": "chaosindustries",
+      "top": false
+    },
+    {
+      "name": "Neighbor",
+      "ats": "lever",
+      "board": "neighbor",
+      "top": false
+    },
+    {
+      "name": "Pilot Company",
+      "ats": "smartrecruiters",
+      "board": "PilotCompany",
+      "top": false
+    },
+    {
+      "name": "Barnes & Thornburg",
+      "ats": "ashby",
+      "board": "barnes",
+      "top": false
+    },
+    {
+      "name": "Hudl",
+      "ats": "greenhouse",
+      "board": "hudl",
+      "top": false
+    },
+    {
+      "name": "Swarm Aero",
+      "ats": "ashby",
+      "board": "swarmaero",
+      "top": false
+    },
+    {
+      "name": "The MJ Companies",
+      "ats": "greenhouse",
+      "board": "themjcos",
+      "top": false
+    },
+    {
+      "name": "Fortune Brands",
+      "ats": "smartrecruiters",
+      "board": "FortuneBrands",
+      "top": false
+    },
+    {
+      "name": "MegazoneCloud",
+      "ats": "ashby",
+      "board": "megazone",
+      "top": false
+    },
+    {
+      "name": "Relay",
+      "ats": "greenhouse",
+      "board": "relaypro",
+      "top": false
+    },
+    {
+      "name": "EQT",
+      "ats": "greenhouse",
+      "board": "eqtcorporation",
+      "top": false
+    },
+    {
+      "name": "XPENG Motors",
+      "ats": "greenhouse",
+      "board": "xpengmotors",
+      "top": false
+    },
+    {
+      "name": "DRW",
+      "ats": "greenhouse",
+      "board": "drwuniversityjobs",
+      "top": false
+    },
+    {
+      "name": "GCM Grosvenor",
+      "ats": "greenhouse",
+      "board": "gcmgrosvenor",
+      "top": false
+    },
+    {
+      "name": "Perchwell",
+      "ats": "ashby",
+      "board": "Perchwell",
+      "top": false
+    },
+    {
+      "name": "Dandy",
+      "ats": "ashby",
+      "board": "dandy",
+      "top": false
+    },
+    {
+      "name": "ShopBack",
+      "ats": "lever",
+      "board": "shopback-2",
+      "top": false
+    },
+    {
+      "name": "Cadence Solutions",
+      "ats": "greenhouse",
+      "board": "solutions",
+      "top": false
+    },
+    {
+      "name": "CapTech Consulting",
+      "ats": "smartrecruiters",
+      "board": "CapTechConsulting",
+      "top": false
+    },
+    {
+      "name": "ServiceNow",
+      "ats": "smartrecruiters",
+      "board": "ServiceNow",
+      "top": false
+    },
+    {
+      "name": "Bracebridge Capital",
+      "ats": "greenhouse",
+      "board": "bracebridgecapital",
+      "top": false
+    },
+    {
+      "name": "Humble Robotics",
+      "ats": "lever",
+      "board": "humble-robotics",
+      "top": false
+    },
+    {
+      "name": "Twitch",
+      "ats": "greenhouse",
+      "board": "twitch",
+      "top": false
+    },
+    {
+      "name": "Ixian Robotics",
+      "ats": "ashby",
+      "board": "ixianrobotics",
+      "top": false
+    },
+    {
+      "name": "HPS Investment Partners",
+      "ats": "greenhouse",
+      "board": "hpsinterns",
+      "top": false
+    },
+    {
+      "name": "Advanced Space",
+      "ats": "greenhouse",
+      "board": "advancedspace",
+      "top": false
+    },
+    {
+      "name": "Air Space Intelligence",
+      "ats": "ashby",
+      "board": "airspace-intelligence.com",
+      "top": false
+    },
+    {
+      "name": "Stand Insurance",
+      "ats": "ashby",
+      "board": "standinsurance",
+      "top": false
+    },
+    {
+      "name": "First Resonance",
+      "ats": "ashby",
+      "board": "first-resonance",
+      "top": false
+    },
+    {
+      "name": "Domino Data Lab",
+      "ats": "greenhouse",
+      "board": "dominodatalab",
+      "top": false
+    },
+    {
+      "name": "Rescale",
+      "ats": "ashby",
+      "board": "rescale",
+      "top": false
+    },
+    {
+      "name": "Coco Robotics",
+      "ats": "ashby",
+      "board": "cocodelivery",
+      "top": false
+    },
+    {
+      "name": "Crusoe",
+      "ats": "ashby",
+      "board": "crusoe",
+      "top": false
+    },
+    {
+      "name": "Nubank",
+      "ats": "ashby",
+      "board": "nubank",
+      "top": false
+    },
+    {
+      "name": "Goaly",
+      "ats": "ashby",
+      "board": "goaly",
+      "top": false
+    },
+    {
+      "name": "Kepler Communications",
+      "ats": "lever",
+      "board": "kepler",
+      "top": false
+    },
+    {
+      "name": "Mirego",
+      "ats": "lever",
+      "board": "mirego",
+      "top": false
+    },
+    {
+      "name": "Waabi",
+      "ats": "lever",
+      "board": "waabi",
+      "top": false
+    },
+    {
+      "name": "Magnet Forensics",
+      "ats": "lever",
+      "board": "magnetforensics",
+      "top": false
+    },
+    {
+      "name": "Equitable Bank",
+      "ats": "lever",
+      "board": "eqbank",
+      "top": false
+    },
+    {
+      "name": "Beli",
+      "ats": "ashby",
+      "board": "beli",
+      "top": false
+    },
+    {
+      "name": "Wavestone",
+      "ats": "smartrecruiters",
+      "board": "Wavestone1",
+      "top": false
+    },
+    {
+      "name": "Hudson River Trading",
+      "ats": "greenhouse",
+      "board": "hrttalentcommunity",
+      "top": false
+    },
+    {
+      "name": "Cylake",
+      "ats": "ashby",
+      "board": "cylake-inc",
+      "top": false
+    },
+    {
+      "name": "TENEX.AI",
+      "ats": "ashby",
+      "board": "tenex",
+      "top": false
+    },
+    {
+      "name": "STR",
+      "ats": "greenhouse",
+      "board": "systemstechnologyresearch",
+      "top": false
+    },
+    {
+      "name": "Semgrep",
+      "ats": "ashby",
+      "board": "semgrep",
+      "top": false
+    },
+    {
+      "name": "Prophet Security",
+      "ats": "ashby",
+      "board": "prophet-security",
+      "top": false
+    },
+    {
+      "name": "Blue Sky Innovators",
+      "ats": "greenhouse",
+      "board": "blueskyinnovators",
+      "top": false
+    },
+    {
+      "name": "Tenstorrent",
+      "ats": "greenhouse",
+      "board": "tenstorrentuniversity",
+      "top": false
+    },
+    {
+      "name": "Eulerity",
+      "ats": "greenhouse",
+      "board": "eulerity",
+      "top": false
+    },
+    {
+      "name": "The New York Times",
+      "ats": "greenhouse",
+      "board": "thenewyorktimes",
+      "top": false
+    },
+    {
+      "name": "ISO New England",
+      "ats": "greenhouse",
+      "board": "studentinternships",
+      "top": false
+    },
+    {
+      "name": "Tactile Medical",
+      "ats": "greenhouse",
+      "board": "tactilemedical",
+      "top": false
+    },
+    {
+      "name": "DiDi Global",
+      "ats": "greenhouse",
+      "board": "didi",
+      "top": false
+    },
+    {
+      "name": "FC Cincinnati",
+      "ats": "greenhouse",
+      "board": "fccincinnati",
+      "top": false
+    },
+    {
+      "name": "Xsolla",
+      "ats": "lever",
+      "board": "xsolla",
+      "top": false
+    },
+    {
+      "name": "Gritt",
+      "ats": "ashby",
+      "board": "gritt",
+      "top": false
+    },
+    {
+      "name": "Acron Aviation",
+      "ats": "lever",
+      "board": "acronaviation",
+      "top": false
+    },
+    {
+      "name": "New York ISO",
+      "ats": "greenhouse",
+      "board": "nyisointernships",
+      "top": false
+    },
+    {
+      "name": "ICONIQ Capital",
+      "ats": "greenhouse",
+      "board": "iconiqhandshake",
+      "top": false
+    },
+    {
+      "name": "CLEAR",
+      "ats": "greenhouse",
+      "board": "clear",
+      "top": false
+    },
+    {
+      "name": "H3X Technologies",
+      "ats": "ashby",
+      "board": "h3x-technologies",
+      "top": false
+    },
+    {
+      "name": "Lunar Energy",
+      "ats": "greenhouse",
+      "board": "lunarenergy",
+      "top": false
+    },
+    {
+      "name": "Astera Institute",
+      "ats": "ashby",
+      "board": "astera",
+      "top": false
+    },
+    {
+      "name": "Celonis",
+      "ats": "greenhouse",
+      "board": "celonis",
+      "top": false
+    },
+    {
+      "name": "NewsBreak",
+      "ats": "greenhouse",
+      "board": "newsbreak",
+      "top": false
+    },
+    {
+      "name": "Institute of Foundation Models",
+      "ats": "lever",
+      "board": "ifm-us",
+      "top": false
+    },
+    {
+      "name": "Lucid Motors",
+      "ats": "greenhouse",
+      "board": "lucidmotors",
+      "top": false
+    },
+    {
+      "name": "Quadrillion",
+      "ats": "ashby",
+      "board": "quadrillion-labs",
+      "top": false
+    },
+    {
+      "name": "Dedalus Labs",
+      "ats": "ashby",
+      "board": "dedalus-labs",
+      "top": false
+    },
+    {
+      "name": "Thea Energy",
+      "ats": "lever",
+      "board": "thea.energy",
+      "top": false
+    },
+    {
+      "name": "BGE",
+      "ats": "greenhouse",
+      "board": "bgeinc",
+      "top": false
+    },
+    {
+      "name": "ParetoHealth",
+      "ats": "greenhouse",
+      "board": "paretocaptiveservicesllc",
+      "top": false
+    },
+    {
+      "name": "Moss",
+      "ats": "ashby",
+      "board": "mossrobotics",
+      "top": false
+    },
+    {
+      "name": "Langan Engineering & Environmental Services",
+      "ats": "greenhouse",
+      "board": "langanengineeringandenvironmentalservicesllc",
+      "top": false
+    },
+    {
+      "name": "Woven by Toyota",
+      "ats": "lever",
+      "board": "woven-by-toyota",
+      "top": false
+    },
+    {
+      "name": "Syntax",
+      "ats": "lever",
+      "board": "syntax",
+      "top": false
+    },
+    {
+      "name": "Niural",
+      "ats": "ashby",
+      "board": "niural",
+      "top": false
+    },
+    {
+      "name": "Bot Auto",
+      "ats": "greenhouse",
+      "board": "botauto",
+      "top": false
+    },
+    {
+      "name": "Droyd Robotics",
+      "ats": "ashby",
+      "board": "droyd",
+      "top": false
+    },
+    {
+      "name": "WindBorne Systems",
+      "ats": "ashby",
+      "board": "windborne-systems",
+      "top": false
+    },
+    {
+      "name": "NextGen Federal Systems",
+      "ats": "lever",
+      "board": "nextgenfed",
+      "top": false
+    },
+    {
+      "name": "Kognitos",
+      "ats": "ashby",
+      "board": "Kognitos",
+      "top": false
+    },
+    {
+      "name": "Heliux",
+      "ats": "ashby",
+      "board": "heliux",
+      "top": false
+    },
+    {
+      "name": "Hyannis Port Research",
+      "ats": "greenhouse",
+      "board": "hyannisportresearch",
+      "top": false
+    },
+    {
+      "name": "Abundant",
+      "ats": "ashby",
+      "board": "abundant",
+      "top": false
+    },
+    {
+      "name": "Syska Hennessy Group",
+      "ats": "greenhouse",
+      "board": "syskahennessy",
+      "top": false
+    },
+    {
+      "name": "Cheiron",
+      "ats": "ashby",
+      "board": "cheiron",
+      "top": false
+    },
+    {
+      "name": "Businessolver",
+      "ats": "greenhouse",
+      "board": "businessolverinvitationonly",
+      "top": false
+    },
+    {
+      "name": "Wurl",
+      "ats": "greenhouse",
+      "board": "wurljobs",
+      "top": false
+    },
+    {
+      "name": "Bridge Neurotech",
+      "ats": "ashby",
+      "board": "bridgeneurotech",
+      "top": false
+    },
+    {
+      "name": "Hex Technologies",
+      "ats": "ashby",
+      "board": "hex",
+      "top": false
+    },
+    {
+      "name": "Scout AI",
+      "ats": "ashby",
+      "board": "scout-ai",
+      "top": false
+    },
+    {
+      "name": "New York ISO",
+      "ats": "greenhouse",
+      "board": "nyisocoops",
+      "top": false
+    },
+    {
+      "name": "Qube Research & Technologies",
+      "ats": "greenhouse",
+      "board": "quberesearchandtechnologies",
+      "top": false
+    },
+    {
+      "name": "OneEthos",
+      "ats": "greenhouse",
+      "board": "oneethos",
+      "top": false
+    },
+    {
+      "name": "Morph Labs",
+      "ats": "greenhouse",
+      "board": "morph",
+      "top": false
+    },
+    {
+      "name": "Jomboy Media",
+      "ats": "greenhouse",
+      "board": "jomboymedia",
+      "top": false
+    },
+    {
+      "name": "Trajectory",
+      "ats": "ashby",
+      "board": "trajectory",
+      "top": false
+    },
+    {
+      "name": "HoYoverse",
+      "ats": "ashby",
+      "board": "hoyoverse",
+      "top": false
+    },
+    {
+      "name": "Basis Research Institute",
+      "ats": "ashby",
+      "board": "basis-research",
+      "top": false
+    },
+    {
+      "name": "Warp Sciences",
+      "ats": "ashby",
+      "board": "warp-sciences",
+      "top": false
+    },
+    {
+      "name": "Artefact",
+      "ats": "greenhouse",
+      "board": "artefactlinkedin",
+      "top": false
+    },
+    {
+      "name": "PhysicsX",
+      "ats": "greenhouse",
+      "board": "earlycareers-px",
+      "top": false
+    },
+    {
+      "name": "Cologix",
+      "ats": "lever",
+      "board": "cologix",
+      "top": false
+    },
+    {
+      "name": "Gelber Group",
+      "ats": "greenhouse",
+      "board": "gelbergroup",
+      "top": false
+    },
+    {
+      "name": "BillionToOne",
+      "ats": "greenhouse",
+      "board": "billiontoone",
+      "top": false
+    },
+    {
+      "name": "Periodic Labs",
+      "ats": "ashby",
+      "board": "periodic-labs",
+      "top": false
+    },
+    {
+      "name": "AirCapture",
+      "ats": "greenhouse",
+      "board": "aircapture",
+      "top": false
+    },
+    {
+      "name": "kos.ai",
+      "ats": "ashby",
+      "board": "kos.ai",
+      "top": false
+    },
+    {
+      "name": "Espa AI",
+      "ats": "ashby",
+      "board": "espa",
+      "top": false
+    },
+    {
+      "name": "Argmax",
+      "ats": "greenhouse",
+      "board": "argmax",
+      "top": false
+    },
+    {
+      "name": "Constellation Space",
+      "ats": "ashby",
+      "board": "constellationspace",
+      "top": false
+    },
+    {
+      "name": "Bild AI",
+      "ats": "ashby",
+      "board": "bild-ai",
+      "top": false
+    },
+    {
+      "name": "Architect Labs",
+      "ats": "ashby",
+      "board": "architect",
+      "top": false
+    },
+    {
+      "name": "Anthelion Capital",
+      "ats": "ashby",
+      "board": "anthelioncap",
+      "top": false
+    },
+    {
+      "name": "Yotta Labs",
+      "ats": "ashby",
+      "board": "yotta",
+      "top": false
+    },
+    {
+      "name": "Phoebe",
+      "ats": "ashby",
+      "board": "phoebe-work",
+      "top": false
+    },
+    {
+      "name": "Faraday Future",
+      "ats": "greenhouse",
+      "board": "faradayfuture",
+      "top": false
+    },
+    {
+      "name": "Charta Health",
+      "ats": "ashby",
+      "board": "chartahealth",
+      "top": false
+    },
+    {
+      "name": "Rilla",
+      "ats": "ashby",
+      "board": "rilla",
+      "top": false
+    },
+    {
+      "name": "Collinear AI",
+      "ats": "ashby",
+      "board": "collinear-ai",
+      "top": false
+    },
+    {
+      "name": "Bracket Bot",
+      "ats": "ashby",
+      "board": "bracket-bot",
+      "top": false
+    },
+    {
+      "name": "Found Energy",
+      "ats": "greenhouse",
+      "board": "foundenergy",
+      "top": false
+    },
+    {
+      "name": "Exa",
+      "ats": "ashby",
+      "board": "exa",
+      "top": false
+    },
+    {
+      "name": "Braze",
+      "ats": "greenhouse",
+      "board": "braze",
+      "top": false
+    },
+    {
+      "name": "ClickHouse",
+      "ats": "ashby",
+      "board": "clickhouse",
+      "top": false
+    },
+    {
+      "name": "AMEND Consulting",
+      "ats": "greenhouse",
+      "board": "amendconsulting",
+      "top": false
+    },
+    {
+      "name": "Upscale AI",
+      "ats": "lever",
+      "board": "upscale-ai",
+      "top": false
+    },
+    {
+      "name": "Hyphenate",
+      "ats": "ashby",
+      "board": "hyphenate",
+      "top": false
+    },
+    {
+      "name": "Pramaana Labs",
+      "ats": "ashby",
+      "board": "pramaana-labs",
+      "top": false
+    },
+    {
+      "name": "CAMS",
+      "ats": "lever",
+      "board": "camstex",
+      "top": false
+    },
+    {
+      "name": "WorldEngine AI",
+      "ats": "ashby",
+      "board": "worldengine",
+      "top": false
+    },
+    {
+      "name": "WebFX",
+      "ats": "ashby",
+      "board": "webfx",
+      "top": false
+    },
+    {
+      "name": "Stevens Capital Management",
+      "ats": "greenhouse",
+      "board": "scmaea",
+      "top": false
+    },
+    {
+      "name": "Loft Orbital",
+      "ats": "lever",
+      "board": "loftorbital",
+      "top": false
+    },
+    {
+      "name": "NextToken",
+      "ats": "ashby",
+      "board": "nexttoken",
+      "top": false
+    },
+    {
+      "name": "Strada Education Foundation",
+      "ats": "lever",
+      "board": "stradaeducation",
+      "top": false
+    },
+    {
+      "name": "SESCO Enterprises",
+      "ats": "greenhouse",
+      "board": "sesco",
+      "top": false
+    },
+    {
+      "name": "onepot",
+      "ats": "ashby",
+      "board": "onepot",
+      "top": false
+    },
+    {
+      "name": "GSA Capital",
+      "ats": "greenhouse",
+      "board": "gsacapital",
+      "top": false
+    },
+    {
+      "name": "Horizon3.ai",
+      "ats": "ashby",
+      "board": "horizon3ai",
+      "top": false
+    },
+    {
+      "name": "MakerMaker",
+      "ats": "ashby",
+      "board": "makermaker.ai",
+      "top": false
+    },
+    {
+      "name": "Trener Robotics",
+      "ats": "ashby",
+      "board": "trener-robotics",
+      "top": false
+    },
+    {
+      "name": "EP Wealth Advisors",
+      "ats": "lever",
+      "board": "epwealth",
+      "top": false
+    },
+    {
+      "name": "Sygaldry Technologies",
+      "ats": "ashby",
+      "board": "sygaldry-technologies",
+      "top": false
+    },
+    {
+      "name": "Cell Signaling Technology",
+      "ats": "greenhouse",
+      "board": "cellsignalingtechnology79",
+      "top": false
+    },
+    {
+      "name": "Odyssey",
+      "ats": "ashby",
+      "board": "odysseyml",
+      "top": false
+    },
+    {
+      "name": "The American Housing Corporation",
+      "ats": "ashby",
+      "board": "american-housing",
+      "top": false
+    },
+    {
+      "name": "Echodyne",
+      "ats": "greenhouse",
+      "board": "echodyneinternships",
+      "top": false
+    },
+    {
+      "name": "DMC Engineering",
+      "ats": "greenhouse",
+      "board": "dmcengineering_campus",
+      "top": false
+    },
+    {
+      "name": "Empire State Realty Trust",
+      "ats": "lever",
+      "board": "esrtreit",
+      "top": false
+    },
+    {
+      "name": "BETA Technologies",
+      "ats": "greenhouse",
+      "board": "summer2027",
+      "top": false
+    },
+    {
+      "name": "Primordiant",
+      "ats": "ashby",
+      "board": "primordiant",
+      "top": false
+    },
+    {
+      "name": "iManage",
+      "ats": "greenhouse",
+      "board": "imanage",
+      "top": false
+    },
+    {
+      "name": "Endeavour",
+      "ats": "greenhouse",
+      "board": "summer_intern_program",
+      "top": false
+    },
+    {
+      "name": "Sharp Electronics",
+      "ats": "greenhouse",
+      "board": "sharpelectronics",
+      "top": false
     }
   ],
   "vanshb03": {
@@ -2896,7 +4185,15 @@
         "fullstack",
         "web",
         "mobile",
+        "ios",
+        "android",
+        "developer",
         "devops",
+        "sre",
+        "forward deployed",
+        "forward-deployed",
+        "gameplay",
+        "solutions architect",
         "platform",
         "infrastructure",
         "security",
@@ -3017,8 +4314,12 @@
         "semiconductor",
         "optical",
         "photonics",
+        "displays",
         "thermal",
         "rf",
+        "signal processing",
+        "dsp",
+        "simulation",
         "power electronics",
         "test engineer",
         "systems engineer",
@@ -3088,6 +4389,7 @@
     }
   ],
   "workday_source": "laptop",
+  "workday_link_checks": false,
   "title_exclude": [
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:retail|store|merchandis\\w*|fashion)\\b",
     "^(?!.*\\b(?:software|engineer(?:ing)?|developer|data|analytics|analyst|machine learning|artificial intelligence|ai|ml|technical|technolog\\w*|cyber|security|information systems|information technology|it|programming|computer|code|quant(?:itative)?|research scientist|statistics|statistical|automation|robotics|cloud|digital|infrastructure|product manager|product management)\\b).*\\b(?:sales|account executive|business development)\\b",

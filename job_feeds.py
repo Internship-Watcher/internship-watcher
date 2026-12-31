@@ -1,7 +1,7 @@
 """Public board endpoints and feed-shape validation shared by scans and checks."""
 
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 BOARD_APIS = {
     "workday": {
@@ -20,11 +20,27 @@ BOARD_APIS = {
         "url": "https://api.ashbyhq.com/posting-api/job-board/{board}",
         "key": "jobs",
     },
+    "oracle": {
+        "url": "https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions",
+        "key": "items",
+    },
     "smartrecruiters": {
         "url": "https://api.smartrecruiters.com/v1/companies/{board}/postings",
         "key": "content",
     },
 }
+
+
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_ORACLE_HOST = re.compile(rf"(?:{_DNS_LABEL}\.)+oraclecloud\.com")
+
+
+def oracle_board_parts(board: str) -> tuple[str, str]:
+    host, _, site = board.partition("/")
+    if (len(host) > 253 or not _ORACLE_HOST.fullmatch(host)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", site)):
+        raise ValueError("Oracle board must be HOST/SITE with an .oraclecloud.com host")
+    return host, site
 
 
 def company_board(company):
@@ -38,6 +54,10 @@ def board_url(ats, board):
     if ats == "workday":
         tenant, site, host = board.split("/")
         return BOARD_APIS[ats]["url"].format(tenant=tenant, site=site, host=host)
+    if ats == "oracle":
+        host, site = oracle_board_parts(board)
+        endpoint = BOARD_APIS[ats]["url"].format(host=host)
+        return endpoint + "?" + urlencode({"finder": f"findReqs;siteNumber={site}"})
     if ats == "smartrecruiters":
         board = quote(board, safe="")
     return BOARD_APIS[ats]["url"].format(board=board)
