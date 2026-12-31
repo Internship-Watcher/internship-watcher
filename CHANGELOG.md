@@ -105,6 +105,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Removed
 
+- The 37 SmartRecruiters company boards, and descriptions loaded from SmartRecruiters. Its `robots.txt` asks bots like ours to stay out. Jobs that also come from another list stay, with a link to the posting. Once this is on `main` and a pipeline run has finished, apply `20270101001400_drop_smartrecruiters.sql` to remove the leftover listings.
 - Site: the `/status` page, its footer link and the `STATUS_JSON_URL` setting. Discord `#alerts` already says what broke. The alert Worker still serves `/status.json`.
 - Site: the owner-only `/analytics` page, page-view collection (`/api/collect`) and the `ANALYTICS_SALT` setting. The site no longer records visits, and the privacy page says so.
 - The old Discord and email bot code, its tests and its settings (`python watcher.py`, `site_export.py`, `smtp_host`, `smtp_port`, `max_discord_per_run`, `site_export_days`, `follow_up_days`, `profiles`). The bot runs from its own repository, and the pipeline never used this copy. `alert_channels` stays because its role words filter company boards.

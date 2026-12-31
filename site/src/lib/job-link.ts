@@ -28,10 +28,6 @@ export function boardReference(id: string, href: string) {
     const ref = /^\/jobs\/info\/([a-f0-9]{24})\/?$/.exec(pathname);
     if (ref && id === `jobright:${ref[1]}`) return { source: "jobright", board: "jobright", job: ref[1] };
   }
-  if (hostname === "jobs.smartrecruiters.com") {
-    const ref = /^\/([\w-]{1,100})\/(\d{1,24})(?:-[^/]*)?\/?$/.exec(pathname);
-    if (ref) return { source: "smartrecruiters", board: ref[1], job: ref[2] };
-  }
   const match = /^\/([\w-]+(?:\.[\w-]+)*)\/([\da-f-]{36})(?:\/(?:application|apply))?\/?$/i.exec(pathname);
   if (!match || match[1].length > 100) return null;
   if (hostname === "jobs.ashbyhq.com") return { source: "ashby", board: match[1], job: match[2] };
