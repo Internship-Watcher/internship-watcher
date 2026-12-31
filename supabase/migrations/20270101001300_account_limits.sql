@@ -62,3 +62,39 @@ create trigger user_jobs_limit_update after update on public.user_jobs
 
 revoke all on function public.limit_dismissals(), public.limit_tracked_jobs()
   from public, anon, authenticated, service_role;
+
+-- The limits above count rows after they are written, so a refused bulk edit still fills the disk until
+-- vacuum runs. The site changes one row at a time: stop a user's request at the 11th, before writing it.
+-- Runs as the caller, so the pipeline, migrations and account deletion are not limited.
+create function public.reset_rows_per_request() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  perform set_config('intrn.rows_' || tg_table_name, '0', true);
+  return null;
+end $$;
+
+create function public.limit_rows_per_request() returns trigger
+language plpgsql set search_path = '' as $$
+declare
+  setting text := 'intrn.rows_' || tg_table_name;
+  changed int := coalesce(nullif(current_setting(setting, true), ''), '0')::int + 1;
+begin
+  if changed > 10 then
+    raise exception 'Too many changes in one request (limit 10)' using errcode = '54000';
+  end if;
+  perform set_config(setting, changed::text, true);
+  return new;
+end $$;
+
+-- Row triggers run in name order, so "a_" puts the check ahead of the other work on each row.
+create trigger a_reset_rows before insert or update on public.user_jobs
+  for each statement when (current_user = 'authenticated') execute function public.reset_rows_per_request();
+create trigger a_limit_rows before insert or update on public.user_jobs
+  for each row when (current_user = 'authenticated') execute function public.limit_rows_per_request();
+create trigger a_reset_rows before insert or update on public.recommendation_dismissals
+  for each statement when (current_user = 'authenticated') execute function public.reset_rows_per_request();
+create trigger a_limit_rows before insert or update on public.recommendation_dismissals
+  for each row when (current_user = 'authenticated') execute function public.limit_rows_per_request();
+
+revoke all on function public.reset_rows_per_request(), public.limit_rows_per_request()
+  from public, anon, authenticated, service_role;

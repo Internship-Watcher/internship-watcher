@@ -43,7 +43,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Changed
 
-- An account can hold up to 3,000 tracked jobs, 5,000 hidden roles, 5 MB of notes and its 10,000 newest status changes. Display names can be up to 200 characters.
+- An account can hold up to 3,000 tracked jobs, 5,000 hidden roles, 5 MB of notes and its 10,000 newest status changes. One request can change up to 10 tracked jobs or hidden roles. Display names can be up to 200 characters.
 - Tracker and Settings offer a retry when Supabase can't be reached to check your session, instead of asking you to sign in again.
 - PostgreSQL updates company-board closing checkpoints in place, and the pipeline compresses per-source health before saving it, reducing downloads on each run.
 - The non-top company board filter now includes developer, iOS, Android, SRE, forward deployed, gameplay, displays, signal processing, DSP, simulation, and solutions architect titles.

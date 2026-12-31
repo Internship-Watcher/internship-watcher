@@ -43,10 +43,12 @@ class AccountLimitTests(unittest.TestCase):
             conn.execute("insert into auth.users (id) values (%s), (%s)", (A, B))
 
     @contextmanager
-    def signed_in(self, user):
+    def signed_in(self, user, *, bulk=False):
+        """`bulk` keeps the owner's role, which may change many rows at once, to reach the account limits."""
         with psycopg.connect(TEST_URL) as conn:
             conn.execute("select set_config('request.jwt.claim.sub', %s, false)", (user,))
-            conn.execute("set role authenticated")
+            if not bulk:
+                conn.execute("set role authenticated")
             conn.commit()
             yield conn
 
@@ -66,7 +68,7 @@ class AccountLimitTests(unittest.TestCase):
         conn.rollback()
 
     def test_hidden_roles_stop_at_the_limit_and_undo_makes_room(self):
-        with self.signed_in(A) as conn:
+        with self.signed_in(A, bulk=True) as conn:
             self.refused(conn, HIDE, (1, 5001))
             conn.execute(HIDE, (1, 5000))
             conn.commit()
@@ -94,13 +96,13 @@ class AccountLimitTests(unittest.TestCase):
 
         def late():
             try:
-                with self.signed_in(A) as conn:
+                with self.signed_in(A, bulk=True) as conn:
                     conn.execute(statement, second)
                     conn.commit()
             except psycopg.Error as exc:
                 errors.append(type(exc))
 
-        with self.signed_in(A) as conn:
+        with self.signed_in(A, bulk=True) as conn:
             conn.execute(statement, first)
             thread = Thread(target=late)
             thread.start()
@@ -119,7 +121,7 @@ class AccountLimitTests(unittest.TestCase):
         self.assertEqual(self.count("user_jobs"), 2000)
 
     def test_tracked_jobs_stop_at_the_limit_and_can_still_be_edited(self):
-        with self.signed_in(A) as conn:
+        with self.signed_in(A, bulk=True) as conn:
             self.refused(conn, TRACK, (1, 3001))
             conn.execute(TRACK, (1, 3000))
             conn.commit()
@@ -133,7 +135,7 @@ class AccountLimitTests(unittest.TestCase):
         self.assertEqual(self.count("user_jobs"), 3000)
 
     def test_history_keeps_the_newest_changes(self):
-        with self.signed_in(A) as conn:
+        with self.signed_in(A, bulk=True) as conn:
             conn.execute(TRACK, (1, 3000))
             for status in ("applied", "interviewing", "offer"):
                 conn.execute("update public.user_jobs set status = %s", (status,))
@@ -147,7 +149,7 @@ class AccountLimitTests(unittest.TestCase):
         self.assertEqual(self.count("user_job_events", B), 1)
 
     def test_notes_have_a_total_limit(self):
-        with self.signed_in(A) as conn:
+        with self.signed_in(A, bulk=True) as conn:
             conn.execute(TRACK, (1, 1001))
             conn.commit()
             self.refused(conn, "update public.user_jobs set notes = repeat('n', 5000)")
@@ -170,7 +172,7 @@ class AccountLimitTests(unittest.TestCase):
                 where user_id = '00000000-0000-0000-0000-00000000000c'"""), 200)
 
     def test_a_single_edit_stays_fast_at_the_limits(self):
-        with self.signed_in(A) as conn:
+        with self.signed_in(A, bulk=True) as conn:
             conn.execute(TRACK, (1, 3000))
             conn.execute("update public.user_jobs set status = 'applied'")
             conn.execute("update public.user_jobs set status = 'offer'")
@@ -181,6 +183,47 @@ class AccountLimitTests(unittest.TestCase):
             conn.execute(HIDE, (5000, 5000))
             conn.commit()
             self.assertLess(time.monotonic() - started, 0.5)
+
+    def test_one_request_changes_at_most_ten_rows_before_anything_more_is_written(self):
+        def size():
+            with psycopg.connect(TEST_URL) as conn:
+                return self.scalar(conn, """select pg_total_relation_size('public.user_jobs')
+                                                 + pg_total_relation_size('public.recommendation_dismissals')""")
+
+        with self.signed_in(A, bulk=True) as conn:
+            conn.execute(TRACK, (1, 3000))
+            conn.commit()
+        before = size()
+        with self.signed_in(A) as conn:
+            for _ in range(20):
+                self.refused(conn, """update public.user_jobs set notes =
+                    (select string_agg(md5(random()::text), '') from generate_series(1, 150))""")
+                self.refused(conn, "update public.user_jobs set status = 'applied'")
+                self.refused(conn, HIDE, (1, 3000))
+            self.refused(conn, TRACK, (3001, 3011))
+            # About 160 KB a round would be a few copies of ten rows. Writing them all was about 15 MB.
+            self.assertLess(size() - before, 4_000_000)
+            # Ten is fine, and each request starts again from zero.
+            for start in (1, 11, 21):
+                conn.execute(HIDE, (start, start + 9))
+                conn.execute("update public.user_jobs set notes = 'x' where job_id in (select 'greenhouse:acme:' || n from generate_series(1, 10) n)")
+            conn.commit()
+            # Clearing everything is a delete, which writes nothing new.
+            conn.execute("delete from public.recommendation_dismissals where user_id = auth.uid()")
+            conn.commit()
+        self.assertEqual(self.count("recommendation_dismissals"), 0)
+
+    def test_signed_in_users_still_work_one_row_at_a_time_at_the_limits(self):
+        with self.signed_in(A, bulk=True) as conn:
+            conn.execute(HIDE, (1, 4999))
+            conn.execute(TRACK, (1, 2999))
+            conn.commit()
+        with self.signed_in(A) as conn:
+            conn.execute(HIDE, (5000, 5000))
+            conn.execute("select public.save_job('greenhouse:acme:3000', 'saved')")
+            conn.commit()
+            self.refused(conn, HIDE, (5001, 5001))
+            self.refused(conn, "select public.save_job('greenhouse:acme:3001', 'saved')")
 
 
 if __name__ == "__main__":

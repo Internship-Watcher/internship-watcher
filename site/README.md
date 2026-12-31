@@ -123,7 +123,7 @@ The first page and `GET /api/feed` use the same filters and order. Changing a fi
 
 The tracker opens sorted by last activity. Applied and follow-up dates can be changed or cleared, and **Remove** deletes a role with its notes and status history after asking. The feed's quick unsave never deletes notes.
 
-Each account can hold up to 3,000 tracked jobs, 5 MB of notes and 5,000 **Not interested** roles. Past 10,000 status changes, the oldest are dropped. The database enforces this (`20270101001300_account_limits.sql`).
+Each account can hold up to 3,000 tracked jobs, 5 MB of notes and 5,000 **Not interested** roles. Past 10,000 status changes, the oldest are dropped. One request can change at most 10 tracked jobs or hidden roles. The database enforces this (`20270101001300_account_limits.sql`).
 
 ## Alerts
 
