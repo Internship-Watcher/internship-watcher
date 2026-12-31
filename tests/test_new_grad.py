@@ -81,7 +81,7 @@ class NewGradDiscoveryTests(unittest.TestCase):
                          {"simplify_new_grad:old", "simplify_new_grad:unknown"})
         self.assertEqual(jobs.feed_present_ids["simplify_new_grad"],
                          {"simplify_new_grad:edge", "simplify_new_grad:old", "simplify_new_grad:unknown"})
-        with self.run_pipeline(CFG, jobs, known_ids={"simplify_new_grad:old"}):
+        with self.run_pipeline(CFG, jobs, known_ids=frozenset({"simplify_new_grad:old"})):
             self.assertEqual({j["id"] for j in db.upsert_jobs.call_args.args[0]},
                              {"simplify_new_grad:edge", "simplify_new_grad:old"})
 
