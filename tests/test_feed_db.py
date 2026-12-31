@@ -203,7 +203,9 @@ class FeedDedupDatabaseTests(unittest.TestCase):
         started = time.monotonic()
         db.refresh_feed_snapshot()
         with db.connect() as conn:
-            version = conn.execute("select (public.feed_change_head()->>'version')::bigint").fetchone()[0]
+            row = conn.execute("select (public.feed_change_head()->>'version')::bigint").fetchone()
+        assert row is not None
+        version = row[0]
         jobs = [{"id": f"{'simplify' if n < 800 else 'simplify_new_grad'}:new-{n}",
                  "kind": "internship" if n < 800 else "new_grad", "company": "Acme", "title": f"Engineer {n}",
                  "url": f"https://example.test/new/{n}"} for n in range(1100)]

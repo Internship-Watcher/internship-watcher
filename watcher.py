@@ -271,7 +271,7 @@ def _fetch_direct_board(ats, board, title_field, location_fields, url_fields, *,
             if include_new_grad and new_grad_board_title(job["title"]):
                 date = row.get(NEW_GRAD_BOARD_DATES[ats])
                 # Lever records creation in milliseconds when the board supplies it.
-                if ats == "lever" and type(date) in (int, float):
+                if ats == "lever" and isinstance(date, (int, float)) and not isinstance(date, bool):
                     try:
                         date = date / 1000
                     except OverflowError:
@@ -697,7 +697,7 @@ def _read_json_feed(cfg, source, url, *, track_etag=False):
     health = SOURCE_HEALTH.get(url, {})
     if source in NEW_GRAD_FEED_SOURCES:
         # Retention in the database also checks coverage of previously open IDs.
-        size = len(present | inactive) if present is not None else 0
+        size = len(present | inactive) if present is not None and inactive is not None else 0
         previous_size = record.get("raw_snapshot_size", 0)
         health = {**health, "alert_only": True, "raw_snapshot_size": previous_size}
         if health.get("ok"):
