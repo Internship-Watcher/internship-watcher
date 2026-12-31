@@ -1,0 +1,189 @@
+import { alertMatcher } from "../site/src/lib/alert-match.ts";
+import type { makeDiscord } from "./discord.ts";
+import type { makePush } from "./push.ts";
+import { renderDiscord, renderPhone } from "./render.ts";
+import type { Claim, Database, Delivery, Detail, Job, Result, Summary, Target } from "./types.ts";
+
+const CLAIM_LIMIT = 100;
+const NONCE_WINDOW = 90_000;
+const TICK_TIME = 235_000;
+const CLAIM_TIME = 110_000;
+const MAX_CLAIMS = 1_000;
+
+type Options = {
+  db: Database;
+  worker: string;
+  site: string;
+  discord?: ReturnType<typeof makeDiscord>;
+  push?: ReturnType<typeof makePush>;
+  buttons?: boolean;
+  dryRun?: boolean;
+  now?: () => number;
+  log: (summary: Summary) => void;
+};
+
+function matchedJobs(claim: Claim, jobs: Job[]): Job[] {
+  if (claim.kind !== "jobs") return [];
+  const matches = alertMatcher(claim.prefs);
+  const found = new Map<string, Job>();
+  for (const candidate of claim.candidates) {
+    const job = jobs[candidate.job];
+    if (job && matches({ ...job, top: candidate.top })) found.set(job.identity, job);
+  }
+  return [...found.values()];
+}
+
+export async function runTick({ db, worker, site, discord, push, buttons = false, dryRun = false, now = Date.now, log }: Options) {
+  if (dryRun) {
+    log({ dryRun: true });
+    return;
+  }
+  const summary: Summary = {};
+  const deadline = now() + TICK_TIME;
+  let attempted = 0;
+  let visited = 0;
+  let stopped = false;
+  let began = false;
+  let budget = 0;
+  const hasRoom = () => !stopped && attempted < budget && now() < deadline;
+
+  async function deliver(item: Delivery, claimDeadline: number) {
+    const { deliveryId, userId, payload } = item;
+    let started: number | undefined;
+    // Opening a DM only checks. Marking it as sending there would lose the message if the run stopped before posting.
+    const gate = async (countSend: boolean, checkOnly = false) => {
+      if (!hasRoom() || now() >= claimDeadline || (started !== undefined && now() - started >= NONCE_WINDOW)) {
+        return false;
+      }
+      const checkedAt = now();
+      const allowed = await db.alert_begin_send(worker, deliveryId, checkOnly);
+      if (allowed && countSend) {
+        started ??= checkedAt;
+        attempted++;
+        return now() < claimDeadline && now() < deadline && now() - started < NONCE_WINDOW;
+      }
+      return allowed;
+    };
+    let result: Result | null = null;
+    if (item.channel === "discord" && discord && "content" in payload) {
+      const { discordUserId, ...message } = payload;
+      let channel = item.dmChannelId;
+      if (!channel) {
+        if (!discordUserId) {
+          if (await gate(false)) result = { outcome: "failed", code: "discord_missing_recipient" };
+        } else {
+          const opened = await discord.open(discordUserId, () => gate(false, true));
+          channel = "channelId" in opened ? opened.channelId ?? null : null;
+          result = opened.result;
+          // A DM channel open cannot deliver a message and can be retried safely.
+          if (result?.outcome === "uncertain") result = { ...result, outcome: "retry", retryAfterSeconds: 60 };
+          if (channel) await db.alert_set_dm_channel(worker, userId, channel);
+        }
+      }
+      if (channel) {
+        result = await discord.send(channel, message, item.nonce, () => gate(true));
+        if (result?.outcome === "uncertain" && hasRoom()) {
+          const retried = await discord.send(channel, message, item.nonce, () => gate(true));
+          if (retried) {
+            // A rejected retry cannot establish whether Discord accepted the first attempt.
+            result = { ...retried, outcome: retried.outcome === "sent" ? "sent" : "uncertain" };
+          }
+        }
+      }
+    } else if (item.channel === "phone" && push && "tag" in payload && item.device) {
+      result = await push(item.device, payload, () => gate(true));
+    } else {
+      return;
+    }
+
+    if (!result) {
+      summary.blocked = (summary.blocked ?? 0) + 1;
+      return;
+    }
+    const outcome = result.outcome === "uncertain" ? "unknown" : result.outcome;
+    const detail: Detail = { code: result.code };
+    if (result.retryAfterSeconds !== undefined) detail.retryAfterSeconds = result.retryAfterSeconds;
+    // Pause first so a failure recording the single delivery cannot leave the invalid token enabled.
+    if (result.pause) await db.alert_global_pause(worker, result.pause);
+    await db.alert_finish(worker, deliveryId, outcome, detail);
+    summary[outcome] = (summary[outcome] ?? 0) + 1;
+    stopped ||= Boolean(result.stop);
+  }
+
+  async function createAndSend(claim: Claim, jobs: Job[], claimDeadline: number) {
+    if ((claim.channel === "discord" && !discord) || (claim.channel === "phone" && !push)) return;
+    let identities: string[];
+    const deliveries: Target[] = [];
+    try {
+      const matches = matchedJobs(claim, jobs);
+      identities = matches.map(job => job.identity);
+      if (claim.kind !== "jobs" || matches.length) {
+        if (claim.channel === "discord") {
+          const payload = { ...renderDiscord(claim.kind, matches, site, buttons), discordUserId: claim.discordUserId };
+          deliveries.push({ target: "discord", payload });
+        } else {
+          const payload = renderPhone(claim.kind, matches);
+          deliveries.push(...claim.devices.map(device => ({ target: device.id, payload })));
+        }
+      }
+    } catch {
+      // One account's unreadable data must not stop everyone after it. Its lease ends with the run.
+      summary.claimErrors = (summary.claimErrors ?? 0) + 1;
+      return;
+    }
+
+    const batch = await db.alert_create_batch(worker, claim.userId, claim.channel, claim.kind, identities, claim.through, deliveries);
+    summary.matched = (summary.matched ?? 0) + identities.length;
+    for (const row of batch) {
+      if (!hasRoom() || now() >= claimDeadline) break;
+      const delivery = deliveries.find(({ target }) => target === row.target);
+      if (!delivery) continue;
+      await deliver({ ...row, payload: delivery.payload, channel: claim.channel, userId: claim.userId,
+        dmChannelId: claim.dmChannelId, device: claim.devices.find(device => device.id === row.target) ?? null }, claimDeadline);
+    }
+  }
+
+  try {
+    const control = await db.alert_tick_begin(worker);
+    began = true;
+    if (!control.sendsEnabled) {
+      summary.disabled = true;
+      return;
+    }
+    budget = control.maxSends;
+    if (!hasRoom()) return;
+
+    const retryDeadline = now() + CLAIM_TIME;
+    const retries = await db.alert_retries(worker, Math.min(CLAIM_LIMIT, budget));
+    for (const item of retries) {
+      if (!hasRoom() || now() >= retryDeadline) break;
+      await deliver(item, retryDeadline);
+    }
+
+    while (hasRoom() && visited < MAX_CLAIMS) {
+      const claimDeadline = now() + CLAIM_TIME;
+      const limit = Math.min(CLAIM_LIMIT, MAX_CLAIMS - visited, budget - attempted);
+      const { jobs, claims } = await db.alert_claim(worker, limit);
+      if (!claims.length) break;
+      visited += claims.length;
+      summary.claims = visited;
+      for (const claim of claims) {
+        if (!hasRoom() || now() >= claimDeadline) break;
+        await createAndSend(claim, jobs, claimDeadline);
+      }
+      if (claims.length < limit) break;
+    }
+  } catch {
+    summary.error = "tick_failed";
+    throw new Error("tick_failed");
+  } finally {
+    try {
+      if (began) await db.alert_tick_end(worker, summary);
+    } catch {
+      summary.error = "tick_failed";
+      throw new Error("tick_failed");
+    } finally {
+      log(summary);
+    }
+  }
+}

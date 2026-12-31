@@ -50,5 +50,5 @@ function loginRedirect(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api/|auth/|_next/|companies/|company-icons/|favicon.ico|icon.svg|opengraph-image).*)"],
+  matcher: ["/((?!api/|auth/|_next/|companies/|company-icons/|icons/|favicon.ico|icon.svg|apple-icon|sw.js|manifest.webmanifest|opengraph-image).*)"],
 };

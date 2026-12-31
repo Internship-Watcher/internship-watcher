@@ -18,6 +18,8 @@ export default function Privacy() {
         <li>Your display name and preferences: roles, locations, terms, excluded roles, categories, feed options and follow-up timing.</li>
         <li>Companies you add.</li>
         <li>Roles you save or hide.</li>
+        <li>If you set up alerts: whether each kind is on, how often, your quiet hours and time zone, your Discord user ID for Discord alerts, and a record of which roles you were already told about, kept for about 35 days.</li>
+        <li>For phone alerts: the address and keys your browser gives us to reach that phone, and a short name such as “iPhone”. Removing the phone or signing out on it deletes them.</li>
         <li>In the tracker: status, notes, applied and follow-up dates, when each role was saved and changed, and the history of status changes.</li>
       </ul>
       <p>If you can also sign in with Google, you can <Link href="/settings">disconnect Discord in Settings</Link> to remove that ID from your profile. Other details Discord sent at sign-in may stay until you delete your account.</p>
@@ -29,6 +31,7 @@ export default function Privacy() {
         <li><code>theme</code>: light or dark, kept for a year.</li>
         <li><code>intrn_lv</code> (a year) and <code>intrn_lv_s</code> (30 minutes): when you last looked at the feed, to mark what’s new.</li>
         <li><code>intrn_tz</code>: your time zone, to group listings by your day, kept for a year.</li>
+        <li><code>intrn:push:v1</code> in local storage: which phone alert setup belongs to this browser. Signing out removes it.</li>
         <li><code>intrn:watch:v1:…</code> in local storage: a search you chose to watch, the roles it has matched and when it last checked. Stop watching to remove the search and its matches. Deleting your account removes the one saved for your account in that browser.</li>
       </ul>
       <p>There are no advertising or third-party tracking cookies.</p>
@@ -43,6 +46,7 @@ export default function Privacy() {
         <li><strong>Supabase</strong> runs the database and sign-in. Your browser connects to it directly when you sign in and when you use your account.</li>
         <li><strong>Vercel</strong> hosts the site and tells us the country a visit came from.</li>
         <li><strong>Google</strong> or <strong>Discord</strong>, whichever you sign in with.</li>
+        <li>If you turn alerts on: <strong>Discord</strong> delivers your messages, or your browser’s push service (Apple, Google, Mozilla or Microsoft) delivers them to your phone. <strong>GitHub</strong> runs the program that sends them.</li>
       </ul>
       <p>Supabase and Vercel may keep their own technical logs, such as IP addresses. Fonts and company icons are served by this site. Opening a job listing or reporting a problem takes you to another site with its own privacy policy.</p>
       <p>We don’t sell your data, and there are no ads.</p>
@@ -55,7 +59,7 @@ export default function Privacy() {
 
       <h2>Download or delete your data</h2>
       <p>On the <Link href="/tracker">Tracker</Link>, <strong>Export CSV</strong> downloads the roles that match your filters: company, title, status, applied and follow-up dates, notes, whether the posting is closed, and the link. To get every role, choose <strong>All</strong> and <strong>All postings</strong> first. It doesn’t include status history, settings, companies or hidden roles.</p>
-      <p><Link href="/settings?section=delete-account">Delete account in Settings</Link> permanently removes your account, profile, preferences, companies, hidden roles, tracker, notes and history.</p>
+      <p><Link href="/settings?section=delete-account">Delete account in Settings</Link> permanently removes your account, profile, preferences, companies, hidden roles, tracker, notes, history, alert settings and saved phones.</p>
 
       <h2>Changes and contact</h2>
       <p>If this policy changes, the date above changes with it.</p>
