@@ -2,7 +2,7 @@
 
 import re
 
-from job_feeds import BOARD_APIS
+from job_feeds import BOARD_APIS, oracle_board_parts
 
 DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS = 30
 
@@ -78,6 +78,8 @@ def validate_config(cfg):
                 raise ValueError("Workday host must look like wd5")
         elif not isinstance(company.get("board"), str) or not company["board"].strip():
             raise ValueError("Every company needs a board string")
+        elif company["ats"] == "oracle":
+            oracle_board_parts(company["board"])
     _non_negative_integers(cfg, ("dedup_days",))
     _string_lists(cfg, ("terms", "include_keywords", "exclude_keywords", "exclude_locations",
                           "title_exclude"))

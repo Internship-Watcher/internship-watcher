@@ -30,7 +30,7 @@ export function newPostingGroups(rows: Candidate[]) {
   const groups = new Map<string, Group>();
   let eligible = 0;
   for (const { id, url } of new Map(rows.map(row => [row.id, row])).values()) {
-    if (/^(workday|jobright|smartrecruiters):/.test(id)) continue;
+    if (/^(workday|jobright|smartrecruiters|oracle):/.test(id)) continue;
     const ref = boardReference(id, url);
     if (!ref || !isSignalBoard(ref.source)) continue;
     if (++eligible > MAX_JOBS) continue;
