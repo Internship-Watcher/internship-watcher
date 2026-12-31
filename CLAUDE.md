@@ -37,7 +37,7 @@ The branch rules are in `README.md` under Branches. The ones that matter most he
 - The verifier checks `config.json` by default; `--company NAME` selects an existing company and `--candidate ATS BOARD` checks a new slug without editing configuration. It exits nonzero on an HTTP or schema failure.
 - Never commit runtime state files here. The old Discord bot keeps its own state in its own repository.
 - Pipeline job data and its compact health summary live in Supabase. The workflow stages public IDs and links for the [new-job posting scan](site/README.md#pay-and-sponsorship-filters) in runner-local scratch. Do not add private state files or artifacts to the pipeline workflow.
-- Do not add a new feed merely because it sounds useful; inspect whether it duplicates SimplifyJobs, vanshb03, or Jobright. vanshb03 was added after measuring that most of its recent postings were absent from SimplifyJobs. See [Short links](README.md#short-links) for publication and cache behavior.
+- Do not add a new feed merely because it sounds useful; inspect whether it duplicates SimplifyJobs, vanshb03, HackedRico, or Jobright. vanshb03 was added after measuring that most of its recent postings were absent from SimplifyJobs. See [Short links](README.md#short-links) for publication and cache behavior.
 - When behavior changes, update the matching guide in the same PR: `README.md`, `site/`, `laptop/` or `internship-pinger/`. Say each thing in one place and link to it.
 - Record user-visible changes (new sources, config keys, behavior changes, fixes) in `CHANGELOG.md` under Unreleased; follow semver as described there. Do not tag or bump a version without the owner.
 - Run `python3 -m unittest discover -s tests -v` and `node --test internship-pinger/worker.test.js`.

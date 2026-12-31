@@ -14,6 +14,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 
 ### Added
 
+- Cybersecurity internships from the [HackedRico/2027-cyber-jobs](https://github.com/HackedRico/2027-cyber-jobs) list (new `hackedrico` config block; 14-day window).
 - Oracle career boards bring in internships and co-ops from Texas Instruments, Vertiv, Navy Federal, and Nokia. A direct board posting takes precedence over its SimplifyJobs copy when the posting URLs match.
 - 95 more company boards are read directly, most of them companies that posted several tech internships last fall, so their next openings show up sooner. The Federal Reserve, Moog, Highmark Health and CoStar Group are read from Workday.
 
