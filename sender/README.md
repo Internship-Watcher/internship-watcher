@@ -1,6 +1,6 @@
 # Job alerts
 
-People turn on Discord DMs and phone alerts separately in **Settings → Alerts**. Only new jobs are eligible after someone opts in. A digest lists up to ten matching roles and links to INTRN for the rest. The phone guide lives at `/phone-alerts`.
+People turn on Discord DMs and phone alerts separately in **Settings → Alerts**. A posting is eligible only if its earliest known copy was first seen after opt-in. The sender checks filters against each copy and records the entire posting group when it queues a digest. A digest lists up to ten matching roles and links to INTRN for the rest. The phone guide lives at `/phone-alerts`.
 
 The **Send job alerts** workflow follows a successful **Supabase Job Pipeline** run on the default branch. You can also start it in Actions. Its own run shows any sender failure.
 
@@ -15,6 +15,8 @@ The **Send job alerts** workflow follows a successful **Supabase Job Pipeline** 
 7. Set the database allowlist to your test account and check the sender’s database integration on a disposable database before going live. To go live, set `DRY_RUN` to `false` and turn on `sends_enabled` in the database’s `alert_control` row. Try opt-in, test delivery and turning alerts off. Expand the allowlist after checking the results.
 
 ## Dry runs and stopping delivery
+
+Each Discord delivery opens a DM for the linked account. If the open fails, the sender records the attempt and applies the retry delay or pauses that account’s alerts. Phone deliveries are checked against the address they will use before sending.
 
 Dry run exits before opening a database connection. The contract’s `alert_tick_begin` can prune records and recover stale deliveries, and `alert_claim` leases rows and can move cursors, so dry run calls neither function. It checks the runner and workflow wiring. Match estimates are available in Settings. The manual workflow’s **dry_run** option can force a dry run while live delivery is enabled.
 

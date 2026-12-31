@@ -68,7 +68,8 @@ export function makeDiscord(token: string, runtime: Runtime = {}) {
     const data = json !== null && typeof json === "object" ? json as Reply["data"] : undefined;
     const status = response.status;
     const scope = response.headers.get("X-RateLimit-Scope");
-    if (status === 401 || status === 403 || (status === 429 && scope !== "shared")) invalid++;
+    const recipientRejected = data?.code === 50007 || data?.code === 50278;
+    if (status === 401 || (status === 403 && !recipientRejected) || (status === 429 && scope !== "shared")) invalid++;
     const stop = invalid > 10;
 
     if (response.ok) return { result: { outcome: "sent", code: "discord_sent" }, data };

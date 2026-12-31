@@ -10,7 +10,7 @@ const job: Job = {
 };
 const claim: Claim = {
   userId: "private-user-id", channel: "discord", kind: "jobs", discordUserId: "123456789",
-  dmChannelId: "987654321", devices: [],
+  devices: [],
   prefs: { roles: ["engineer"], locations: [], terms: [], categories: [], excludeRoles: [], keepUnknownTerms: true },
   through: "2027-08-01T00:10:00Z", candidates: [{ job: 0, top: false }],
 };
@@ -52,14 +52,14 @@ class FakeDatabase implements Database {
     return result;
   }
   async alert_create_batch(...[, userId, channel, kind, identities, , deliveries]: Parameters<Database["alert_create_batch"]>) {
-    this.pending = this.pending.filter(item => item.userId !== userId || item.channel !== channel);
-    const item = channel === "phone" ? { ...claim, devices: phoneDevices } : claim;
+    const item = this.pending.find(item => item.userId === userId && item.channel === channel) ?? claim;
+    this.pending = this.pending.filter(candidate => candidate !== item);
     if (kind === "jobs" && identities.length) this.ledgers.push(identities);
     return deliveries.map(({ target, payload }) => {
       const deliveryId = String(this.rows.length + 1);
       const nonce = "nonce-" + deliveryId;
       this.rows.push({ deliveryId, target, nonce, userId, channel, payload,
-        dmChannelId: item.dmChannelId,
+        discordUserId: item.discordUserId,
         device: item.devices.find(device => device.id === target) ?? null, state: "queued", started: 0, due: 0 });
       return { deliveryId, target, nonce };
     });
@@ -78,16 +78,10 @@ class FakeDatabase implements Database {
   async alert_finish(_worker: string, id: string | number, outcome: Outcome, detail: Detail) {
     if (this.crash) throw new Error("private raw database failure");
     const row = this.rows.find(row => row.deliveryId === id);
-    if (!row) return;
+    if (!row || (row.state === "queued" && !detail.openFailed)) return;
     row.state = outcome;
     row.due = this.clock + (detail.retryAfterSeconds ?? 0) * 1000;
-    if (outcome === "channel_gone") {
-      row.state = "retry";
-      row.dmChannelId = null;
-    }
-  }
-  async alert_set_dm_channel(_worker: string, user: string, id: string) {
-    for (const row of this.rows) if (row.userId === user) row.dmChannelId = id;
+    if (outcome === "channel_gone") row.state = "retry";
   }
   async alert_global_pause(_worker: string, reason: string) { this.pauseReason = reason; this.enabled = false; }
   async alert_tick_end() {}
@@ -95,10 +89,15 @@ class FakeDatabase implements Database {
 
 const phoneDevices = [{ id: "device", endpoint: "https://fcm.googleapis.com/private-path", p256dh: "private-key", auth: "private-auth" }];
 
-function setup(db: FakeDatabase, fetch: typeof globalThis.fetch, options = {}) {
+function setup(db: FakeDatabase, fetch: typeof globalThis.fetch, options = {}, observeOpens = false) {
   const logs: unknown[] = [];
   const now = () => db.clock;
-  const discord = makeDiscord("private-token", { now, sleep: async ms => { db.clock += ms; }, fetch });
+  const discord = makeDiscord("private-token", {
+    now, sleep: async ms => { db.clock += ms; },
+    fetch: (url, init) => !observeOpens && String(url).endsWith("/users/@me/channels")
+      ? Promise.resolve(Response.json({ id: "987654321" }))
+      : fetch(url, init),
+  });
   const tick = () => runTick({ db, now, discord, worker: "private-worker", site: "https://internships.example",
     log: summary => logs.push(summary), ...options });
   return { tick, logs };
@@ -156,7 +155,7 @@ test("Discord timeout after accepting retries within 90 seconds with identical n
 test("database switch is rechecked after every wait and 401 globally stops both channels", async () => {
   for (const invalidToken of [false, true]) {
     const db = new FakeDatabase();
-    db.pending.push({ ...claim, userId: "private-next", channel: "phone", devices: phoneDevices, dmChannelId: null });
+    db.pending.push({ ...claim, userId: "private-next", channel: "phone", devices: phoneDevices });
     let posts = 0;
     const { tick } = setup(db, async () => {
       posts++;
@@ -197,19 +196,20 @@ test("a missing DM channel is reopened on the next tick with the same delivery n
   const bodies: string[] = [];
   const fetch: typeof globalThis.fetch = async (url, init) => {
     paths.push(new URL(String(url)).pathname);
-    if (paths.length === 2) return Response.json({ id: "4321" });
+    if (paths.length === 1 || paths.length === 3) return Response.json({ id: paths.length === 1 ? "987654321" : "4321" });
     bodies.push(String(init?.body));
-    return paths.length === 1 ? Response.json({ code: 10003 }, { status: 404 }) : new Response();
+    return paths.length === 2 ? Response.json({ code: 10003 }, { status: 404 }) : new Response();
   };
-  await setup(db, fetch).tick();
-  await setup(db, fetch).tick();
-  assert.deepEqual(paths, ["/api/v10/channels/987654321/messages", "/api/v10/users/@me/channels", "/api/v10/channels/4321/messages"]);
+  await setup(db, fetch, {}, true).tick();
+  await setup(db, fetch, {}, true).tick();
+  assert.deepEqual(paths, ["/api/v10/users/@me/channels", "/api/v10/channels/987654321/messages",
+    "/api/v10/users/@me/channels", "/api/v10/channels/4321/messages"]);
   assert.equal(bodies[0], bodies[1]);
   assert.equal(db.rows[0].state, "sent");
 });
 
 test("two channels at 50 and 500 people, three 500-job bursts from 22,750 open jobs", async t => {
-  const openJobs = Array.from({ length: 22_750 }, (_, i) => ({ ...job, identity: String(i) }));
+  const openJobs = Array.from({ length: 22_750 }, (_, i) => ({ ...job, identity: String(i), title: "Software Engineer " + i }));
   for (const people of [50, 500]) {
     const db = new FakeDatabase();
     let discordPosts = 0;
@@ -258,24 +258,21 @@ test("one account's unreadable data is counted and everyone else still gets thei
 
 test("a crash after opening a DM leaves the message queued for the next tick", async () => {
   const db = new FakeDatabase();
-  db.pending = [{ ...claim, dmChannelId: null }];
-  const saved = db.alert_set_dm_channel;
-  db.alert_create_batch = async (...args) => {
-    const rows = await FakeDatabase.prototype.alert_create_batch.apply(db, args);
-    db.rows[0].dmChannelId = null;
-    return rows;
+  const begin = db.alert_begin_send.bind(db);
+  db.alert_begin_send = async (worker, delivery, checkOnly) => {
+    if (!checkOnly) throw new Error("connection lost after preflight");
+    return begin(worker, delivery, checkOnly);
   };
-  db.alert_set_dm_channel = async () => { throw new Error("connection lost"); };
   let posts = 0;
   const fetch = async (url: string | URL | Request) => {
     if (String(url).endsWith("/users/@me/channels")) return Response.json({ id: "4321" });
     posts++;
     return new Response();
   };
-  await assert.rejects(setup(db, fetch).tick(), /^Error: tick_failed$/);
+  await assert.rejects(setup(db, fetch, {}, true).tick(), /^Error: tick_failed$/);
   assert.equal(db.rows[0].state, "queued");
-  db.alert_set_dm_channel = saved;
-  await setup(db, fetch).tick();
+  db.alert_begin_send = begin;
+  await setup(db, fetch, {}, true).tick();
   assert.equal(posts, 1);
   assert.equal(db.rows[0].state, "sent");
 });
@@ -300,4 +297,65 @@ test("a send budget leaves excess phone devices queued without duplicating the o
   await tick();
   assert.deepEqual(seen, ["device", "second-device"]);
   assert.equal(db.ledgers.length, 1);
+});
+
+test("failed DM opens are recorded with a delay before new work is sent", async () => {
+  const db = new FakeDatabase();
+  db.pending = [{ ...claim }, { ...claim, userId: "next", discordUserId: "12345" }];
+  let opened = 0;
+  const { tick } = setup(db, async (url) => {
+    if (!String(url).endsWith("/users/@me/channels")) return new Response();
+    if (++opened === 1) return new Response(null, { status: 503 });
+    return Response.json({ id: "4321" });
+  }, {}, true);
+  await tick();
+  assert.equal(db.rows[0].state, "retry");
+  assert.ok(db.rows[0].due > db.clock);
+  assert.equal(db.rows[1].state, "sent");
+  await tick();
+  assert.equal(opened, 2);
+});
+
+test("recipient-specific Discord 403s do not stop later sends", async () => {
+  const db = new FakeDatabase();
+  db.pending = Array.from({ length: 12 }, (_, i) => ({
+    ...claim, userId: String(i), discordUserId: String(1000 + i),
+  }));
+  let opens = 0;
+  const { tick } = setup(db, async url => {
+    if (!String(url).endsWith("/users/@me/channels")) return new Response();
+    return ++opens < 12 ? Response.json({ code: 50007 }, { status: 403 }) : Response.json({ id: "4321" });
+  }, {}, true);
+  await tick();
+  assert.equal(opens, 12);
+  assert.equal(db.rows.at(-1)?.state, "sent");
+});
+
+test("Discord ignores stale destinations and opens for the linked recipient", async () => {
+  const db = new FakeDatabase();
+  const paths: string[] = [];
+  const stale = { ...claim, dmChannelId: "999999" };
+  db.pending = [stale];
+  await setup(db, async (url, init) => {
+    paths.push(new URL(String(url)).pathname);
+    if (paths.length === 1) {
+      assert.deepEqual(JSON.parse(String(init?.body)), { recipient_id: claim.discordUserId });
+      return Response.json({ id: "4321" });
+    }
+    return new Response();
+  }, {}, true).tick();
+  assert.deepEqual(paths, ["/api/v10/users/@me/channels", "/api/v10/channels/4321/messages"]);
+});
+
+test("filters check every copy before choosing one copy per posting", async () => {
+  const db = new FakeDatabase();
+  db.jobs = [
+    { ...job, identity: "a", title: "Software Internship", group: 1 },
+    { ...job, identity: "b", title: "Software Intern", group: 1 },
+    { ...job, identity: "c", title: "Software Intern", group: 1 },
+  ];
+  db.pending = [{ ...claim, prefs: { ...claim.prefs, roles: ["software intern"] },
+    candidates: db.jobs.map((_, i) => ({ job: i, top: false })) }];
+  await setup(db, async () => new Response()).tick();
+  assert.deepEqual(db.ledgers, [["b"]]);
 });

@@ -41,7 +41,8 @@ class AlertsDatabaseTests(unittest.TestCase):
         assert TEST_URL
         self.conn = psycopg.connect(TEST_URL, autocommit=True)
         self.addCleanup(self.conn.close)
-        self.conn.execute("delete from auth.users; delete from public.jobs; delete from public.alert_ledger_keys")
+        self.conn.execute("delete from auth.users; delete from public.jobs; delete from public.alert_ledger_keys; "
+                          "delete from public.alert_discord_interactions; refresh materialized view public.feed_jobs_snapshot")
         self.conn.execute("update public.alert_control set sends_enabled = true, max_sends = 100, allowlist = null")
         for user, discord_id in ((A, "1001"), (B, "1002")):
             self.conn.execute("insert into auth.users (id) values (%s)", (user,))
@@ -62,8 +63,9 @@ class AlertsDatabaseTests(unittest.TestCase):
             return result[0]
 
     def channel(self, enabled: bool | None = True, channel="discord", caller=A, frequency="instant", quiet=(0, 0)):
+        state = next(row for row in self.settings(caller)["channels"] if row["channel"] == channel)
         return self.rpc("set_alert_channel", caller, channel, enabled, frequency, "matches", "UTC", 9,
-                        *quiet, role="authenticated", caller=caller)
+                        *quiet, state["consentRevision"], role="authenticated", caller=caller)
 
     def device(self, caller=A, endpoint=ENDPOINT, key="test-key"):
         return self.rpc("add_alert_device", caller, endpoint, key, "test-auth", "test phone",
@@ -82,7 +84,6 @@ class AlertsDatabaseTests(unittest.TestCase):
         self.channel(caller=caller)
         claim = self.claim()["claims"][0]
         self.assertEqual(claim["kind"], "confirm")
-        self.rpc("alert_set_dm_channel", WORKER, caller, "5678")
         delivery = self.batch(claim, [], caller=caller)
         # The Discord adapter gates DM-channel preflight and message transmission.
         self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery))
@@ -108,6 +109,116 @@ class AlertsDatabaseTests(unittest.TestCase):
     def candidates(self, all_claims):
         return [all_claims["jobs"][item["job"]]["identity"]
                 for claim in all_claims["claims"] for item in claim["candidates"]]
+
+    def test_queued_dm_failure_requires_lease_and_counts_attempt_and_delay(self):
+        self.channel()
+        delivery = self.batch(self.claim()["claims"][0], [])
+        detail = Jsonb({"openFailed": True, "retryAfterSeconds": 120})
+        self.rpc("alert_finish", uuid4(), delivery, "retry", detail)
+        self.assertEqual(self.conn.execute("select attempts from public.alert_deliveries").fetchone(), (0,))
+        self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery, True))
+        self.rpc("alert_finish", WORKER, delivery, "retry", detail)
+        self.assertEqual(self.conn.execute("""
+          select state, attempts, due_at > now() + interval '1 minute', send_started_at
+          from public.alert_deliveries
+        """).fetchone(), ("queued", 1, True, None))
+        self.assertEqual(self.rpc("alert_retries", uuid4(), 100), [])
+
+    def test_no_saved_dm_destination(self):
+        self.channel()
+        self.assertNotIn("dmChannelId", self.claim()["claims"][0])
+        self.assertEqual(self.conn.execute("""
+          select to_regprocedure('public.alert_set_dm_channel(uuid,uuid,text)'),
+                 exists (select from pg_attribute where attrelid = 'public.alert_settings'::regclass
+                         and attname = 'dm_channel_id' and not attisdropped)
+        """).fetchone(), (None, False))
+
+    def test_group_members_stay_in_ledger_after_a_split(self):
+        self.activate()
+        board, copy = "greenhouse:acme:42", "jobright:9"
+        self.job(board, title="Software Intern", location="Austin, TX")
+        self.job(copy, title="Software Intern", location="Austin, Texas", source="jobright")
+        self.feed_row(board, copy)
+        result = self.claim()
+        self.assertCountEqual(self.candidates(result), [board, copy])
+        delivery = self.batch(result["claims"][0], [board])
+        self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery))
+        self.rpc("alert_finish", WORKER, delivery, "sent", Jsonb({}))
+        self.conn.execute("delete from public.jobs where id = %s", (board,))
+        self.feed_row(copy)
+        self.make_due()
+        self.assertEqual(self.candidates(self.claim()), [])
+
+    def test_consent_uses_the_oldest_sighting_in_the_group(self):
+        board, copy = "greenhouse:acme:42", "jobright:9"
+        self.job(board, title="Software Intern", location="Austin, TX", suppressed=True)
+        self.activate()
+        self.job(copy, title="Software Intern", location="Austin, Texas", source="jobright")
+        self.feed_row(board, copy)
+        self.assertEqual(self.candidates(self.claim()), [])
+
+    def phone_delivery(self, *, another=False):
+        phone = self.device()
+        if another:
+            self.device(endpoint=ENDPOINT + "-other")
+        self.channel(channel="phone")
+        self.job("phone-job")
+        self.make_due()
+        delivery = self.batch(self.claim()["claims"][0], ["phone-job"],
+                              deliveries=Jsonb([{"target": str(phone), "payload": {"title": "One alert"}}]))
+        return phone, delivery
+
+    def test_rotated_phone_rejects_stale_send_and_survives_stale_410(self):
+        phone, delivery = self.phone_delivery()
+        self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery, False, ENDPOINT))
+        self.assertTrue(self.rpc("replace_alert_device", A, hashlib.sha256(ENDPOINT.encode()).hexdigest(),
+                                 ENDPOINT + "-new", "test-key", "test-auth", role="authenticated"))
+        self.rpc("alert_finish", WORKER, delivery, "device_gone", Jsonb({}))
+        self.assertEqual(self.conn.execute("select id, endpoint from public.alert_devices").fetchone(),
+                         (phone, ENDPOINT + "-new"))
+        self.assertEqual(self.settings()["channels"][1]["status"], "active")
+        self.job("new-phone-job")
+        self.make_due()
+        next_delivery = self.batch(self.claim()["claims"][0], ["new-phone-job"],
+                                   deliveries=Jsonb([{"target": str(phone), "payload": {"title": "Alert"}}]))
+        self.assertFalse(self.rpc("alert_begin_send", WORKER, next_delivery, False, ENDPOINT))
+        self.assertTrue(self.rpc("alert_begin_send", WORKER, next_delivery, False, ENDPOINT + "-new"))
+
+    def test_removed_phone_429_does_not_block_later_batches(self):
+        phone, delivery = self.phone_delivery(another=True)
+        self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery, False, ENDPOINT))
+        self.rpc("remove_alert_device", A, phone, role="authenticated")
+        self.rpc("alert_finish", WORKER, delivery, "retry", Jsonb({"retryAfterSeconds": 900}))
+        self.assertEqual(self.conn.execute("select state, payload from public.alert_deliveries").fetchone(),
+                         ("cancelled", None))
+        self.job("another-job")
+        self.make_due()
+        self.assertEqual(self.candidates(self.claim()), ["another-job"])
+
+    def test_signed_discord_action_id_cannot_stop_fresh_consent(self):
+        self.activate()
+        interaction = "123456789"
+        self.rpc("alert_discord_action", "1001", "stop", interaction, role="service_role")
+        self.activate()
+        self.assertEqual(self.rpc("alert_discord_action", "1001", "stop", interaction, role="service_role"), "duplicate")
+        self.assertEqual(self.settings()["channels"][0]["status"], "active")
+        self.conn.execute("update public.alert_discord_interactions set created_at = now() - interval '3 days'")
+        self.rpc("alert_tick_begin", WORKER)
+        self.assertEqual(self.conn.execute("select count(*) from public.alert_discord_interactions").fetchone(), (0,))
+
+    def test_off_stop_and_pause_reject_an_earlier_enable_revision(self):
+        self.activate()
+        for action in ("pause_week", "stop", "off"):
+            with self.subTest(action=action):
+                revision = self.settings()["channels"][0].get("consentRevision", 0)
+                if action == "off":
+                    self.channel(False)
+                else:
+                    self.rpc("alert_discord_action", "1001", action, "12345" + str(revision), role="service_role")
+                with self.assertRaisesRegex(psycopg.errors.InvalidParameterValue, "alert_consent_changed"):
+                    self.rpc("set_alert_channel", A, "discord", True, "instant", "matches", "UTC", 9, 0, 0,
+                             revision, role="authenticated")
+                self.activate()
 
     def test_consent_cutoff_including_off_and_on_again(self):
         self.job("before")
@@ -307,7 +418,7 @@ class AlertsDatabaseTests(unittest.TestCase):
         consent = self.conn.execute("select consented_at from public.alert_settings").fetchone()
         for action, expected in (("pause_week", "paused"), ("stop", "off")):
             with self.subTest(action=action):
-                self.rpc("alert_discord_action", "1001", action, role="service_role")
+                self.rpc("alert_discord_action", "1001", action, str(uuid4().int)[:20], role="service_role")
                 before = self.conn.execute("select status, paused_reason, paused_until, consented_at, cursor_at from public.alert_settings").fetchone()
                 state = self.channel(None, frequency="hourly", quiet=(1, 2))["channels"][0]
                 self.assertEqual((state["status"], state["frequency"], state["quietStart"]), (expected, "hourly", 1))
@@ -328,8 +439,8 @@ class AlertsDatabaseTests(unittest.TestCase):
                  location="Austin, Texas")
         self.feed_row("greenhouse:acme:42", "jobright:9")
         result = self.claim()
-        self.assertEqual(len(self.candidates(result)), 1)
-        delivery = self.batch(result["claims"][0], self.candidates(result))
+        self.assertCountEqual(self.candidates(result), ["greenhouse:acme:42", "jobright:9"])
+        delivery = self.batch(result["claims"][0], self.candidates(result)[:1])
         self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery))
         self.rpc("alert_finish", WORKER, delivery, "sent", Jsonb({}))
         self.job("later")
@@ -348,11 +459,11 @@ class AlertsDatabaseTests(unittest.TestCase):
             result = self.claim()
             sent.append(self.candidates(result))
             if result["claims"]:
-                delivery = self.batch(result["claims"][0], sent[-1])
+                delivery = self.batch(result["claims"][0], sent[-1][:1])
                 self.assertTrue(self.rpc("alert_begin_send", WORKER, delivery))
                 self.rpc("alert_finish", WORKER, delivery, "sent", Jsonb({}))
             self.make_due()
-        self.assertEqual(sent, [["workday:acme:2"], []])
+        self.assertEqual(sent, [["workday:acme:2", "workday:acme:1", "workday:acme:1"], []])
 
     def test_opening_a_dm_checks_without_marking_the_message(self):
         self.activate()
@@ -411,7 +522,7 @@ class AlertsDatabaseTests(unittest.TestCase):
 
     def test_pause_end_skips_jobs_from_during_pause(self):
         self.activate()
-        self.rpc("alert_discord_action", "1001", "pause_week", role="service_role")
+        self.rpc("alert_discord_action", "1001", "pause_week", "123456789", role="service_role")
         self.conn.execute("update public.alert_settings set paused_until = now() - interval '1 hour'")
         self.job("during", at=datetime.now(timezone.utc) - timedelta(hours=2))
         self.job("after")
@@ -500,8 +611,13 @@ class AlertsDatabaseTests(unittest.TestCase):
         # Someone whose new jobs don't all match is looked at once a run, not until the run gives up.
         self.assertEqual(jobs["summary"].get("claims"), 2, jobs)
         self.assertEqual(jobs["summary"].get("sent"), 2, jobs)
+        opens, messages = [], []
         for request in jobs["requests"]:
-            self.assertIn("Robotics Intern", json.dumps(request["body"]))
+            (opens if request["url"].endswith("/users/@me/channels") else messages).append(request["body"])
+        self.assertEqual(opens, [{"recipient_id": "1001"}])
+        self.assertEqual(len(messages), 2)
+        for message in messages:
+            self.assertIn("Robotics Intern", json.dumps(message))
         self.make_due()
         self.assertEqual(self.tick()["requests"], [])
 
@@ -519,7 +635,7 @@ class AlertsDatabaseTests(unittest.TestCase):
     def test_pausing_an_already_blocked_channel_does_not_claim_a_week(self):
         self.activate()
         self.conn.execute("update public.alert_settings set status = 'paused', paused_reason = 'dm_blocked'")
-        self.assertNotEqual(self.rpc("alert_discord_action", "1001", "pause_week", role="service_role"), "paused")
+        self.assertNotEqual(self.rpc("alert_discord_action", "1001", "pause_week", "123456789", role="service_role"), "paused")
 
     @unittest.skipUnless(os.environ.get("ALERT_PEAK_TEST") == "1", "set ALERT_PEAK_TEST=1 for the alert peak benchmark")
     def test_peak_wire_bytes_storage_and_claim_plan(self):
@@ -632,7 +748,8 @@ class AlertsDatabaseTests(unittest.TestCase):
                                         Jsonb([{"target": target, "payload": {"body": "sample digest"}}]))
                         assert prepared is not None
                         delivery = prepared[0]["deliveryId"]
-                        self.assertTrue(wire("alert_begin_send", WORKER, delivery))
+                        self.assertTrue(wire("alert_begin_send", WORKER, delivery, False,
+                                             claim["devices"][0]["endpoint"] if claim["channel"] == "phone" else None))
                         wire("alert_finish", WORKER, delivery, "sent", Jsonb({}))
                         alerts += 1
                 wire("alert_tick_end", WORKER, Jsonb({"sent": alerts}))

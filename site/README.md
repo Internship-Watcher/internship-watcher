@@ -125,9 +125,9 @@ The tracker opens sorted by last activity. Applied and follow-up dates can be ch
 
 ## Alerts
 
-**Settings → Alerts** has three cards. Desktop is the existing **Watch search**. Discord and Phone are off until turned on, and say "Coming soon" while their key above is missing or migration `20270101000900_alerts.sql` isn't applied. Matching is `src/lib/alert-match.ts`, shared with the sender; the card's daily estimate runs it over the last 7 days of the feed.
+**Settings → Alerts** has three cards. Desktop is the existing **Watch search**. Discord and Phone are off until turned on, and say "Coming soon" while their key above is missing or migration `20270101000900_alerts.sql` isn't applied. Matching is shared with the sender in `src/lib/alert-match.ts`. The daily estimate runs over the last seven days of the feed for the account shown in Settings. Turn off, Discord Stop, and Pause cancel any earlier Turn on still in progress.
 
-- **Phone:** web push. `public/sw.js` only shows alerts and opens links on this site; it caches nothing. Signing out removes that browser's subscription. `/phone-alerts` is the setup guide for iPhone and Android.
+- **Phone:** web push. `public/sw.js` only shows alerts and opens links on this site. Signing out removes that browser's subscription. Removing a phone in Settings only unsubscribes this browser when it still uses the address saved for the displayed account. `/phone-alerts` is the setup guide for iPhone and Android.
 - **Discord buttons:** in the Discord Developer Portal, set **Interactions Endpoint URL** to `https://<site>/api/discord/interactions` after the site has `DISCORD_APP_PUBLIC_KEY` and `SUPABASE_SERVICE_ROLE_KEY`. Discord saves the URL only if the site answers its signed test.
 
 ## Role details

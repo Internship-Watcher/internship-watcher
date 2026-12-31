@@ -286,6 +286,26 @@ class RecordingBoardConnection:
 
 
 class WorkdayUpsertUnitTests(unittest.TestCase):
+    def test_legacy_upsert_checks_columns_once_without_reading_jobs(self):
+        from unittest.mock import MagicMock
+
+        conn = MagicMock()
+        conn.execute.return_value.fetchone.return_value = (False,)
+        conn.execute.return_value.fetchall.return_value = [("greenhouse:acme:1",)]
+        jobs = [{"id": f"greenhouse:acme:{i}"} for i in range(1001)]
+        with patch.object(db, "release_new_jobs") as release:
+            self.assertEqual(db.upsert_jobs(jobs, datetime.now(timezone.utc), conn=conn), {"greenhouse:acme:1"})
+        release.assert_not_called()
+        statements = [str(call.args[0]) if isinstance(call.args[0], str) else call.args[0].as_string()
+                      for call in conn.execute.call_args_list]
+        self.assertEqual(len(statements), 3)
+        self.assertIn("pg_catalog.pg_attribute", statements[0])
+        self.assertNotIn("from public.jobs", statements[0])
+        for upsert in statements[1:]:
+            self.assertIn("insert into public.jobs", upsert)
+            self.assertNotIn("posted_at", upsert)
+            self.assertNotIn("alert_suppressed", upsert)
+
     def test_upsert_locks_all_workday_checkpoints_before_jobs(self):
         from unittest.mock import MagicMock
 
@@ -326,7 +346,12 @@ class WorkdayUpsertUnitTests(unittest.TestCase):
                 if not isinstance(statement, str):
                     self.statements.append(statement.as_string())
                     return self
+                if "pg_catalog.pg_attribute" in statement:
+                    return self
                 return super().execute(statement, params)
+
+            def fetchone(self):
+                return (True,)
 
             def fetchall(self):
                 return []  # Identical listing inside the hourly update window.
@@ -858,7 +883,8 @@ class JobsDatabaseTests(unittest.TestCase):
         with psycopg.connect(TEST_URL, cursor_factory=CountingCursor) as conn:
             CountingCursor.returned_rows = 0
             self.assertEqual(db.upsert_jobs([*jobs, added], refreshed_at, conn=conn), {added["id"]})
-            self.assertEqual(CountingCursor.returned_rows, 1)
+            # The schema check returns one boolean, and the upsert returns only the new ID.
+            self.assertEqual(CountingCursor.returned_rows, 2)
             self.assertEqual(conn.execute("select count(*) from public.jobs where first_seen = %s "
                                           "and last_seen = %s", (now, refreshed_at)).fetchone(), (3000,))
 

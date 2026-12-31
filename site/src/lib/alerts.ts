@@ -9,6 +9,7 @@ export type AlertScope = "matches" | "top";
 export type ChannelSettings = {
   channel: AlertChannel;
   status: "off" | "pending" | "active" | "paused";
+  consentRevision: number;
   pausedReason: string | null;
   pausedUntil: string | null;
   frequency: AlertFrequency;
@@ -29,7 +30,7 @@ export type AlertSettings = {
 
 export function defaultChannel(channel: AlertChannel): ChannelSettings {
   return {
-    channel, status: "off", pausedReason: null, pausedUntil: null, frequency: "daily", scope: "matches",
+    channel, status: "off", consentRevision: 0, pausedReason: null, pausedUntil: null, frequency: "daily", scope: "matches",
     timezone: "UTC", dailyHour: 9, quietStart: 22, quietEnd: 8,
   };
 }
@@ -51,6 +52,7 @@ export function parseAlertSettings(data: unknown): AlertSettings | null {
 export function setChannelArgs(userId: string, settings: ChannelSettings, enabled: boolean | null, timezone: string) {
   return {
     p_user: userId, p_channel: settings.channel, p_enabled: enabled, p_frequency: settings.frequency, p_scope: settings.scope,
+    ...(enabled === true ? { p_consent_revision: settings.consentRevision } : {}),
     p_timezone: timezone, p_daily_hour: settings.dailyHour, p_quiet_start: settings.quietStart, p_quiet_end: settings.quietEnd,
   };
 }
@@ -150,6 +152,8 @@ export function pausedNotice(reason: string | null, pausedUntil: string | null):
 }
 
 const ERRORS: [RegExp, string][] = [
+  [/alert_consent_changed/i, "Your alerts changed. Check your settings and try again."],
+  [/alert_device_changed/i, "That phone changed. Check the saved phones and try again."],
   [/discord.*link|link.*discord/i, "Connect Discord first, then turn this on."],
   [/too.many.devices|device.limit/i, "You already have 5 phones saved. Remove one first."],
   [/no.devices?|device.required/i, "Add a phone first, then turn this on."],

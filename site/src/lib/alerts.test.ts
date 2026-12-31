@@ -23,7 +23,7 @@ test("saving a channel sends every argument, with the browser's time zone", () =
   assert.equal(setChannelArgs("user-1", channel, null, "America/Chicago").p_enabled, null);
   assert.deepEqual(setChannelArgs("user-1", channel, true, "America/Chicago"), {
     p_user: "user-1", p_channel: "discord", p_enabled: true, p_frequency: "hourly", p_scope: "top", p_timezone: "America/Chicago",
-    p_daily_hour: 9, p_quiet_start: 22, p_quiet_end: 8,
+    p_daily_hour: 9, p_quiet_start: 22, p_quiet_end: 8, p_consent_revision: 0,
   });
 });
 

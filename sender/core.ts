@@ -25,10 +25,35 @@ type Options = {
 function matchedJobs(claim: Claim, jobs: Job[]): Job[] {
   if (claim.kind !== "jobs") return [];
   const matches = alertMatcher(claim.prefs);
-  const found = new Map<string, Job>();
-  for (const candidate of claim.candidates) {
+  const members = claim.candidates.flatMap(candidate => {
     const job = jobs[candidate.job];
-    if (job && matches({ ...job, top: candidate.top })) found.set(job.identity, job);
+    return job ? [{ job, top: candidate.top }] : [];
+  });
+  // A copy can connect an identity, a normalized role, and a published posting group.
+  const parents = members.map((_, index) => index);
+  function root(index: number): number {
+    while (parents[index] !== index) {
+      parents[index] = parents[parents[index]];
+      index = parents[index];
+    }
+    return index;
+  }
+  const groups = new Map<string, number>();
+  const normalize = (value: string | null) => (value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  for (const [index, { job }] of members.entries()) {
+    const role = [job.company, job.title, job.location].map(normalize).join("|");
+    const keys = ["identity:" + job.identity, "role:" + role];
+    if (job.group !== undefined) keys.push("group:" + job.group);
+    for (const key of keys) {
+      const previous = groups.get(key);
+      if (previous === undefined) groups.set(key, index);
+      else parents[root(index)] = root(previous);
+    }
+  }
+  const found = new Map<number, Job>();
+  for (const [index, { job, top }] of members.entries()) {
+    const group = root(index);
+    if (matches({ ...job, top }) && !found.has(group)) found.set(group, job);
   }
   return [...found.values()];
 }
@@ -48,7 +73,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
   const hasRoom = () => !stopped && attempted < budget && now() < deadline;
 
   async function deliver(item: Delivery, claimDeadline: number) {
-    const { deliveryId, userId, payload } = item;
+    const { deliveryId, payload } = item;
     let started: number | undefined;
     // Opening a DM only checks. Marking it as sending there would lose the message if the run stopped before posting.
     const gate = async (countSend: boolean, checkOnly = false) => {
@@ -56,7 +81,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
         return false;
       }
       const checkedAt = now();
-      const allowed = await db.alert_begin_send(worker, deliveryId, checkOnly);
+      const allowed = await db.alert_begin_send(worker, deliveryId, checkOnly, item.device?.endpoint);
       if (allowed && countSend) {
         started ??= checkedAt;
         attempted++;
@@ -65,22 +90,16 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       return allowed;
     };
     let result: Result | null = null;
-    if (item.channel === "discord" && discord && "content" in payload) {
-      const { discordUserId, ...message } = payload;
-      let channel = item.dmChannelId;
-      if (!channel) {
-        if (!discordUserId) {
-          if (await gate(false)) result = { outcome: "failed", code: "discord_missing_recipient" };
-        } else {
-          const opened = await discord.open(discordUserId, () => gate(false, true));
-          channel = "channelId" in opened ? opened.channelId ?? null : null;
-          result = opened.result;
-          // A DM channel open cannot deliver a message and can be retried safely.
-          if (result?.outcome === "uncertain") result = { ...result, outcome: "retry", retryAfterSeconds: 60 };
-          if (channel) await db.alert_set_dm_channel(worker, userId, channel);
-        }
-      }
+    let openFailed = false;
+    if (item.channel === "discord" && discord && "content" in payload && item.discordUserId) {
+      const opened = await discord.open(item.discordUserId, () => gate(false, true));
+      const channel = "channelId" in opened ? opened.channelId : undefined;
+      result = opened.result;
+      openFailed = result !== null;
+      // A DM open cannot deliver a message, so transport failures are safe to retry.
+      if (result?.outcome === "uncertain") result = { ...result, outcome: "retry", retryAfterSeconds: 60 };
       if (channel) {
+        const message = payload;
         result = await discord.send(channel, message, item.nonce, () => gate(true));
         if (result?.outcome === "uncertain" && hasRoom()) {
           const retried = await discord.send(channel, message, item.nonce, () => gate(true));
@@ -102,6 +121,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
     }
     const outcome = result.outcome === "uncertain" ? "unknown" : result.outcome;
     const detail: Detail = { code: result.code };
+    if (openFailed) detail.openFailed = true;
     if (result.retryAfterSeconds !== undefined) detail.retryAfterSeconds = result.retryAfterSeconds;
     // Pause first so a failure recording the single delivery cannot leave the invalid token enabled.
     if (result.pause) await db.alert_global_pause(worker, result.pause);
@@ -119,7 +139,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       identities = matches.map(job => job.identity);
       if (claim.kind !== "jobs" || matches.length) {
         if (claim.channel === "discord") {
-          const payload = { ...renderDiscord(claim.kind, matches, site, buttons), discordUserId: claim.discordUserId };
+          const payload = renderDiscord(claim.kind, matches, site, buttons);
           deliveries.push({ target: "discord", payload });
         } else {
           const payload = renderPhone(claim.kind, matches);
@@ -139,7 +159,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       const delivery = deliveries.find(({ target }) => target === row.target);
       if (!delivery) continue;
       await deliver({ ...row, payload: delivery.payload, channel: claim.channel, userId: claim.userId,
-        dmChannelId: claim.dmChannelId, device: claim.devices.find(device => device.id === row.target) ?? null }, claimDeadline);
+        discordUserId: claim.discordUserId, device: claim.devices.find(device => device.id === row.target) ?? null }, claimDeadline);
     }
   }
 

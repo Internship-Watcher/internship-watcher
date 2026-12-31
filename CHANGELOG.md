@@ -54,6 +54,10 @@ After the migration and a successful run of the updated pipeline, enable the van
 ### Fixed
 
 - A job link with an encoded null character in its Greenhouse ID can no longer stop a whole run from saving.
+- Job alerts check every copy of a posting for a match, send it once, and use its earliest sighting for the opt-in cutoff.
+- Failed Discord DM opens follow retry delays. Discord buttons apply each signed action once. Turn off, Stop, and Pause take precedence over earlier enable requests.
+- Phone alert retries respect address changes and removals. Alert previews and phone removal check the account shown in Settings.
+- The pipeline can save jobs before the alert columns are installed.
 - The optional posting scan stays within the pipeline time budget and can pick up committed jobs after a feed change-log failure.
 - The posting scan skips invalid results individually, timestamps board replies, and reports all unchecked jobs for the full scan.
 - Pay filters ignore application fees, and sponsorship refusals for interns or this role override general welcomes.

@@ -10,7 +10,7 @@ const ONLY_YOU = 64;
 export type InteractionDeps = {
   now: () => number;
   /** Returns the new status, or "unknown_user". */
-  act: (discordUserId: string, action: "pause_week" | "stop") => Promise<string>;
+  act: (discordUserId: string, action: "pause_week" | "stop", interactionId: string) => Promise<string>;
 };
 
 const ACTIONS = { "alerts:pause_week": "pause_week", "alerts:stop": "stop" } as const;
@@ -52,18 +52,20 @@ export async function handleInteraction(request: Request, publicKey: string | un
     return answer({ error: "bad signature" }, 401);
   }
 
-  type Click = { type?: number; data?: { custom_id?: string }; user?: { id?: unknown }; member?: { user?: { id?: unknown } } };
+  type Click = { id?: unknown; type?: number; data?: { custom_id?: string }; user?: { id?: unknown }; member?: { user?: { id?: unknown } } };
   let click: Click | null;
   try { click = JSON.parse(body.toString("utf8")); } catch { return answer({ error: "bad body" }, 400); }
   if (click?.type === 1) return answer({ type: 1 });
 
   const action = click?.type === 3 ? ACTIONS[click.data?.custom_id as keyof typeof ACTIONS] : undefined;
   const userId = click?.member?.user?.id ?? click?.user?.id;
-  if (!action || typeof userId !== "string" || !/^\d{5,25}$/.test(userId)) {
+  const interactionId = click?.id;
+  if (typeof interactionId !== "string" || !/^\d{5,25}$/.test(interactionId) || !action || typeof userId !== "string" || !/^\d{5,25}$/.test(userId)) {
     return privately("That button doesn’t work here. Change your alerts in Settings on the site.");
   }
   try {
-    const status = await deps.act(userId, action);
+    const status = await deps.act(userId, action, interactionId);
+    if (status === "duplicate") return answer({ type: 6 });
     if (status === "unknown_user") return privately("We couldn’t find an account for your Discord. Check Settings on the site.");
     if (action === "pause_week" && status !== "paused") {
       return privately(status === "pending" ? "Alerts are still waiting for confirmation, so nothing was paused."
