@@ -13,7 +13,7 @@ export type TrackerQuery = { filter: ApplicationStatus | "all"; posting?: Postin
 export const defaultQuery: TrackerQuery = { filter: "all", sort: "updatedAt", ascending: false };
 const pageSize = 100;
 // The company's own boards, as in the feed_jobs view.
-const BOARD_SOURCES = new Set(["greenhouse", "lever", "ashby", "workday", "smartrecruiters"]);
+const BOARD_SOURCES = new Set(["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "oracle"]);
 type Copy = Pick<Database["public"]["Tables"]["jobs"]["Row"], "identity" | "id" | "source" | "url" | "first_seen" | "last_seen" | "closed_at">;
 
 /** The feed's rule for one identity: whether it is closed, and the open copy it would show. */

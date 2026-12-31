@@ -229,6 +229,29 @@
   ],
   "companies": [
     {
+      "name": "Texas Instruments",
+      "ats": "oracle",
+      "board": "edbz.fa.us2.oraclecloud.com/CX"
+    },
+    {
+      "name": "Vertiv",
+      "ats": "oracle",
+      "board": "egup.fa.us2.oraclecloud.com/CX",
+      "top": false
+    },
+    {
+      "name": "Navy Federal",
+      "ats": "oracle",
+      "board": "fa-etbx-saasfaprod1.fa.ocs.oraclecloud.com/nfcu",
+      "top": false
+    },
+    {
+      "name": "Nokia",
+      "ats": "oracle",
+      "board": "fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com/CX_1",
+      "top": false
+    },
+    {
       "name": "NVIDIA",
       "ats": "workday",
       "tenant": "nvidia",
@@ -2724,6 +2747,19 @@
       "site": "Radiance_External",
       "host": "wd12",
       "top": false
+    },
+    {
+      "name": "Federal Reserve",
+      "ats": "workday",
+      "tenant": "rb",
+      "site": "FRS",
+      "host": "wd5",
+      "top": false,
+      "workday_facets": {
+        "jobFamilyGroup": [
+          "7d6846e26d9a015f1a7eb38300023a0b"
+        ]
+      }
     },
     {
       "name": "Eulerity",
