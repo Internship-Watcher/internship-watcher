@@ -13,7 +13,7 @@ export function CompanyMark({ company }: { company: string }) {
   const domain = byName.get(companyKey(company));
   if (domain && domain !== failed) {
     return <span className="logo-tile company-mark company-icon" aria-hidden="true">
-      <Image src={`/companies/${domain}.png`} alt="" width={36} height={36} unoptimized
+      <Image src={`/company-icons/${process.env.NEXT_PUBLIC_COMPANY_ICON_REV}/${domain}.png`} alt="" width={36} height={36} unoptimized
         onError={() => setFailed(domain)} />
     </span>;
   }

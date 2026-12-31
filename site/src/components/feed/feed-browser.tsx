@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DEFAULT_FILTERS, feedHref, hasActiveFilters, parseFilters, parseSearch, searchTerms, type FeedFilters } from "@/lib/feed";
@@ -39,13 +39,14 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
   const [requested, setRequested] = useState<FeedFilters | null>(null);
   const [failed, setFailed] = useState<FeedFilters | null>(null);
   const [viewerChanged, setViewerChanged] = useState(false);
+  const [watchViewer] = useState(() => new AbortController());
   const active = useRef<AbortController | null>(null);
   const filters = requested ?? page.filters;
   const pending = Boolean(requested);
 
   // Keep controls interactive and commit only the newest request. The server
   // returns the same small, viewer-specific payload used for the first render.
-  async function navigate(next: FeedFilters, push: boolean) {
+  const navigate = useCallback(async (next: FeedFilters, push: boolean) => {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
@@ -59,6 +60,12 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
       if (!response.ok) throw new Error("Feed unavailable");
       const result: FeedPage = await response.json();
       if (controller.signal.aborted) return;
+      if (result.userId !== page.userId) {
+        watchViewer.abort();
+        setViewerChanged(true);
+        router.refresh();
+        return;
+      }
       if (push && href !== location.pathname + location.search) history.pushState(null, "", href);
       setPage(result);
     } catch {
@@ -66,7 +73,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
     } finally {
       if (!controller.signal.aborted) setRequested(null);
     }
-  }
+  }, [page.userId, router, watchViewer]);
 
   useEffect(() => {
     function restore() {
@@ -77,7 +84,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
       window.removeEventListener("popstate", restore);
       active.current?.abort();
     };
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     const { data: { subscription } } = createClient().auth.onAuthStateChange((event, session) => {
@@ -86,11 +93,12 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
       if (event === "INITIAL_SESSION") return;
       if ((session?.user.id ?? null) === page.userId) return;
       active.current?.abort();
+      watchViewer.abort();
       setViewerChanged(true);
       router.refresh();
     });
     return () => subscription.unsubscribe();
-  }, [page.userId, router]);
+  }, [page.userId, router, watchViewer]);
 
   function change(patch: Partial<FeedFilters>) {
     void navigate({ ...filters, ...patch }, true);
@@ -139,7 +147,7 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
       indexed={Boolean(coverage)} signedIn={Boolean(userId)} openSearch={openSearch} change={change} pending={pending} />}
     {!showControls && pending && <span className="muted" role="status"> Updating results…</span>}
     {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
-    <SearchWatch account={userId} filters={current} pageNow={now} navigate={(next, push) => void navigate(next, push)}
+    <SearchWatch account={userId} viewerSignal={watchViewer.signal} filters={current} pageNow={now} navigate={(next, push) => void navigate(next, push)}
       showToggle={showControls && state === "latest" && !soon && !missingIndex} />
     {showControls && !soon && current.q && !missingIndex && <SearchSummary filters={current}
       count={current.forYou ? rows.length : total} clear={() => change({ q: "" })} />}

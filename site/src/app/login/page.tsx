@@ -1,7 +1,7 @@
 import { getProviders } from "@/lib/supabase/providers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getPageViewer } from "@/lib/supabase/server";
 import { OAuthButtons } from "@/components/oauth-buttons";
 import { Horizon } from "@/components/shell/horizon";
 import { queryText, safeNextPath } from "@/lib/utils";
@@ -14,11 +14,8 @@ export default async function Login({
 }) {
   const params = await searchParams;
   const next = safeNextPath(queryText(params.next), "http://localhost") ?? "/";
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (user) redirect(next);
+  const { viewer } = await getPageViewer();
+  if (viewer) redirect(next);
 
   return (
     <div className="container page">

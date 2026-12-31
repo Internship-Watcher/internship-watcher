@@ -18,10 +18,35 @@ export type FeedSelection = {
 };
 
 const BOTH_LEVELS: ("bs" | "grad")[] = ["bs", "grad"];
-type PreparedJob = ReturnType<typeof prepareJob>;
+type PreparedJob = ReturnType<typeof buildPreparedJob>;
+const preparedJobs = new WeakMap<Candidate, PreparedJob>();
 const preparedFeeds = new WeakMap<Candidate[], PreparedJob[]>();
+const roleOpenings = new WeakMap<PreparedJob[], Map<string, PreparedJob[]>>();
 
-function prepareJob(job: Candidate) {
+function watchCandidates(prepared: PreparedJob[], since: number, companies?: Set<string>) {
+  let openings = roleOpenings.get(prepared);
+  if (!openings) {
+    openings = new Map();
+    for (const job of prepared) {
+      const existing = openings.get(job.key);
+      if (existing) existing.push(job);
+      else openings.set(job.key, [job]);
+    }
+    roleOpenings.set(prepared, openings);
+  }
+  const selected: PreparedJob[] = [];
+  const roles = new Set<string>();
+  for (const job of prepared) {
+    if (job.firstSeen < since) break;
+    if (roles.has(job.key) || (companies && !companies.has(job.company))) continue;
+    roles.add(job.key);
+    // Include older openings of a candidate role so its first match still anchors its date.
+    for (const opening of openings.get(job.key)!) selected.push(opening);
+  }
+  return selected;
+}
+
+function buildPreparedJob(job: Candidate) {
   const categories = CATEGORY_RULES.reduce((mask, rule, i) =>
     rule.title.test(job.title) || (job.category !== null && rule.column.includes(job.category)) ? mask | (1 << i) : mask, 0);
   return {
@@ -29,6 +54,14 @@ function prepareJob(job: Candidate) {
     firstSeen: Date.parse(job.first_seen), lastSeen: Date.parse(job.last_seen),
     company: companyKey(job.company), companyText: job.company.toLowerCase(), title: job.title.toLowerCase(), location: job.location.toLowerCase(),
   };
+}
+
+function prepareJob(job: Candidate) {
+  const cached = preparedJobs.get(job);
+  if (cached) return cached;
+  const prepared = buildPreparedJob(job);
+  preparedJobs.set(job, prepared);
+  return prepared;
 }
 
 // The public snapshot calls this once on load. The WeakMap also supports callers
@@ -47,7 +80,9 @@ export function selectFeed(
   jobs: Candidate[],
   filters: FeedFilters,
   ctx: FeedContext & { lastVisit: number | null },
+  watchSince?: number,
 ): FeedSelection {
+  const summarize = watchSince === undefined;
   const closed = new Set(ctx.closed ?? []);
   const now = ctx.now;
   const postedFrom = now - POSTED[filters.posted];
@@ -93,14 +128,15 @@ export function selectFeed(
 
   // Walk oldest first. The first matching opening fixes the role's date and
   // counts, even for short posted windows. Later matches only add openings.
-  const prepared = prepareFeed(jobs);
+  const all = prepareFeed(jobs);
+  const prepared = watchSince === undefined ? all : watchCandidates(all, watchSince, filters.top ? top : undefined);
   for (let i = prepared.length - 1; i >= 0; i--) {
     const entry = prepared[i];
     const { job, key, firstSeen, company: jobCompany, location } = entry;
     if (!(entry.lastSeen >= windowFrom) || closed.has(job.id)) continue;
-    const level = entry.levels.find(level => level === filters.level);
+    const level = filters.level !== "new" && entry.levels.includes(filters.level) ? filters.level : null;
 
-    if (level && !companyRoles.has(key)) {
+    if (summarize && level && !companyRoles.has(key)) {
       companyRoles.add(key);
       companyCounts.set(jobCompany, (companyCounts.get(jobCompany) ?? 0) + 1);
       if (firstSeen > digestSince && top.has(jobCompany)) {
@@ -120,10 +156,12 @@ export function selectFeed(
     if (matchers.length && !matchers.every(matches => matches(entry.title, entry.companyText, location))) continue;
     if (signalsActive && !matchesSignals(ctx.listings?.[job.id], filters)) continue;
 
-    for (const other of entry.levels) {
-      if (other === level || otherLevel.has(other + key)) continue;
-      otherLevel.add(other + key);
-      if (!recent || firstSeen >= postedFrom) counts[other]++;
+    if (summarize) {
+      for (const other of entry.levels) {
+        if (other === level || otherLevel.has(other + key)) continue;
+        otherLevel.add(other + key);
+        if (!recent || firstSeen >= postedFrom) counts[other]++;
+      }
     }
     if (!level) continue;
 
@@ -134,7 +172,7 @@ export function selectFeed(
       group.id = job.id;
       group.company = job.company;
       group.title = job.title;
-    } else if (recent && firstSeen < postedFrom) {
+    } else if ((recent && firstSeen < postedFrom) || (watchSince !== undefined && firstSeen < watchSince)) {
       chosen.set(key, null);
     } else {
       const role = { roleId: key, id: job.id, company: job.company, title: job.title,

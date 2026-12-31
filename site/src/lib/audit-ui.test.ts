@@ -13,7 +13,9 @@ const indexModule = moduleUrl(
 );
 const serverModule = moduleUrl(`export const viewer = { user: null, owner: false };
   export const createClient = async () => ({ auth: { getUser: async () => ({ data: { user: viewer.user } }) },
-    rpc: async name => name === "is_site_owner" ? { data: viewer.owner, error: null } : { data: null, error: { message: "unexpected " + name } } });`);
+    rpc: async name => name === "is_site_owner" ? { data: viewer.owner, error: null } : { data: null, error: { message: "unexpected " + name } } });
+  export const createPageClient = createClient;
+  export const createViewerClient = async () => ({ db: await createClient(), user: viewer.user, error: null });`);
 const hooks = testHooks({
   react: reactStub, "react/jsx-runtime": reactStub,
   "next/navigation": moduleUrl(`export const useRouter = () => ({ refresh() {} });
@@ -51,7 +53,7 @@ const save = (watch: Watch) => { store.clear(); store.set(KEY, JSON.stringify(wa
 function render(filters: FeedFilters, showToggle: boolean, pageNow = Date.now()) {
   effects.length = 0;
   const navigated: FeedFilters[] = [];
-  const tree = SearchWatch({ account: null, filters, pageNow, showToggle, navigate: next => { navigated.push(next); } });
+  const tree = SearchWatch({ account: null, viewerSignal: new AbortController().signal, filters, pageNow, showToggle, navigate: next => { navigated.push(next); } });
   return { tree: tree as unknown as Element, mounted: [...effects], navigated };
 }
 
@@ -169,4 +171,65 @@ test("#26 an old operational status shows as unknown", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("returning to a hidden watch tab immediately checks the marker and skips an unchanged search", async t => {
+  save({ ...startWatch("/", Date.now() - 300_000, [], false, false), generation: "1:2:3" });
+  let visibilityChanged: (() => void) | undefined;
+  let queued: (() => void) | undefined;
+  let delay = -1;
+  Object.defineProperty(document, "hidden", { configurable: true, writable: true, value: true });
+  t.after(() => { Reflect.deleteProperty(document, "hidden"); });
+  t.mock.method(document, "addEventListener", (_name: string, callback: () => void) => { visibilityChanged = callback; });
+  t.mock.method(window, "setTimeout", (callback: () => void, ms: number) => { queued = callback; delay = ms; return 1; });
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    assert.equal(url, "/api/feed/generation");
+    assert.equal(init?.credentials, "omit");
+    return new Response("1:2:3");
+  });
+  const { mounted } = render(DEFAULT_FILTERS, true);
+  const cleanup = mounted[1]() as () => void;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(delay, 540_000);
+  assert.equal(fetch.mock.callCount(), 1);
+  Object.defineProperty(document, "hidden", { configurable: true, writable: true, value: false });
+  visibilityChanged!();
+  assert.equal(delay, 0);
+  queued!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(delay, 480_000);
+  cleanup();
+});
+
+test("a watch page in flight cannot save its cursor after the account changes in another tab", async t => {
+  const controller = new AbortController();
+  const since = Date.now() - 15_000;
+  save(startWatch("/", since, [], false, false));
+  let watchResponse: ((response: Response) => void) | undefined;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === "/api/feed/generation") return new Response("1:2:3");
+    return new Promise<Response>(resolve => { watchResponse = resolve; });
+  });
+  effects.length = 0;
+  SearchWatch({ account: null, viewerSignal: controller.signal, filters: DEFAULT_FILTERS,
+    pageNow: since, showToggle: true, navigate() {} });
+  const cleanup = effects[1]() as () => void;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(watchResponse);
+  controller.abort();
+  watchResponse(Response.json({ since, generation: "1:2:3",
+    hits: [{ id: "new", firstSeen: new Date(since + 1000).toISOString(), company: "Acme", title: "Intern" }] }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(stored().seen, []);
+  assert.equal(stored().generation, undefined);
+  cleanup();
+});
+
+
+test("the private watch rejects an account switch before reading the new account’s company list", async () => {
+  viewer.user = { id: "new-account" };
+  const response = await GET(new Request("https://example.test/api/feed/watch?top=1&viewer=old-account") as NextRequest);
+  assert.equal(response.status, 409);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
 });

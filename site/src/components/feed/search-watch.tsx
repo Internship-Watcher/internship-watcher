@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type FeedFilters } from "@/lib/feed";
 import { cleanHits, parseWatch, recordHits, sameWatch, startWatch, WATCH_ID_BATCH_SIZE, type LateCursor, type Watch, type WatchHit, type WatchCursor } from "@/lib/watch-state";
-import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError, WATCH_INTERVAL_MS, watchRetryAt } from "@/lib/watch-poll";
-import { lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
+import { checkResponse, checkWatchBatch, clearReadOnPage, RateLimitedError, watchRetryAt } from "@/lib/watch-poll";
+import { companyRevision, lastPolled, markPolled, normalizeQuery, readRaw, readWatch, subscribeWatch, watchFilters, watchKey, watchQuery, writeWatch } from "@/lib/watch-store";
 
-const JITTER = 5_000;
+import { matchedWatchGeneration, parseWatchGeneration, watchNeedsCheck, watchPollDelay, WATCH_ACTIVE_MS } from "@/lib/watch-gate";
+
 const TIMEOUT = 20_000;
 
 // Apply the same delay after failed checks, including on focus or reconnect.
@@ -28,8 +29,10 @@ function readPermission(): Permission {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 }
 
-function watchUrl(query: string, since: number | null, cursor?: WatchCursor | null, indexAt?: number, lateAfter?: LateCursor) {
+function watchUrl(query: string, since: number | null, account: string | null, generation?: string | null, cursor?: WatchCursor | null, indexAt?: number, lateAfter?: LateCursor) {
   const params = new URLSearchParams(query.slice(1));
+  if (params.has("top")) params.set("viewer", account ?? "");
+  if (generation) params.set("generation", generation);
   if (since !== null) params.set("since", String(since));
   if (cursor) { params.set("cursorFirstSeen", cursor.firstSeen); params.set("cursorId", cursor.id); }
   if (indexAt !== undefined) params.set("indexAt", String(indexAt));
@@ -45,9 +48,9 @@ async function fetchHits(url: string, signal: AbortSignal) {
   const response = await fetch(url, { cache: "no-store", credentials: "same-origin", signal });
   const failure = checkResponse(response, Date.now());
   if (failure) throw failure;
-  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown; late?: unknown; lateMore?: unknown; indexAt?: unknown };
+  const body = await response.json() as { since?: unknown; now?: unknown; hits?: unknown; more?: unknown; tip?: unknown; late?: unknown; lateMore?: unknown; indexAt?: unknown; generation?: unknown; generationUntil?: unknown };
   const tip = cleanHits([body.tip])[0];
-  return { tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), lateMore: body.lateMore === true, indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
+  return { generation: parseWatchGeneration(body.generation), generationUntil: typeof body.generationUntil === "number" ? body.generationUntil : Infinity, tip: tip ? { firstSeen: tip.firstSeen, id: tip.id } : null, now: typeof body.now === "number" ? body.now : NaN, since: typeof body.since === "number" ? body.since : NaN, hits: cleanHits(body.hits), more: body.more === true, late: cleanHits(body.late), lateMore: body.lateMore === true, indexAt: typeof body.indexAt === "number" ? body.indexAt : null };
 }
 
 async function resolveLegacyIds(ids: string[], signal: AbortSignal) {
@@ -65,18 +68,41 @@ async function resolveLegacyIds(ids: string[], signal: AbortSignal) {
   return aliases;
 }
 
+async function fetchGeneration(signal: AbortSignal) {
+  try {
+    const response = await fetch("/api/feed/generation", { credentials: "omit", signal });
+    return response.ok ? parseWatchGeneration(await response.text()) : null;
+  } catch {
+    signal.throwIfAborted();
+    return null;
+  }
+}
+
 /** One check. Hits are only recorded after a successful response for the still-current watch. */
 async function check(account: string | null, minGap: number, signal: AbortSignal, onFresh: (watch: Watch, fresh: WatchHit[]) => void) {
   const watch = readWatch(account);
   if (!watch || Date.now() - lastPolled(account) < minGap) return "skip" as const;
   markPolled(account, Date.now());
-  const batch = await checkWatchBatch(watch, (cursor, indexAt, lateAfter) => fetchHits(watchUrl(watch.query, watch.startedAt, cursor, indexAt, lateAfter), signal),
-    ids => resolveLegacyIds(ids, signal));
+  const generation = await fetchGeneration(signal);
+  const companyAccount = account && watchFilters(watch).top ? account : null;
+  const revision = companyAccount ? companyRevision(companyAccount) : undefined;
+  if ((watch.companyRevision ?? "") === (revision ?? "") &&
+      !watchNeedsCheck(watch.generation, generation, watch.generationUntil)) return "ok" as const;
+  const pages: (string | null)[] = [];
+  let generationUntil = Infinity;
+  const batch = await checkWatchBatch(watch, async (cursor, indexAt, lateAfter) => {
+    const result = await fetchHits(watchUrl(watch.query, watch.startedAt, account, generation, cursor, indexAt, lateAfter), signal);
+    pages.push(result.generation);
+    generationUntil = Math.min(generationUntil, result.generationUntil);
+    return result;
+  }, ids => resolveLegacyIds(ids, signal));
   // Re-read: another tab may have recorded these hits, or the watch may have been stopped or replaced.
   const latest = readWatch(account);
-  if (signal.aborted || !latest || !sameWatch(watch, latest) || JSON.stringify(latest.cursor ?? null) !== JSON.stringify(watch.cursor ?? null)) return "skip" as const;
+  if (signal.aborted || (companyAccount && companyRevision(companyAccount) !== revision) || !latest || !sameWatch(watch, latest) ||
+      JSON.stringify(latest.cursor ?? null) !== JSON.stringify(watch.cursor ?? null) ||
+      latest.indexAt !== watch.indexAt || JSON.stringify(latest.lateAfter) !== JSON.stringify(watch.lateAfter)) return "skip" as const;
   const recorded = recordHits(latest, batch.fresh, batch.aliases);
-  const next = { ...recorded.watch, cursor: batch.watch.cursor, indexAt: batch.watch.indexAt, lateAfter: batch.watch.lateAfter, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
+  const next = { ...recorded.watch, cursor: batch.watch.cursor, indexAt: batch.watch.indexAt, lateAfter: batch.watch.lateAfter, generation: matchedWatchGeneration(pages, batch.more), generationUntil, companyRevision: revision, unreadOverflow: recorded.watch.unreadOverflow || batch.more };
   writeWatch(account, next);
   if (recorded.fresh.length) onFresh(next, recorded.fresh);
   return "ok" as const;
@@ -105,8 +131,9 @@ function desktopAlert(watch: Watch, fresh: WatchHit[], open: () => void) {
  * "Watch search" toggle for Latest, the new-matches banner, and the poller. Polling runs only while a
  * feed tab is open; nothing is checked or shown until the person starts a watch.
  */
-export function SearchWatch({ account, filters, pageNow, showToggle, navigate }: {
+export function SearchWatch({ account, viewerSignal, filters, pageNow, showToggle, navigate }: {
   account: string | null;
+  viewerSignal: AbortSignal;
   filters: FeedFilters;
   pageNow: number;
   showToggle: boolean;
@@ -130,51 +157,52 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
   const openRef = useRef(openWatched);
   useEffect(() => { openRef.current = openWatched; });
 
-  // Poll about every five minutes and on focus/visibility/network recovery; never overlap requests.
+  // Pause overlapping work and reschedule around visibility and Retry-After.
   useEffect(() => {
     if (!identity) return;
     let stopped = false;
     let timer = 0;
-    let inFlight: AbortController | null = null;
-    const run = async () => {
-      if (inFlight || stopped || Date.now() < backoffUntil) return;
-      const controller = new AbortController();
-      inFlight = controller;
-      const timeout = window.setTimeout(() => controller.abort(), TIMEOUT);
+    let inFlight = false;
+    const schedule = (delay: number, force = false) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void run(force), Math.max(delay, backoffUntil - Date.now()));
+    };
+    const run = async (force = false) => {
+      if (inFlight || stopped || viewerSignal.aborted) return;
+      if (Date.now() < backoffUntil) return schedule(0, force);
+      inFlight = true;
       try {
-        const result = await lockedCheck(account, WATCH_INTERVAL_MS, controller.signal, (next, fresh) => desktopAlert(next, fresh, () => openRef.current()));
+        const signal = AbortSignal.any([viewerSignal, cleanup.signal, AbortSignal.timeout(TIMEOUT)]);
+        const result = await lockedCheck(account, force ? 0 : WATCH_ACTIVE_MS, signal,
+          (next, fresh) => desktopAlert(next, fresh, () => openRef.current()));
         if (!stopped && result === "ok") setFailedFor(null);
       } catch (error) {
-        if (!stopped) {
+        if (!stopped && !viewerSignal.aborted) {
           backoffUntil = watchRetryAt(error, Date.now());
           if (!(error instanceof RateLimitedError)) setFailedFor(identity);
         }
       } finally {
-        window.clearTimeout(timeout);
-        inFlight = null;
+        inFlight = false;
+        if (!stopped && !viewerSignal.aborted) schedule(watchPollDelay(document.hidden, false));
       }
     };
-    const schedule = () => {
-      timer = window.setTimeout(async () => {
-        await run();
-        if (!stopped) schedule();
-      }, WATCH_INTERVAL_MS + Math.random() * JITTER);
+    const cleanup = new AbortController();
+    const visibilityChanged = () => {
+      if (document.hidden) schedule(watchPollDelay(true, false));
+      else schedule(watchPollDelay(false, true), true);
     };
-    const wake = () => { if (document.visibilityState === "visible") void run(); };
+    const wake = () => { if (!document.hidden) void run(); };
     void run();
-    schedule();
-    document.addEventListener("visibilitychange", wake);
-    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", visibilityChanged);
     window.addEventListener("online", wake);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      inFlight?.abort();
-      document.removeEventListener("visibilitychange", wake);
-      window.removeEventListener("focus", wake);
+      cleanup.abort();
+      document.removeEventListener("visibilitychange", visibilityChanged);
       window.removeEventListener("online", wake);
     };
-  }, [account, identity]);
+  }, [account, identity, viewerSignal]);
 
   // A freshly loaded watched page already lists matches first seen up to its server time.
   useEffect(() => {
@@ -189,8 +217,11 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
     setStarting(true);
     setStartFailed(false);
     const previous = readWatch(account);
+    const revision = account && filters.top ? companyRevision(account) : undefined;
     try {
-      const { since, hits, more, tip, indexAt } = await fetchHits(watchUrl(query, null), AbortSignal.timeout(TIMEOUT));
+      const signal = AbortSignal.any([viewerSignal, AbortSignal.timeout(TIMEOUT)]);
+      const { since, hits, more, tip, indexAt, generation, generationUntil } = await fetchHits(watchUrl(query, null, account), signal);
+      signal.throwIfAborted();
       if (!Number.isFinite(since) || since <= 0) throw new Error("Invalid watch baseline");
       // Desktop alerts carry over to a replacement watch only while the browser still allows them.
       const notify = Boolean(previous?.notify) && readPermission() === "granted";
@@ -199,6 +230,9 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
       const last = hits.at(-1);
       baseline.cursor = more && tip ? tip : last ? { firstSeen: last.firstSeen, id: last.id } : null;
       baseline.indexAt = indexAt;
+      baseline.generation = generation ?? undefined;
+      baseline.generationUntil = generationUntil;
+      baseline.companyRevision = revision;
       writeWatch(account, baseline);
     } catch {
       setStartFailed(true);
@@ -242,7 +276,7 @@ export function SearchWatch({ account, filters, pageNow, showToggle, navigate }:
         : perm === "denied" ? <span className="muted">Desktop alerts are blocked in browser settings.</span>
         : <button type="button" className="link-btn" aria-pressed={alertsOn} onClick={() => void toggleDesktop()}>
           {alertsOn ? "Desktop alerts on" : "Enable desktop alerts"}</button>)}
-      {current && <span className="muted">Checks about every five minutes while an INTRN feed tab stays open. Closed tabs don’t get alerts.</span>}
+      {current && <span className="muted">Checks about every eight minutes while a feed tab is open, less often in the background.</span>}
       {startFailed && <span className="watch-error" role="alert">Couldn’t start the watch. Try again.</span>}
       {current && failedFor === identity && <span className="watch-error" role="status">Couldn’t check for new roles. Retrying.</span>}
     </div>}

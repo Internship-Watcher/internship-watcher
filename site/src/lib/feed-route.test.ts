@@ -18,7 +18,8 @@ const clientModule = "data:text/javascript," + encodeURIComponent(
        const ids = JSON.parse("[" + value.slice(1, -1) + "]");
        return { data: historical.filter(row => ids.includes(row.id)), error: null };
      } }) }),
-   });`,
+   });
+   export const createViewerClient = async () => ({ db: await createClient(), user: null, error: null });`,
 );
 const indexModule = "data:text/javascript," + encodeURIComponent(
   "export const readFeedIndex = async () => ({ index: null, closed: [] });",

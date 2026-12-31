@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { createPageClient } from "@/lib/supabase/server";
 import { expireStatus, overallStatus, parseStatus, type ComponentState, type StatusSnapshot } from "@/lib/ops";
 import { StatusRefresh } from "@/components/ops/status-refresh";
 
@@ -28,7 +28,7 @@ const when = (iso: string | null) => iso ? <time dateTime={iso}>{iso.slice(0, 10
 
 /** For site owners only, like /analytics. Everyone else gets a 404. */
 export default async function Status() {
-  const db = await createClient();
+  const db = await createPageClient();
   const { data: { user } } = await db.auth.getUser();
   if (!user) redirect("/login?next=%2Fstatus");
   const { data: owner, error } = await db.rpc("is_site_owner");
