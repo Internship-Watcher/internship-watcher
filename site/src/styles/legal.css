@@ -16,8 +16,8 @@ main { flex: 1; min-width: 0; }
 .doc li { margin: 4px 0; }
 .doc a:not(.btn) { color: var(--accent-text); text-decoration: underline; }
 .doc-contact { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 8px; }
-.legal-note { margin: 0; font-size: 14px; color: var(--muted); text-align: center; }
-.legal-note a { color: var(--accent-text); text-decoration: underline; }
+.legal-note { margin: 0; font-size: 14px; color: var(--muted); }
+.legal-note a { color: var(--accent-text); text-decoration: underline; white-space: nowrap; }
 
 @media (max-width: 719px) {
   /* The footer is the last thing on the page, so it makes the room for the fixed tab bar. */
