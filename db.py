@@ -459,11 +459,12 @@ def read_data_summary(now):
     - newest_first_seen: max(jobs.first_seen), read from jobs_first_seen_idx;
     - postings_snapshot_at: the one posting_snapshot row's generated_ms, in seconds.
     - open_jobs_by_source: the same visible feed groups, counted by source;
-    - database_bytes: the size of the whole database.
+    - database_bytes: the size of the whole database;
+    - alerts: whether job alerts can send, why they stopped, and when the sender last ran.
     Never raises: these checks must not fail a pipeline run.
     """
     summary: dict[str, Any] = {"open_jobs": None, "newest_first_seen": None, "postings_snapshot_at": None,
-                               "database_bytes": None}
+                               "database_bytes": None, "alerts": None}
     reads = {
         "open_jobs": ("""select count(*) from public.feed_jobs
                          where last_seen >= %s - make_interval(days => %s)""",
@@ -474,6 +475,11 @@ def read_data_summary(now):
         "open_jobs_by_source": (OPEN_JOBS_BY_SOURCE_SQL, (_timestamp(now), SITE_WINDOW_DAYS),
                                 _open_jobs_by_source),
         "database_bytes": ("select pg_database_size(current_database())", None, int),
+        # Fails, and so stays unknown, until the alert tables exist.
+        "alerts": ("""select jsonb_build_object('sends_enabled', sends_enabled, 'pause_reason', pause_reason,
+                        'last_tick_at', extract(epoch from last_tick_at),
+                        'failed', coalesce(last_summary ? 'error', false)) from public.alert_control where id""",
+                   None, dict),
     }
     try:
         conn = connect()

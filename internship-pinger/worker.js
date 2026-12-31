@@ -35,6 +35,8 @@ const DATA_LIMITS = Object.freeze({
   // so a database sitting near the line doesn't open and close it repeatedly.
   databaseOpenBytes: 250 * 1024 * 1024,
   databaseCloseBytes: 240 * 1024 * 1024,
+  // The sender runs after each pipeline run, so this is about six missed runs.
+  alertSenderMaxAgeMs: HOUR,
   // Alert when open jobs fall below this share of the day's highest count. Seasonal
   // decline is gradual and never halves in a day; a broken closure sweep or upsert does.
   openJobsDropFraction: 0.5,
@@ -487,6 +489,28 @@ function checkHealth(health, env, now, state) {
 // Runs that succeed but leave the job data wrong. A missing or invalid number (older
 // pipeline, failed read) is unknown: it raises a "can't check" incident and leaves its
 // scope unchecked, so it never alerts as data-wrong nor clears an open data incident.
+const SENDING_STOPPED = {
+  bot_flagged: "Discord flagged the bot as spam. Don't turn sending back on until Discord clears it",
+  token_invalid: "Discord rejected the bot token",
+};
+
+/** Job alerts report through the pipeline, so watching them costs no extra request. */
+function checkAlertSending(alerts, now, add, checked) {
+  // Unknown before the alert tables exist, and from older pipelines.
+  if (!alerts || typeof alerts !== "object" || typeof alerts.sends_enabled !== "boolean") return;
+  const scope = "data/alert-sending";
+  checked.add(scope);
+  if (!alerts.sends_enabled) {
+    // Off without a reason is a person's choice.
+    if (alerts.pause_reason) add("alert-sending", `job alerts stopped sending: ${SENDING_STOPPED[alerts.pause_reason] ?? "the sender paused itself"}`, scope);
+    return;
+  }
+  const last = healthTime(alerts.last_tick_at, now);
+  if (last === null) add("alert-sending", "job alerts are on, but the sender has never run", scope);
+  else if (now - last >= DATA_LIMITS.alertSenderMaxAgeMs) add("alert-sending", `job alerts are on, but the sender hasn't run since ${discordTime(last)}`, scope);
+  else if (alerts.failed === true) add("alert-sending", "the last job alert run failed partway through", scope);
+}
+
 function checkData(data, now, observations, checked, state, laptopDown) {
   const add = (key, reason, scope, extra) =>
     observations.push(observation(`data/${key}`, scope, ALERT_NAMES.data, reason, extra));
@@ -511,6 +535,7 @@ function checkData(data, now, observations, checked, state, laptopDown) {
     const threshold = incident && incident.closedAt == null ? DATA_LIMITS.databaseCloseBytes : DATA_LIMITS.databaseOpenBytes;
     if (size >= threshold) add("database-size", `database is ${Math.round(size / (1024 * 1024))} MB of the free 500 MB`, "data/database-size");
   }
+  checkAlertSending(data.alerts, now, add, checked);
   const open = count(data.open_jobs), max = count(data.open_jobs_24h_max);
   if (open === null) add("open-jobs-unknown", `can't check open jobs ${missing}`, "data/open-jobs", { unknown: true });
   else {

@@ -3,6 +3,10 @@ import type { DiscordPayload, Guard, Result } from "./types.ts";
 const API = "https://discord.com/api/v10";
 const PAUSE_OPENS = 600_000;
 const SPACING = 210;
+// Discord flags bots that message many new people quickly, and does not publish the limit.
+const NEW_PERSON_SPACING = 2_000;
+// Its spam flag. Discord leaves this code out of its public list.
+const BOT_FLAGGED = 20026;
 const MAX_BUCKET_WAIT = 5_000;
 
 type Runtime = { fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> };
@@ -21,11 +25,13 @@ export function makeDiscord(token: string, runtime: Runtime = {}) {
   const resetAt = new Map<string, number>();
   const deferred = new Map<string, number>();
   let nextRequest = 0;
+  let nextNewPerson = 0;
   let openingsPausedUntil = 0;
   let globalUntil = 0;
   let invalid = 0;
 
-  async function request(route: string, major: string, path: string, payload: object, before: Guard): Promise<Reply> {
+  async function request(route: string, major: string, path: string, payload: object, before: Guard,
+    newPerson = false): Promise<Reply> {
     const majorBucket = (bucket: string) => bucket + ":" + major;
     const key = majorBucket(buckets.get(route) ?? route);
     const deferredUntil = deferred.get(key) ?? 0;
@@ -39,12 +45,13 @@ export function makeDiscord(token: string, runtime: Runtime = {}) {
       return { result: { outcome: "retry", code: "discord_deferred",
         retryAfterSeconds: delaySeconds((deferUntil - now()) / 1000, 60), stop: globalUntil > now() || invalid > 10 } };
     }
-    const wait = Math.max(waitUntil, nextRequest) - now();
+    const wait = Math.max(waitUntil, nextRequest, newPerson ? nextNewPerson : 0) - now();
     if (wait > 0) await sleep(wait);
     if (!await before()) return { result: null };
 
     let response;
     nextRequest = now() + SPACING;
+    if (newPerson) nextNewPerson = now() + NEW_PERSON_SPACING;
     try {
       response = await fetcher(API + path, {
         method: "POST",
@@ -73,6 +80,10 @@ export function makeDiscord(token: string, runtime: Runtime = {}) {
     const stop = invalid > 10;
 
     if (response.ok) return { result: { outcome: "sent", code: "discord_sent" }, data };
+    // Trying anyone else could make the flag worse, so everything stops until a person turns sending back on.
+    if (data?.code === BOT_FLAGGED) return { result: {
+      outcome: "retry", code: "discord_20026", retryAfterSeconds: 3_600, stop: true, pause: "bot_flagged",
+    } };
     if (status === 401) return { result: {
       outcome: "retry", code: "discord_401", retryAfterSeconds: 60, stop: true, pause: "token_invalid",
     } };
@@ -98,11 +109,12 @@ export function makeDiscord(token: string, runtime: Runtime = {}) {
   }
 
   return {
-    async open(recipient: string, before: Guard = async () => true) {
+    /** `newPerson` is someone the bot may never have messaged. Those are spaced further apart. */
+    async open(recipient: string, before: Guard = async () => true, newPerson = false) {
       if (!validId(recipient)) {
         return { result: await before() ? { outcome: "failed", code: "discord_bad_recipient" } as Result : null };
       }
-      const reply = await request("open", "", "/users/@me/channels", { recipient_id: recipient }, before);
+      const reply = await request("open", "", "/users/@me/channels", { recipient_id: recipient }, before, newPerson);
       if (reply.result?.outcome !== "sent") return reply;
       const id = reply.data?.id;
       if (typeof id === "string" && validId(id)) return { channelId: id, result: null };
