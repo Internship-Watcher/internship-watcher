@@ -275,7 +275,8 @@ export function SearchWatch({ account, viewerSignal, filters, pageNow, showToggl
         : perm === "denied" ? <span className="muted">Desktop alerts are blocked in browser settings.</span>
         : <button type="button" className="link-btn" aria-pressed={alertsOn} onClick={() => void toggleDesktop()}>
           {alertsOn ? "Desktop alerts on" : "Enable desktop alerts"}</button>)}
-      {current && <span className="muted">Checks about every eight minutes while a feed tab is open, less often in the background.</span>}
+      {current && <span className="muted">Keep this tab open. It checks for new roles about every 8 minutes{alertsOn ? ", and alerts you when you’re in another tab" : ""}.</span>}
+      {!current && !starting && <span className="muted">New roles come in about every 10 minutes. Refresh to see the latest.</span>}
       {startFailed && <span className="watch-error" role="alert">Couldn’t start the watch. Try again.</span>}
       {current && failedFor === identity && <span className="watch-error" role="status">Couldn’t check for new roles. Retrying.</span>}
     </div>}
