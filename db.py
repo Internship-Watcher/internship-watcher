@@ -67,6 +67,11 @@ def _ensure_board_checkpoints(conn, keys):
                     on conflict do nothing""", (keys,))
 
 
+def kept_link(column):
+    return sql.SQL("""case when excluded.url = '' and public.jobs.url <> ''
+                           then public.jobs.{0} else excluded.{0} end""").format(sql.Identifier(column))
+
+
 def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_checks=False):
     """Upsert in batches and return new IDs. The caller owns a supplied connection."""
     now = _timestamp(now)
@@ -104,11 +109,12 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
         (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen{kind_column}{alert_columns})
         values {values}
         on conflict (id) do update set
-          identity = excluded.identity,
+          -- A posting that stops giving a link keeps the last one that worked.
+          identity = {identity},
           company = excluded.company,
           title = excluded.title,
           location = excluded.location,
-          url = excluded.url,
+          url = {url},
           terms = excluded.terms,
           source = excluded.source,
           category = excluded.category,
@@ -124,11 +130,11 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
           and (excluded.source <> 'vanshb03' or public.jobs.workday_link_removed_at is null or {release_links}
                or public.jobs.workday_link_removed_at <= excluded.last_seen - interval '14 days'
                or excluded.url <> public.jobs.url)
-          and (public.jobs.identity is distinct from excluded.identity
+          and (public.jobs.identity is distinct from {identity}
            or public.jobs.company is distinct from excluded.company
            or public.jobs.title is distinct from excluded.title
            or public.jobs.location is distinct from excluded.location
-           or public.jobs.url is distinct from excluded.url
+           or public.jobs.url is distinct from {url}
            or public.jobs.terms is distinct from excluded.terms
            or public.jobs.source is distinct from excluded.source
            or public.jobs.category is distinct from excluded.category
@@ -178,6 +184,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
             query = statement.format(values=values_sql, alert_columns=alert_columns,
+                                     identity=kept_link("identity"), url=kept_link("url"),
                                      release_links=sql.SQL("false" if workday_link_checks else "true"),
                                      kind_column=sql.SQL(", kind" if write_kind else ""),
                                      check_kind=sql.SQL("and public.jobs.kind = excluded.kind" if write_kind else ""),

@@ -93,8 +93,11 @@ def _keyword_regex(keywords):
     return re.compile(r"(?<!\w)(?:" + "|".join(parts) + r")s?(?!\w)") if parts else None
 
 
+_DASHES = re.compile("[\u2010-\u2014]")
+
+
 def matches(title: str | None, include_kw, exclude_kw) -> bool:
-    t = (title or "").lower()
+    t = _DASHES.sub("-", (title or "").lower())
     include, exclude = _keyword_regex(tuple(include_kw)), _keyword_regex(tuple(exclude_kw))
     if include is None or not include.search(t):
         return False
@@ -202,6 +205,8 @@ _US_HINT = re.compile(
     r"New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|"
     r"South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|"
     r"Wisconsin|Wyoming)(?=\W|$)", re.IGNORECASE)
+# Uppercase only, so the word "us" doesn't count.
+_US_CODE = re.compile(r"\b(?:US|U\.S\.?)(?!\w)")
 # Uppercase country codes some Workday boards use ("SGP - Woodlands", "Penang,MYS").
 # Left out because US listings use them as words: AND, ARE, AUS (Austin), COL, EST, IND, MAR, PER.
 _FOREIGN_CODE = re.compile(
@@ -218,13 +223,13 @@ def _location_regex(patterns):
 def location_excluded(location: str, patterns) -> bool:
     """True if the location names an excluded country/city. Word-boundary
     match so "india" doesn't hit "Indianapolis, IN", and anything carrying
-    a US state or USA survives ("Dublin, OH" vs "Dublin"). Unknown/
+    a US state or the US itself survives ("Dublin, OH" vs "Dublin"). Unknown/
     empty locations are kept — better a stray ping than a missed posting."""
     location = location or ""
     excluded = _location_regex(tuple(patterns))
     if excluded is None or not (excluded.search(location.lower()) or _FOREIGN_CODE.search(location)):
         return False
-    return not _US_HINT.search(location)
+    return not (_US_HINT.search(location) or _US_CODE.search(location))
 
 
 # ------------------------------------------------------------- ATS fetchers
@@ -751,8 +756,8 @@ def fetch_simplify(cfg, *, new_grad=False):
                 continue
         elif not (by_company or by_category):
             continue
-        roles = category_roles.get(category.lower())
-        if not new_grad and not by_company and roles and not roles.search(j.get("title", "").lower()):
+        wanted = category_roles.get(category.lower())
+        if not new_grad and not by_company and wanted and not wanted.search(j.get("title", "").lower()):
             continue  # pulled for its category, but the role is not one you want
         blocked = category_exclude.get(category.lower())
         if (new_grad or not by_company) and blocked and blocked.search(j.get("title", "").lower()):

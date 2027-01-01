@@ -632,7 +632,7 @@ class JobsDatabaseTests(unittest.TestCase):
             conn.execute((root / "supabase/tests/local_auth_stub.sql").read_bytes())
             for name in ("20261126000000_init.sql", "20261129000000_workday_results.sql",
                          "20270101000500_workday_link_candidates.sql",
-                         "20270101000700_board_closing.sql"):
+                         "20270101000700_board_closing.sql", "20270101001600_partial_boards.sql"):
                 conn.execute((root / "supabase/migrations" / name).read_bytes())
             # The alerts migration needs the whole schema; these tests need only its columns.
             conn.execute("""alter table public.jobs add column posted_at timestamptz,
@@ -1093,6 +1093,39 @@ class JobsDatabaseTests(unittest.TestCase):
                     "greenhouse:empty:gone": observed if hour == 96 else None,
                     "greenhouse:partial:gone": start + timedelta(hours=24) if hour else None,
                 })
+
+    def test_a_board_that_suddenly_loses_most_jobs_waits_as_long_as_an_empty_one(self):
+        start = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        sources = {"greenhouse:cut", "greenhouse:trimmed", "greenhouse:back"}
+        jobs = {source: [self.job(id=f"{source}:{n}") for n in range(30)] for source in sources}
+        db.upsert_jobs([job for group in jobs.values() for job in group], start - timedelta(hours=1))
+
+        def closed():
+            with db.connect() as conn:
+                return dict(conn.execute("""select split_part(id, ':', 2), count(closed_at)::int
+                                            from public.jobs group by 1""").fetchall())
+
+        for hour in (0, 24, 72, 95, 96):
+            # "cut" answers with 10 of its 30 jobs, "trimmed" with 20, and "back" recovers on the second day.
+            seen = {job["id"] for job in jobs["greenhouse:cut"][:10] + jobs["greenhouse:trimmed"][:20]
+                    + jobs["greenhouse:back"][:None if hour == 72 else 5]}
+            db.close_missing_jobs(sources, seen, start + timedelta(hours=hour))
+            self.assertEqual(closed(), {"cut": 20 if hour == 96 else 0, "trimmed": 10 if hour else 0, "back": 0}, hour)
+
+    def test_a_posting_that_loses_its_link_keeps_the_last_good_one(self):
+        now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+        job = self.job(url="https://example.test/jobs/123")
+        db.upsert_jobs([job], now)
+        query = "select title, url, identity from public.jobs"
+        with db.connect() as conn:
+            [(_, _, identity)] = conn.execute(query).fetchall()
+        db.upsert_jobs([{**job, "url": "", "title": "New title"}], now + timedelta(minutes=10))
+        with db.connect() as conn:
+            self.assertEqual(conn.execute(query).fetchone(), ("New title", job["url"], identity))
+        db.upsert_jobs([{**job, "url": "https://example.test/jobs/456"}], now + timedelta(minutes=20))
+        with db.connect() as conn:
+            [(_, url, _)] = conn.execute(query).fetchall()
+        self.assertEqual(url, "https://example.test/jobs/456")
 
     def test_late_upsert_cannot_undo_a_committed_board_closure(self):
         t0 = datetime(2026, 12, 29, tzinfo=timezone.utc)
