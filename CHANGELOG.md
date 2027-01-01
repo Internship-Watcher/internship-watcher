@@ -6,6 +6,18 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+Rollout: nothing to apply or deploy by hand.
+
+### Added
+
+- Site: coming back to a feed page that has been open for 10 minutes or more checks for new roles, and offers a button to show them.
+
+### Changed
+
+- Site: a note beside **Watch search** says new roles come in about every 10 minutes and to refresh for the latest. While a search is watched, it says to keep the tab open.
+
 ## [1.3.0] - 2026-12-31
 
 Rollout: apply migrations `20261230000100_account_safeguards.sql`, `20261231000100_user_data_controls.sql`, `20270101000200_jobright_feed_dedup.sql`, `20270101000300_feed_changes.sql`, `20270101000400_posting_signals.sql`, `20270101000500_workday_link_candidates.sql`, `20270101000700_board_closing.sql`, `20270101000800_oracle_board_source.sql`, and `20270101000900_alerts.sql` in order between pipeline runs, before this release reaches `main`. Deploy the alert Worker after the first pipeline run. Apply `20270101001000_drop_analytics.sql` once this release is on `main`. It deletes the analytics tables and functions. Apply `20270101001100_new_grad.sql` after it and before enabling new grad collection. Apply `20270101001300_account_limits.sql`, `20270101001400_drop_smartrecruiters.sql`, `20270101001500_tracker_history.sql`, `20270101001600_partial_boards.sql`, and `20270101001700_alert_safety.sql` last. The laptop picks up its changes from `main` by itself. Follow the [job alert rollout](sender/README.md) after the updated pipeline runs and the website deploys.

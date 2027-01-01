@@ -12,6 +12,7 @@ import { FeedControls } from "./feed-controls";
 import { FeedList } from "./feed-list";
 import { staleNotice } from "@/lib/stale-notice";
 import { NewGradSoon } from "./new-grad-soon";
+import { NewRoles } from "./new-roles";
 import { PostingCoverage } from "./posting-coverage";
 import { RecommendationHeader, ViewSwitch } from "./recommendation-view";
 import { SearchWatch } from "./search-watch";
@@ -156,6 +157,8 @@ export function FeedBrowser({ initial, tz, openSearch }: { initial: FeedPage; tz
     {failed && <p className="notice error" role="alert">Couldn’t update results. <button className="link-btn" onClick={() => navigate(failed, true)}>Try again</button></p>}
     <SearchWatch account={userId} viewerSignal={watchViewer.signal} filters={current} pageNow={now} navigate={(next, push) => void navigate(next, push)}
       showToggle={showControls && state === "latest" && !soon && !missingIndex} />
+    {state === "latest" && !soon && !missingIndex && <NewRoles key={now} account={userId} filters={current} builtAt={page.updatedAt ?? null}
+      show={() => { window.scrollTo({ top: 0 }); void navigate(current, false); }} />}
     {current.level === "new" && !soon && <p className="watch-row muted">Discord and phone alerts cover internships only.</p>}
     {showControls && !soon && current.q && !missingIndex && <SearchSummary filters={current}
       count={current.forYou ? rows.length : total} clear={() => change({ q: "" })} />}

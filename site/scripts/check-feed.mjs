@@ -147,7 +147,9 @@ try {
     const method = route.request().method();
     writes.push(method);
     hidden = method === "POST";
-    await route.fulfill({ status: 204, headers: { "Access-Control-Allow-Origin": "*" } });
+    const headers = { "Access-Control-Allow-Origin": "*" };
+    // Undo asks for the deleted row back.
+    await route.fulfill(method === "DELETE" ? { json: [{ identity: "fixture-0" }], headers } : { status: 204, headers });
   });
   await page.route("**/api/feed?*", async route => {
     const rows = Array.from({ length: 10 }, (_, index) => {
@@ -183,6 +185,34 @@ try {
   }
   if (writes.join() !== "POST,DELETE,POST,DELETE") throw new Error("Unexpected dismissal writes");
   console.log("Simulated dismissal, refill and undo passed on mobile and desktop");
+
+  step = "new roles prompt";
+  const later = await browser.newPage();
+  let asked = 0;
+  await later.clock.install();
+  await later.route("**/api/feed/watch?*", async route => {
+    asked += 1;
+    await route.fulfill({ json: { hits: [{ id: "a" }, { id: "b" }], more: false } });
+  });
+  await later.goto(origin);
+  await later.getByRole("button", { name: "Watch search" }).waitFor({ timeout: 10_000 });
+  const comeBack = () => later.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await later.clock.fastForward("05:00");
+  await comeBack();
+  await later.waitForTimeout(200);
+  if (asked) throw new Error("A recent page checked for new roles");
+  await later.clock.fastForward("06:00");
+  await comeBack();
+  const showNew = later.getByRole("button", { name: "Show 2 new roles" });
+  await showNew.waitFor({ timeout });
+  await comeBack();
+  const loaded = later.waitForResponse(response => new URL(response.url()).pathname === "/api/feed", { timeout: 10_000 });
+  await showNew.click({ timeout });
+  await loaded;
+  await showNew.waitFor({ state: "detached", timeout });
+  if (asked !== 1) throw new Error(`Expected one check for new roles, got ${asked}`);
+  await later.close();
+  console.log("New roles prompt waits ten minutes, shows once and loads the list");
 
   if (browserErrors.length) throw new Error(`Browser reported errors: ${browserErrors.join("; ")}`);
   console.log(transitions.map(t => t.control + " " + t.latencyMs + "ms").join(", "));
