@@ -104,7 +104,7 @@ Vercel's Data Cache shares a compressed daily checkpoint of jobs seen in the las
 
 The feed keeps its last good copy if a refresh fails or would empty it. Failed refreshes cool down for 10 seconds. "Updated" shows when the database last built the published feed.
 
-An open page doesn't add new roles by itself. A note beside **Watch search** tells people to refresh, and a watched search shows a banner instead.
+An open page doesn't add new roles by itself. A note beside **Watch search** tells people to refresh. When someone comes back to a page that is at least ten minutes old, it makes one `/api/feed/watch` request and offers a button if new roles match its filters. It checks at most once every ten minutes, never while nobody returns to it, and never in For you. A watched search shows its own banner instead.
 
 A watched search checks every eight minutes while visible and every nine minutes while hidden. Returning to the tab checks immediately. Each check is one request to `/api/feed/watch` with the last feed and posting version the tab saw. The server answers 204 without searching while that version is still current. The browser leaves the version out, so the search always runs, when it has more matches to read, when a posting's pay or sponsorship data expires, or after **Your companies** changes in this browser. A running tab normally alerts within 15 minutes of publication. The browser can pause background tabs, and closing the tab stops checks.
 A server starting after midnight UTC can recover from yesterday's shared checkpoint during an outage.

@@ -6,6 +6,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
+Rollout: nothing to apply or deploy by hand.
+
+### Added
+
+- Site: coming back to a feed page that has been open for 10 minutes or more checks for new roles, and offers a button to show them.
+
 ### Changed
 
 - Site: a note beside **Watch search** says new roles come in about every 10 minutes and to refresh for the latest.
