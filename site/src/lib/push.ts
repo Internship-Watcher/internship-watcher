@@ -2,6 +2,8 @@
 import { parseAlertSettings, type AlertDevice } from "./alerts.ts";
 
 const MARKER = "intrn:push:v1";
+// The service worker reads this one, so it can't be in localStorage.
+const SIGNED_OUT = "/push-signed-out";
 const FORGET_TIMEOUT_MS = 4000;
 
 type Subscription = {
@@ -22,6 +24,8 @@ export type PushEnv = {
   permission(): NotificationPermission;
   requestPermission(): Promise<NotificationPermission>;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** While set, the service worker shows no job details and removes the subscription when a push arrives. */
+  signedOut: { set(value: boolean): Promise<void> };
   userAgent: string;
 };
 export type AlertDb = { rpc(name: string, args?: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }> };
@@ -74,6 +78,14 @@ export function browserPush(): PushEnv {
       getItem: key => { try { return localStorage.getItem(key); } catch { return null; } },
       setItem: (key, value) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } },
       removeItem: key => { try { localStorage.removeItem(key); } catch { /* ignore */ } },
+    },
+    signedOut: {
+      async set(value) {
+        try {
+          const cache = await caches.open("intrn-push");
+          await (value ? cache.put(SIGNED_OUT, new Response("")) : cache.delete(SIGNED_OUT));
+        } catch { /* Private windows can refuse storage. */ }
+      },
     },
     userAgent: navigator.userAgent,
   };
@@ -136,6 +148,7 @@ export async function registerDevice(db: AlertDb, env: PushEnv, userId: string, 
     subscription = await subscribe();
     await add(subscription);
   }
+  await env.signedOut.set(false);
   remember(env, userId, await endpointHash(subscription.endpoint));
   return "added";
 }
@@ -160,14 +173,34 @@ export async function removeDevice(db: AlertDb, env: PushEnv, userId: string, de
 /** Stops alerts on this browser. Never throws, so signing out can't be blocked by it. */
 export async function forgetThisDevice(db: AlertDb, env: PushEnv, userId: string) {
   const forget = async () => {
+    const saved = marker(env);
+    if (saved && saved.userId !== userId) return;
     env.storage.removeItem(MARKER);
-    const subscription = await (await env.registration(false))?.pushManager.getSubscription();
-    if (!subscription) return;
-    const hash = await endpointHash(subscription.endpoint);
-    // First, because it works offline: the push service then rejects anything still sent here.
-    await subscription.unsubscribe().catch(() => {});
-    const device = (await savedDevices(db, userId)).find(item => item.endpointHash === hash);
-    if (device) await call(db, "remove_alert_device", { p_user: userId, p_id: device.id });
+
+    // Either side is enough: the push service refuses a removed address, and the sender skips a removed device.
+    let gone = false;
+    const unsubscribe = async () => {
+      const subscription = await (await env.registration(false))?.pushManager.getSubscription();
+      if (!subscription || marker(env)) return null;
+      await env.signedOut.set(true);
+      const hash = await endpointHash(subscription.endpoint);
+      gone = await subscription.unsubscribe().catch(() => false);
+      if (gone) await env.signedOut.set(false);
+      return hash;
+    };
+    let devices: Promise<AlertDevice[]> | undefined;
+    const remove = async (hash: string | null) => {
+      if (!hash) return;
+      const device = (await (devices ??= savedDevices(db, userId))).find(item => item.endpointHash === hash);
+      if (device) await call(db, "remove_alert_device", { p_user: userId, p_id: device.id, p_endpoint_hash: hash });
+    };
+
+    // At the same time, so a browser that hangs can't use up the time the server needs.
+    const savedRemoval = saved && remove(saved.endpointHash);
+    savedRemoval?.catch(() => {});
+    const hash = await unsubscribe();
+    await (saved && (!hash || hash === saved.endpointHash) ? savedRemoval : remove(hash));
+    if (hash && !gone && !marker(env)) await env.signedOut.set(false);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
@@ -183,8 +216,12 @@ export async function syncDevice(db: AlertDb, env: PushEnv, userId: string) {
   if (!saved) return;
   const subscription = await (await env.registration(false))?.pushManager.getSubscription();
   if (saved.userId !== userId) {
+    if (subscription) {
+      await env.signedOut.set(true);
+      if (!await subscription.unsubscribe()) throw new Error("another account's alerts are still on this device");
+      await env.signedOut.set(false);
+    }
     env.storage.removeItem(MARKER);
-    await subscription?.unsubscribe();
     return;
   }
   if (!subscription || env.permission() !== "granted") return;

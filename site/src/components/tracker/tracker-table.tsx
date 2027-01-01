@@ -11,7 +11,7 @@ import type { ApplicationStatus } from "@/lib/database.types";
 import { DateCell } from "./date-cell";
 import { HistoryPopover } from "./history-popover";
 import { StatusPill } from "./status-pill";
-import { defaultQuery, type PostingFilter, removeTrackedJob, saveTrackerEdit, TrackerDateError, trackerPage, trackerWithHistory, type TrackerPage, type TrackerQuery, type SortKey } from "@/lib/tracker";
+import { defaultQuery, isWholeTracker, type PostingFilter, removeTrackedJob, saveTrackerEdit, TrackerDateError, trackerPage, trackerStatusCounts, trackerWithHistory, type TrackerPage, type TrackerQuery, type SortKey } from "@/lib/tracker";
 import { trackerCsv } from "@/lib/tracker-csv";
 import { countsAfterRemoval, localDay } from "@/lib/tracker-view";
 
@@ -60,13 +60,19 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
     setBusy("loading");
     setMessage("");
     try {
-      const result = await trackerWithHistory(createClient(), userId, next, append ? page.rows.length : 0);
+      const db = createClient();
+      const [result, counts] = await Promise.all([
+        trackerWithHistory(db, userId, next, append ? page.rows.length : 0),
+        !append && isWholeTracker(next) ? trackerStatusCounts(db, userId) : null,
+      ]);
       const rows = append ? [...page.rows, ...result.rows] : result.rows;
       if (append && (result.total !== page.total || new Set(rows.map(row => row.jobId)).size !== rows.length)) {
         setMessage("Your tracker changed. Refresh before loading more.");
         return;
       }
       setPage({ rows, total: result.total });
+      if (isWholeTracker(next)) setTotalCount(result.total);
+      if (counts) setStatusCounts(counts);
       setQuery(next);
     } catch {
       setMessage("We couldn’t load those applications. Please try again.");
@@ -115,7 +121,10 @@ export function TrackerTable({ initialPage, userId, initialStatusCounts }: {
       const fresh = await refetch(db, page.rows.length - 1);
       setPage(fresh);
       // The feed may have saved more roles since this page loaded.
-      if (filter === "all" && posting === "all") setTotalCount(fresh.total);
+      if (isWholeTracker(query)) {
+        setTotalCount(fresh.total);
+        setStatusCounts(await trackerStatusCounts(db, userId));
+      }
     } catch {
       setMessage(removed ? "Removed, but the tracker couldn’t reload. Please refresh." : "We couldn’t remove that role. Please try again.");
     } finally {

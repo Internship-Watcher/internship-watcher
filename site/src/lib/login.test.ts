@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { limitRefresh, sessionUnavailable, verifyViewer } from "./supabase/viewer.ts";
 import { authCallbackUrl, loginHref, safeNextPath } from "./utils.ts";
 
 const origin = "http://127.0.0.1:3000";
@@ -149,4 +150,45 @@ test("crawlers reading robots.txt don't start a session check", () => {
   const pages = new RegExp(`^${config.matcher[0]}$`);
   assert.ok(!pages.test("/robots.txt"));
   assert.ok(pages.test("/tracker"));
+});
+
+test("Discord linking returns a fixed Settings result and ignores the next destination", async t => {
+  const next = "//outside.example";
+  assert.equal((await callback({ link: "discord", error: "access_denied", next })).headers.get("location"), "/settings?discord=cancelled");
+  assert.equal((await callback({ link: "discord", error: "provider_error", next })).headers.get("location"), "/settings?discord=failed");
+  assert.equal((await callback({ link: "discord", code: "ok", next })).headers.get("location"), "/settings");
+  assertRetry(await callback({ link: "other", error: "access_denied", next }), "cancelled", "/");
+  t.mock.method(callbackAuth, "exchangeCodeForSession", async () => ({ error: new Error("bad code") }));
+  assert.equal((await callback({ link: "discord", code: "bad", next })).headers.get("location"), "/settings?discord=failed");
+});
+
+test("a stalled refresh is aborted at the deadline", async t => {
+  const url = "https://supabase.example.test";
+  let aborted = false;
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    return new Promise<Response>(resolve => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted = true;
+        resolve(Response.json({}, { status: 503 }));
+      });
+      setTimeout(() => resolve(Response.json({})), 80);
+    });
+  });
+  const refresh = limitRefresh(url, 15);
+  await refresh(url + "/auth/v1/token?grant_type=refresh_token", { method: "POST" });
+  assert.equal(aborted, true, "the in-flight fetch receives an abort");
+  const retry = await refresh(url + "/auth/v1/token?grant_type=refresh_token", { method: "POST" });
+  assert.ok(sessionUnavailable({ name: "AuthApiError", code: (await retry.json()).error_code }));
+});
+
+test("a stalled page viewer check is temporarily unavailable", async () => {
+  const result = await verifyViewer({
+    getSession: async () => ({ data: { session: { access_token: "token" } }, error: null }),
+    getUser: async () => {
+      await new Promise(resolve => setTimeout(resolve, 80));
+      return { data: { user: { id: "viewer" } }, error: null };
+    },
+  }, undefined, 15);
+  assert.equal(result.user, null);
+  assert.ok(sessionUnavailable(result.error));
 });

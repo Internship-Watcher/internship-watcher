@@ -2,11 +2,17 @@
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+import logging
 
+import psycopg
 from psycopg import Connection
+from psycopg.types.json import Jsonb
 
 from job_utils import posted_at as posted_at
 
+RETRY_DOC = "alert-retry"
+# Alerts look back an hour for new jobs, so a later release would be missed anyway.
+RETRY_WINDOW = timedelta(hours=1)
 BOARD_SOURCES = {"ashby", "greenhouse", "lever", "oracle", "smartrecruiters", "workday"}
 
 
@@ -57,3 +63,35 @@ def release_new_jobs(conn: Connection, inserted: Mapping[str, datetime | None], 
     """, (prefixes, list(inserted),
           [job_id for ids in candidates.values() for job_id in ids],
           [prefix for prefix, ids in candidates.items() for _ in ids]))
+
+
+def classify_new_jobs(conn: Connection, inserted: Mapping[str, datetime | None], now: datetime) -> None:
+    """Release this run's new jobs for alerts, with any left over from a run where this step failed.
+
+    A failure must not stop the jobs themselves from being saved. The next run sees them as
+    existing jobs, so their IDs are kept for it.
+    """
+    row = conn.execute("select value from public.state_docs where name = %s", (RETRY_DOC,)).fetchone()
+    started = now
+    if row:
+        failed_at = datetime.fromisoformat(row[0]["at"])
+        if now - failed_at < RETRY_WINDOW:
+            started = failed_at
+            inserted = {job_id: posted and datetime.fromisoformat(posted)
+                        for job_id, posted in row[0]["jobs"].items()} | dict(inserted)
+    if not row and not inserted:
+        return
+    try:
+        with conn.transaction():
+            release_new_jobs(conn, inserted, now)
+            conn.execute("delete from public.state_docs where name = %s", (RETRY_DOC,))
+    except psycopg.Error as exc:
+        if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+            raise
+        conn.execute("""insert into public.state_docs (name, kind, value) values (%s, 'value', %s)
+                        on conflict (name) do update set value = excluded.value, updated_at = now()""",
+                     (RETRY_DOC, Jsonb({"at": started.isoformat(), "jobs": {
+                         job_id: posted and posted.isoformat() for job_id, posted in inserted.items()}})))
+        logging.getLogger(__name__).warning(
+            "Alert classification failed; the next run retries it (%s)", type(exc).__name__
+        )

@@ -49,7 +49,7 @@ export async function createPageClient() {
 
 // The layout and page share one verification, even when they render concurrently.
 export const getPageViewer = cache(async () => {
-  const { user, error } = await verifyViewer((await createPageClient()).auth);
+  const { user, error } = await verifyViewer((await createPageClient()).auth, undefined, 5000);
   return { viewer: user ? viewerDisplay(user) : null, error };
 });
 

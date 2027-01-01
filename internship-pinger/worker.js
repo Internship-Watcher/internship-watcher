@@ -494,6 +494,12 @@ const SENDING_STOPPED = {
   token_invalid: "Discord rejected the bot token",
 };
 
+const SENDING_PROBLEM = {
+  phone_key_invalid: "the phone alert keys are wrong or incomplete, so no phone alerts are going out",
+  phone_rejected: "every phone alert is being refused. Check that the site and the sender use the same phone alert keys",
+  channel_not_set_up: "someone turned on a kind of alert that the sender has no keys for",
+};
+
 /** Job alerts report through the pipeline, so watching them costs no extra request. */
 function checkAlertSending(alerts, now, add, checked) {
   // Unknown before the alert tables exist, and from older pipelines.
@@ -508,7 +514,7 @@ function checkAlertSending(alerts, now, add, checked) {
   const last = healthTime(alerts.last_tick_at, now);
   if (last === null) add("alert-sending", "job alerts are on, but the sender has never run", scope);
   else if (now - last >= DATA_LIMITS.alertSenderMaxAgeMs) add("alert-sending", `job alerts are on, but the sender hasn't run since ${discordTime(last)}`, scope);
-  else if (alerts.failed === true) add("alert-sending", "the last job alert run failed partway through", scope);
+  else if (alerts.failed === true) add("alert-sending", SENDING_PROBLEM[alerts.problem] ?? "the last job alert run failed partway through", scope);
 }
 
 function checkData(data, now, observations, checked, state, laptopDown) {

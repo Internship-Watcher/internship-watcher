@@ -93,8 +93,11 @@ def _keyword_regex(keywords):
     return re.compile(r"(?<!\w)(?:" + "|".join(parts) + r")s?(?!\w)") if parts else None
 
 
+_DASHES = re.compile("[\u2010-\u2014]")
+
+
 def matches(title: str | None, include_kw, exclude_kw) -> bool:
-    t = (title or "").lower()
+    t = _DASHES.sub("-", (title or "").lower())
     include, exclude = _keyword_regex(tuple(include_kw)), _keyword_regex(tuple(exclude_kw))
     if include is None or not include.search(t):
         return False
@@ -202,6 +205,8 @@ _US_HINT = re.compile(
     r"New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|"
     r"South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|"
     r"Wisconsin|Wyoming)(?=\W|$)", re.IGNORECASE)
+# Uppercase only, so the word "us" doesn't count.
+_US_CODE = re.compile(r"\b(?:US|U\.S\.?)(?!\w)")
 # Uppercase country codes some Workday boards use ("SGP - Woodlands", "Penang,MYS").
 # Left out because US listings use them as words: AND, ARE, AUS (Austin), COL, EST, IND, MAR, PER.
 _FOREIGN_CODE = re.compile(
@@ -218,13 +223,13 @@ def _location_regex(patterns):
 def location_excluded(location: str, patterns) -> bool:
     """True if the location names an excluded country/city. Word-boundary
     match so "india" doesn't hit "Indianapolis, IN", and anything carrying
-    a US state or USA survives ("Dublin, OH" vs "Dublin"). Unknown/
+    a US state or the US itself survives ("Dublin, OH" vs "Dublin"). Unknown/
     empty locations are kept — better a stray ping than a missed posting."""
     location = location or ""
     excluded = _location_regex(tuple(patterns))
     if excluded is None or not (excluded.search(location.lower()) or _FOREIGN_CODE.search(location)):
         return False
-    return not _US_HINT.search(location)
+    return not (_US_HINT.search(location) or _US_CODE.search(location))
 
 
 # ------------------------------------------------------------- ATS fetchers
@@ -418,8 +423,10 @@ def workday_posted_date(value, now=None):
 
 
 def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
-                  workday_facets=None, workday_searches=None, deadline=float("inf")):
-    """Fetch up to max_pages per search and return the union of listings."""
+                  workday_facets=None, workday_searches=None, deadline=float("inf"), stop=lambda: False):
+    """Fetch up to max_pages per search and return the union of listings.
+
+    `stop` is checked before every request, so a block found on one board also ends the others."""
     url = board_url("workday", board)
     previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items()
                 if k not in ("truncated", "skipped", "error")}
@@ -435,10 +442,10 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
         SOURCE_HEALTH[url] = dict(previous)
         result = _fetch_workday_search(board, url, search["search_text"],
                                        search.get("facets", workday_facets), max_pages, page_delay,
-                                       previous, deadline, quarantined)
+                                       previous, deadline, quarantined, stop)
         if result is None:
             failure = SOURCE_HEALTH[url]
-            if failure.get("skipped") or time.monotonic() >= deadline:
+            if failure.get("skipped") or time.monotonic() >= deadline or stop():
                 return []
             if workday_searches:
                 print(f"  [warn] {url} -> Workday search {index + 1}: {failure['error']}")
@@ -460,7 +467,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     return list(jobs.values())
 
 
-def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline, quarantined):
+def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline, quarantined,
+                          stop):
     tenant, site, host = board.split("/")
     jobs = []
     paths = set()
@@ -470,6 +478,9 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     for page in range(max_pages):
         if time.monotonic() >= deadline:
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Workday board deadline exceeded"}
+            return None
+        if stop():
+            SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Skipped after Workday block"}
             return None
         offset = page * WORKDAY_PAGE_SIZE
         data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,
@@ -751,8 +762,8 @@ def fetch_simplify(cfg, *, new_grad=False):
                 continue
         elif not (by_company or by_category):
             continue
-        roles = category_roles.get(category.lower())
-        if not new_grad and not by_company and roles and not roles.search(j.get("title", "").lower()):
+        wanted = category_roles.get(category.lower())
+        if not new_grad and not by_company and wanted and not wanted.search(j.get("title", "").lower()):
             continue  # pulled for its category, but the role is not one you want
         blocked = category_exclude.get(category.lower())
         if (new_grad or not by_company) and blocked and blocked.search(j.get("title", "").lower()):

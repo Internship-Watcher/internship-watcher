@@ -53,7 +53,7 @@ Each run:
 
 | Source | Closes when |
 | --- | --- |
-| Company board, read in full | Missing for 24 hours. If the whole board comes back empty, 96 hours |
+| Company board, read in full | Missing for 24 hours, or changed to something we don't list for that long. If the board comes back empty, or at least 10 jobs and more than half of its open ones go missing at once, 96 hours |
 | Workday board, not read in full | The laptop opens the posting and Workday says it is gone |
 | SimplifyJobs and vanshb03 (both lists), HackedRico | The list marks it inactive, or it is missing for 24 hours |
 | Jobright | Missing for 30 days (`jobright.missing_grace_days`), or for 24 hours if the laptop confirms the page was taken down |

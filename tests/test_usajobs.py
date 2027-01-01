@@ -56,7 +56,7 @@ class USAJobsTests(unittest.TestCase):
 
     def test_filters_and_formats_real_rows(self):
         found = watcher.discover(CFG)
-        self.assertEqual(self.get.call_count, 3)
+        self.assertEqual(len(self.get.call_args_list), 3)
         jobs = {job["id"]: job for job in found}
         self.assertEqual(set(jobs), {"usajobs:" + row["MatchedObjectId"]
                                      for row in self.rows[:3] + self.rows[5:]})
@@ -112,14 +112,14 @@ class USAJobsTests(unittest.TestCase):
         watcher.discover(CFG)
         self.now.return_value += 3599
         found = watcher.discover(CFG)
-        self.assertEqual(self.get.call_count, 3)
+        self.assertEqual(len(self.get.call_args_list), 3)
         self.assertEqual(found.feed_present_ids, {})
         self.assertEqual(found.feed_inactive_ids, {})
         self.assertIn(URL, found.unchanged_sources)
         self.assertEqual(watcher.SOURCE_HEALTH[URL]["last_attempt"], NOW)
         self.now.return_value += 1
         watcher.discover(CFG)
-        self.assertEqual(self.get.call_count, 6)
+        self.assertEqual(len(self.get.call_args_list), 6)
 
     def test_pagination_uses_distinct_ids_and_combines_overlapping_searches(self):
         rows = [{**self.rows[0], "MatchedObjectId": str(i)} for i in range(1, 502)]
@@ -132,7 +132,7 @@ class USAJobsTests(unittest.TestCase):
             return response(rows[:500] if params["Page"] == 1 else rows[500:], total=501)
         self.get.side_effect = paginated
         found = watcher.discover(CFG)
-        self.assertEqual(self.get.call_count, 4)
+        self.assertEqual(len(self.get.call_args_list), 4)
         self.assertEqual(len(found), 501)
         self.assertEqual(len(found.feed_present_ids["usajobs"]), 501)
 
@@ -175,7 +175,7 @@ class USAJobsTests(unittest.TestCase):
                 self.get.reset_mock(side_effect=True)
                 self.get.side_effect = paginated
                 result = watcher.discover(CFG)
-                self.assertEqual(self.get.call_count, 4)
+                self.assertEqual(len(self.get.call_args_list), 4)
                 self.assertEqual(result.feed_present_ids, {})
                 self.assertEqual(result.feed_inactive_ids, {})
                 self.assertFalse(watcher.SOURCE_HEALTH[URL]["ok"])

@@ -98,6 +98,9 @@ def job_identity(job):
     # Workday links differ by locale prefix, site and location segment; the job slug
     # (title plus requisition ID) is stable, so feeds and the board share one identity.
     if host.endswith('.myworkdayjobs.com') and 'job' in parts and parts[-1] != 'job':
+        # An application link is the job's link with a step after it ("/apply/applyManually").
+        if 'apply' in parts[parts.index('job') + 2:]:
+            parts = parts[:parts.index('apply', parts.index('job') + 2)]
         return 'workday:' + host.split('.')[0] + ':' + parts[-1].lower()
     if not url:
         return 'id:' + job['id']

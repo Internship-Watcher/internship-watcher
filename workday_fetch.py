@@ -152,7 +152,8 @@ def _fetch_board(company, blocked, deadline):
     try:
         jobs = watcher.fetch_workday(board, max_pages=company.get('max_pages', LAPTOP_MAX_PAGES),
                                      page_delay=1, workday_facets=company.get('workday_facets'),
-                                     workday_searches=company.get('workday_searches'), deadline=deadline)
+                                     workday_searches=company.get('workday_searches'), deadline=deadline,
+                                     stop=blocked.is_set)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         return board, {'ok': False, 'error': type(exc).__name__, 'jobs': []}, {}
     record = dict(watcher.SOURCE_HEALTH.get(url, {}))
@@ -267,7 +268,9 @@ def update_removals(pending, checks):
     return removed[-MAX_PENDING_REMOVALS:]
 
 
-def check_jobright(database_url, state, *, deadline=float('inf')):
+def check_jobright(database_url, state, *, deadline=float('inf'), save_pause=None):
+    """`save_pause` stores a pause at once: the rest of the state waits until the results are published."""
+    before = {**state, 'checked': list(state.get('checked', []))}
     if time.monotonic() >= deadline or time.time() < state['retry_at']:
         return {}
     checked = state.setdefault('checked', [])
@@ -285,7 +288,8 @@ def check_jobright(database_url, state, *, deadline=float('inf')):
         checked.clear()
     checks = {}
     blocked = False
-    for job_id in probe_batch(candidates, removed, JOBRIGHT_BATCH):
+    batch = probe_batch(candidates, removed, JOBRIGHT_BATCH)
+    for job_id in batch:
         if time.monotonic() >= deadline:
             break
         time.sleep(JOBRIGHT_DELAY)
@@ -298,11 +302,13 @@ def check_jobright(database_url, state, *, deadline=float('inf')):
             state['blocks'] = state.get('blocks', 0) + 1
             cooldown = min(BACKOFF_MAX, BACKOFF_INITIAL * 2 ** min(state['blocks'] - 1, 4))
             state['retry_at'] = max(retry, time.time() + cooldown)
+            if save_pause:
+                save_pause({**before, 'blocks': state['blocks'], 'retry_at': state['retry_at']})
             print('Jobright detail checks paused after a challenge or rate limit')
             break
         if status != 'removed':
             checked.append(job_id)
-    if checks and not blocked:
+    if checks and len(checks) == len(batch) and not blocked:
         state['blocks'] = 0
     if removed or any(status == 'removed' for status in checks.values()):
         state['removed'] = update_removals((job_id for job_id in removed if job_id in priority), checks)
@@ -411,7 +417,8 @@ def save_workday_block(path, blocks, retry, *, dry_run):
 
 
 def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT_WORKERS,
-            database_url=None, check_path=None, jobright_state=None, published_workday_state=None, link_state=None):
+            database_url=None, check_path=None, jobright_state=None, published_workday_state=None, link_state=None,
+            save_jobright_pause=None):
     """Fetch every Workday board. Different companies run on up to `workers`
     threads (each board still pages sequentially with a 1s gap); use 1 to keep
     the laptop quiet, for example while gaming."""
@@ -467,7 +474,7 @@ def collect(config, *, backoff_path=BACKOFF_PATH, dry_run=False, workers=DEFAULT
         save_workday_block(backoff_path, state['blocks'] + 1, max(board_retry, detail_retry), dry_run=dry_run)
     data = {'schema': 1, 'fetched_at': fetched_at, 'boards': boards}
     if database_url and jobright_state is not None and config.get('jobright', {}).get('enabled'):
-        checks = check_jobright(database_url, jobright_state, deadline=detail_deadline)
+        checks = check_jobright(database_url, jobright_state, deadline=detail_deadline, save_pause=save_jobright_pause)
         if checks:
             data['jobright_checks'] = checks
     link_retry = 0
@@ -540,7 +547,8 @@ def main(argv=None):
     workday_state = {}
     data = collect(config, dry_run=args.dry_run, workers=args.workers,
                    database_url=os.environ['WORKDAY_DATABASE_URL'] if args.db else None,
-                   jobright_state=jobright_state, published_workday_state=workday_state, link_state=link_state)
+                   jobright_state=jobright_state, published_workday_state=workday_state, link_state=link_state,
+                   save_jobright_pause=lambda state: atomic_write(JOBRIGHT_CHECK_PATH, state))
     if data is None:
         return 0
     if args.dry_run:

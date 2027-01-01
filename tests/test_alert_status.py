@@ -27,12 +27,12 @@ class AlertStatusTests(unittest.TestCase):
             return db.read_data_summary(NOW)["alerts"]
 
     def test_off_by_default(self):
-        self.assertEqual(self.status(), {"sends_enabled": False, "pause_reason": None, "last_tick_at": None, "failed": False})
+        self.assertEqual(self.status(), {"sends_enabled": False, "pause_reason": None, "last_tick_at": None, "failed": False, "problem": None})
 
     def test_reports_a_pause_and_a_failed_run(self):
         self.conn.execute("""update public.alert_control set sends_enabled = true, last_tick_at = to_timestamp(1798749000),
                              last_summary = '{"error": "tick_failed"}'""")
-        self.assertEqual(self.status(), {"sends_enabled": True, "pause_reason": None, "last_tick_at": 1798749000, "failed": True})
+        self.assertEqual(self.status(), {"sends_enabled": True, "pause_reason": None, "last_tick_at": 1798749000, "failed": True, "problem": "tick_failed"})
         self.conn.execute("select public.alert_global_pause(gen_random_uuid(), 'bot_flagged')")
         status = self.status()
         self.assertEqual((status["sends_enabled"], status["pause_reason"]), (False, "bot_flagged"))

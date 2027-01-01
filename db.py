@@ -1,7 +1,6 @@
 """Database writes for discovered jobs and the repository default company list."""
 from collections.abc import Set
 from contextlib import nullcontext
-import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
@@ -10,7 +9,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from alert_suppression import release_new_jobs
+from alert_suppression import classify_new_jobs
 from compressed_json import storable_text
 from job_utils import job_identity, posted_at
 from project_config import DEFAULT_JOBRIGHT_MISSING_GRACE_DAYS, NEW_GRAD_FEED_SOURCES, default_top_names
@@ -68,6 +67,11 @@ def _ensure_board_checkpoints(conn, keys):
                     on conflict do nothing""", (keys,))
 
 
+def kept_link(column):
+    return sql.SQL("""case when excluded.url = '' and public.jobs.url <> ''
+                           then public.jobs.{0} else excluded.{0} end""").format(sql.Identifier(column))
+
+
 def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_checks=False):
     """Upsert in batches and return new IDs. The caller owns a supplied connection."""
     now = _timestamp(now)
@@ -105,11 +109,12 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
         (id, identity, company, title, location, url, terms, source, category, first_seen, last_seen{kind_column}{alert_columns})
         values {values}
         on conflict (id) do update set
-          identity = excluded.identity,
+          -- A posting that stops giving a link keeps the last one that worked.
+          identity = {identity},
           company = excluded.company,
           title = excluded.title,
           location = excluded.location,
-          url = excluded.url,
+          url = {url},
           terms = excluded.terms,
           source = excluded.source,
           category = excluded.category,
@@ -125,11 +130,11 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
           and (excluded.source <> 'vanshb03' or public.jobs.workday_link_removed_at is null or {release_links}
                or public.jobs.workday_link_removed_at <= excluded.last_seen - interval '14 days'
                or excluded.url <> public.jobs.url)
-          and (public.jobs.identity is distinct from excluded.identity
+          and (public.jobs.identity is distinct from {identity}
            or public.jobs.company is distinct from excluded.company
            or public.jobs.title is distinct from excluded.title
            or public.jobs.location is distinct from excluded.location
-           or public.jobs.url is distinct from excluded.url
+           or public.jobs.url is distinct from {url}
            or public.jobs.terms is distinct from excluded.terms
            or public.jobs.source is distinct from excluded.source
            or public.jobs.category is distinct from excluded.category
@@ -179,6 +184,7 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
             batch = rows[start:start + batch_size]
             values_sql = sql.SQL(", ").join(row_placeholders for _ in batch)
             query = statement.format(values=values_sql, alert_columns=alert_columns,
+                                     identity=kept_link("identity"), url=kept_link("url"),
                                      release_links=sql.SQL("false" if workday_link_checks else "true"),
                                      kind_column=sql.SQL(", kind" if write_kind else ""),
                                      check_kind=sql.SQL("and public.jobs.kind = excluded.kind" if write_kind else ""),
@@ -189,16 +195,8 @@ def upsert_jobs(jobs, now, *, conn=None, workday_checked_at=None, workday_link_c
             inserted_ids.update(job_id for (job_id,) in returned)
         alert_ids = {job_id: rows_by_id[job_id][-1] for job_id in inserted_ids
                      if rows_by_id[job_id][-2] == "internship"}
-        if alerts and alert_ids:
-            try:
-                with conn.transaction():
-                    release_new_jobs(conn, alert_ids, now)
-            except psycopg.Error as exc:
-                if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
-                    raise
-                logging.getLogger(__name__).warning(
-                    "New jobs remain suppressed after alert classification failed (%s)", type(exc).__name__
-                )
+        if alerts:
+            classify_new_jobs(conn, alert_ids, now)
     return inserted_ids
 
 
@@ -500,7 +498,8 @@ def read_data_summary(now):
         # Fails, and so stays unknown, until the alert tables exist.
         "alerts": ("""select jsonb_build_object('sends_enabled', sends_enabled, 'pause_reason', pause_reason,
                         'last_tick_at', extract(epoch from last_tick_at),
-                        'failed', coalesce(last_summary ? 'error', false)) from public.alert_control where id""",
+                        'failed', coalesce(last_summary ? 'error', false),
+                        'problem', last_summary->>'error') from public.alert_control where id""",
                    None, dict),
     }
     try:
