@@ -6,6 +6,18 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-31
+
+Rollout: before publishing the release, save the `DISCORD_ANNOUNCE_WEBHOOK` secret in the `announcements` environment.
+
+### Announcement
+
+**New on INTRN:** leave the site open and come back later, and it'll offer to show you any new roles that match your filters. You can also press **Watch search** to get alerts while the tab is open.
+
+### Added
+
+- Publishing a release posts its [announcement](CONTRIBUTING.md#announcements) to Discord, if it has one.
+
 ## [1.4.0] - 2026-12-31
 
 Rollout: nothing to apply or deploy by hand.

@@ -122,6 +122,7 @@ A release is a PR from `dev` to `main`. Merging it puts the change live.
 **1. Prepare, in a PR to `dev`**
 
 - In `CHANGELOG.md`, rename **Unreleased** to `## [1.4.0] - YYYY-MM-DD`, and add an empty **Unreleased** above it.
+- If it has something people would notice, add an [announcement](#announcements).
 - Read its entries against the changes since the last tag (`git diff v1.3.0..dev --stat`), and check that the guides match.
 - Make sure the **Rollout** line lists every migration in order, and anything to turn on or deploy by hand.
 
@@ -151,6 +152,17 @@ rm notes.md
 ```
 
 Check that `origin/main` is still the release's merge commit first. An owner approves the version number. Then merge `main` into your own branch.
+
+### Announcements
+
+To tell people on Discord about a release, put an `### Announcement` section first in its part of `CHANGELOG.md`, in plain words for people who use the site. Publishing the release posts that text in `#announcements`. Without the section, nothing is posted.
+
+- Use one for a new feature, or a fix people would notice. Skip small wording changes and internal work.
+- Keep it under 2,000 characters. Mentions such as `@everyone` don't ping anyone.
+- It posts when the release is published. To fix a mistake, post a correction; editing the release doesn't change Discord.
+- If the **Announce release** run fails, check the channel before running it again, so the message isn't posted twice.
+
+The webhook link is the `DISCORD_ANNOUNCE_WEBHOOK` secret in GitHub's `announcements` environment, which only `v*` tags can use. Anyone with the link can post in the channel. If it leaks, delete the webhook in Discord and save a new one.
 
 ## Undoing a release
 
