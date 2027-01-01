@@ -2,11 +2,12 @@
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from job_utils import job_identity
 import pipeline
 import watcher
+import workday_fetch
 
 CFG = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
 
@@ -74,6 +75,44 @@ class BoardPresenceTests(unittest.TestCase):
                 row("full-time", title="Software Engineer"), row("no-place", location=""), row("no-title", title="")]
         self.assertEqual(pipeline.listed_board_ids({"greenhouse:acme": rows}, CFG),
                          {"greenhouse:acme:same", "greenhouse:acme:no-place", "greenhouse:acme:no-title"})
+
+
+class LaptopPauseTests(unittest.TestCase):
+    BOARD = "example/External/wd1"
+
+    def test_a_block_elsewhere_stops_a_board_before_its_next_page_and_search(self):
+        def page(*_args, **_kwargs):
+            pages.append(1)
+            jobs = [{"title": "Intern", "externalPath": f"/job/A/{len(pages)}-{n}", "locationsText": "Austin, TX"} for n in range(20)]
+            return Mock(status_code=200, headers={}, json=lambda: {"total": 100, "jobPostings": jobs})
+        for searches in (None, [{"search_text": "intern"}, {"search_text": "student"}]):
+            pages = []
+            with patch.object(watcher.requests, "post", side_effect=page), patch.object(watcher.time, "sleep"), \
+                    patch.dict(watcher.SOURCE_HEALTH, clear=True):
+                jobs = watcher.fetch_workday(self.BOARD, max_pages=5, workday_searches=searches,
+                                             stop=lambda: len(pages) >= 2)
+                self.assertFalse(watcher.SOURCE_HEALTH[watcher.board_url("workday", self.BOARD)]["ok"])
+            self.assertEqual((jobs, len(pages)), ([], 2))
+
+    def test_a_jobright_pause_is_saved_even_if_the_run_fails_later(self):
+        state = {"blocks": 1, "retry_at": 0, "checked": ["jobright:aa"]}
+        saved = []
+        with patch.object(workday_fetch, "read_jobright_check_candidates_db", return_value=["jobright:ab", "jobright:ac"]), \
+                patch.object(workday_fetch, "probe_jobright", side_effect=[("live", None), ("unknown", 0)]), \
+                patch.object(workday_fetch.time, "sleep"), patch.object(workday_fetch.time, "time", return_value=1000):
+            workday_fetch.check_jobright("unused", state, save_pause=saved.append)
+        # The checks themselves aren't published yet, so their progress isn't saved.
+        self.assertEqual(saved, [{"blocks": 2, "retry_at": 1000 + 2 * workday_fetch.BACKOFF_INITIAL, "checked": ["jobright:aa"]}])
+
+    def test_a_run_cut_short_does_not_reset_the_block_count(self):
+        state = {"blocks": 3, "retry_at": 0, "checked": []}
+        clock = iter([0, 0, 0, 100, 100])
+        with patch.object(workday_fetch, "read_jobright_check_candidates_db", return_value=["jobright:ab", "jobright:ac"]), \
+                patch.object(workday_fetch, "probe_jobright", return_value=("live", None)), \
+                patch.object(workday_fetch.time, "sleep"), \
+                patch.object(workday_fetch.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertEqual(len(workday_fetch.check_jobright("unused", state, deadline=50)), 1)
+        self.assertEqual(state["blocks"], 3)
 
 
 if __name__ == "__main__":

@@ -613,6 +613,17 @@ class AlertsDatabaseTests(unittest.TestCase):
         self.assertEqual(self.candidates(result), ["keep"])
         self.assertTrue(result["claims"][0]["candidates"][0]["top"])
 
+    def test_hidden_role_keys_match_the_site(self):
+        # Keys from roleId in site/src/lib/feed-groups.ts.
+        for title, key in (("C++ Developer Intern", "2sZleK8wyHEOHi5H"), ("C Developer Intern", "7yhPLBXZgeHJQYQS")):
+            self.assertEqual(self.conn.execute("select public.alert_dismissal_key('Acme Inc.', %s)", (title,)).fetchone(), (key,))
+        for title, words in (("Software Engineering Intern – Summer (2027)", "software engineer intern summer 2027"),
+                             ("C#/.NET & Web_Dev: R+D ~ $50 <b>", "c net web dev r+d ~ $50 <b>"),
+                             ("Jr. Data | AI Intern… “Remote”", "junior data | ai intern remote")):
+            expected = base64.urlsafe_b64encode(hashlib.sha256(
+                json.dumps(["acme", words], separators=(",", ":")).encode()).digest())[:16].decode()
+            self.assertEqual(self.conn.execute("select public.alert_dismissal_key('Acme', %s)", (title,)).fetchone(), (expected,), title)
+
     def test_quiet_hours_skip_jobs_without_moving_cursor(self):
         self.activate()
         self.job("wait-for-morning")

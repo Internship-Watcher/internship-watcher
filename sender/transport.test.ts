@@ -131,13 +131,13 @@ test("push endpoint accepts only the contractual HTTPS hosts", () => {
   ]) assert.equal(allowedPushEndpoint(endpoint), false, endpoint);
 });
 
-test("push uses a collapsing topic and TTL, rejects redirects and removes expired devices", async () => {
+test("each push has its own topic and tag so none replaces another, has a TTL, rejects redirects and removes expired devices", async () => {
   for (const [status, outcome] of [[201, "sent"], [302, "failed"], [400, "retry"], [401, "retry"], [403, "retry"], [413, "failed"], [404, "device_gone"], [410, "device_gone"]] as const) {
     let requests = 0;
     const push = makePush((subscription, json, options) => {
       assert.deepEqual(subscription, { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } });
-      assert.deepEqual(JSON.parse(json), payload);
-      assert.equal(options.topic, "intrn-alerts");
+      assert.deepEqual(JSON.parse(json), { ...payload, tag: "nonce-1" });
+      assert.equal(options.topic, "nonce-1");
       assert.ok(options.TTL > 0 && options.TTL <= 3600);
       return { method: "POST", headers: {}, body: null };
     }, async (endpoint, init) => {
@@ -146,8 +146,8 @@ test("push uses a collapsing topic and TTL, rejects redirects and removes expire
       assert.equal(init?.redirect, "manual");
       return new Response(null, { status, headers: { Location: "https://evil.example" } });
     });
-    assert.equal((await push(device, payload, good))?.outcome, outcome);
-    assert.equal((await push({ ...device, endpoint: "https://evil.example/a" }, payload, good))?.outcome, "failed");
+    assert.equal((await push(device, payload, good, "nonce-1"))?.outcome, outcome);
+    assert.equal((await push({ ...device, endpoint: "https://evil.example/a" }, payload, good, "nonce-1"))?.outcome, "failed");
     assert.equal(requests, 1);
   }
 });

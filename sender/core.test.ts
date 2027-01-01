@@ -470,3 +470,41 @@ test("a channel people turned on but that can't send is reported, and keeps its 
   await setup(quiet, async () => Response.json({ id: "1" })).tick();
   assert.equal(quiet.ended[0].error, undefined, "no phones turned on, so nothing is missing");
 });
+
+test("a message isn't started too close to the deadline to finish", async () => {
+  const db = new FakeDatabase();
+  const create = db.alert_create_batch.bind(db);
+  db.alert_create_batch = async (...args) => { db.clock += 105_000; return create(...args); };
+  const begin = db.alert_begin_send.bind(db);
+  db.alert_begin_send = async (...args) => { db.clock += 3_000; return begin(...args); };
+  let posts = 0;
+  const { tick } = setup(db, async () => { posts++; return Response.json({ id: "1" }); });
+  await tick();
+  assert.equal(posts, 0);
+  assert.equal(db.rows[0].state, "queued", "so the next run sends it");
+});
+
+test("people who were never tried keep all their retries", async () => {
+  const db = new FakeDatabase();
+  db.pending = ["1", "2", "3"].map(n => ({ ...claim, userId: n, discordUserId: "12345" + n }));
+  let opens = 0;
+  const { tick } = setup(db, async () => { opens++; return Response.json({ code: 40003 }, { status: 400 }); }, {}, true);
+  await tick();
+  assert.equal(opens, 1);
+  assert.deepEqual(db.rows.map(row => row.state), ["retry", "queued", "queued"]);
+});
+
+test("a season only in the title counts, as it does in the feed", async () => {
+  const db = new FakeDatabase();
+  db.jobs = [{ ...job, title: "Software Engineer Intern - Summer 2027", terms: [] }];
+  db.pending = [{ ...claim, prefs: { ...claim.prefs, terms: ["Summer 2027"], keepUnknownTerms: false } }];
+  await setup(db, async () => Response.json({ id: "1" })).tick();
+  assert.deepEqual(db.ledgers, [["private-identity"]]);
+
+  const untitled = new FakeDatabase();
+  untitled.jobs = [{ ...job, identity: "untitled", title: null }, job];
+  untitled.pending = [{ ...claim, candidates: [{ job: 0, top: false }, { job: 1, top: false }] }];
+  await setup(untitled, async () => Response.json({ id: "1" })).tick();
+  assert.equal(untitled.ended[0].claimErrors, undefined, "a posting with no title stops nobody's alert");
+  assert.deepEqual(untitled.ledgers, [["private-identity"]]);
+});

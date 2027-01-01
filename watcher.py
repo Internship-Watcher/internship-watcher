@@ -423,8 +423,10 @@ def workday_posted_date(value, now=None):
 
 
 def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
-                  workday_facets=None, workday_searches=None, deadline=float("inf")):
-    """Fetch up to max_pages per search and return the union of listings."""
+                  workday_facets=None, workday_searches=None, deadline=float("inf"), stop=lambda: False):
+    """Fetch up to max_pages per search and return the union of listings.
+
+    `stop` is checked before every request, so a block found on one board also ends the others."""
     url = board_url("workday", board)
     previous = {k: v for k, v in SOURCE_HEALTH.get(url, {}).items()
                 if k not in ("truncated", "skipped", "error")}
@@ -440,10 +442,10 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
         SOURCE_HEALTH[url] = dict(previous)
         result = _fetch_workday_search(board, url, search["search_text"],
                                        search.get("facets", workday_facets), max_pages, page_delay,
-                                       previous, deadline, quarantined)
+                                       previous, deadline, quarantined, stop)
         if result is None:
             failure = SOURCE_HEALTH[url]
-            if failure.get("skipped") or time.monotonic() >= deadline:
+            if failure.get("skipped") or time.monotonic() >= deadline or stop():
                 return []
             if workday_searches:
                 print(f"  [warn] {url} -> Workday search {index + 1}: {failure['error']}")
@@ -465,7 +467,8 @@ def fetch_workday(board, max_pages=WORKDAY_MAX_PAGES, page_delay=0.3, *,
     return list(jobs.values())
 
 
-def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline, quarantined):
+def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay, previous, deadline, quarantined,
+                          stop):
     tenant, site, host = board.split("/")
     jobs = []
     paths = set()
@@ -475,6 +478,9 @@ def _fetch_workday_search(board, url, search_text, facets, max_pages, page_delay
     for page in range(max_pages):
         if time.monotonic() >= deadline:
             SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Workday board deadline exceeded"}
+            return None
+        if stop():
+            SOURCE_HEALTH[url] = {**previous, "ok": False, "error": "Skipped after Workday block"}
             return None
         offset = page * WORKDAY_PAGE_SIZE
         data = fetch(url, post_json={"appliedFacets": facets or {}, "limit": WORKDAY_PAGE_SIZE,

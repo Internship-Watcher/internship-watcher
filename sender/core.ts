@@ -1,4 +1,5 @@
 import { alertMatcher } from "../site/src/lib/alert-match.ts";
+import { cleanListing } from "../site/src/lib/listing-text.ts";
 import type { makeDiscord } from "./discord.ts";
 import type { makePush } from "./push.ts";
 import { accountRef, renderDiscord, renderPhone } from "./render.ts";
@@ -8,6 +9,8 @@ const CLAIM_LIMIT = 100;
 const NONCE_WINDOW = 90_000;
 const TICK_TIME = 235_000;
 const CLAIM_TIME = 110_000;
+// A message marked as sending is never retried, so don't start one without time to finish it.
+const SEND_TIME = 10_000;
 const MAX_CLAIMS = 1_000;
 // A rush of sign-ups is what gets a bot flagged as spam. The rest wait for the next run.
 const MAX_NEW_PEOPLE = 20;
@@ -32,7 +35,7 @@ function matchedJobs(claim: Claim, jobs: Job[]): Job[] {
   const matches = alertMatcher(claim.prefs);
   const members = claim.candidates.flatMap(candidate => {
     const job = jobs[candidate.job];
-    return job ? [{ job, top: candidate.top }] : [];
+    return job ? [{ job: cleanListing({ ...job, title: job.title ?? "" }), top: candidate.top }] : [];
   });
   // A copy can connect an identity, a normalized role, and a published posting group.
   const parents = members.map((_, index) => index);
@@ -94,7 +97,8 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
     let started: number | undefined;
     // Opening a DM only checks. Marking it as sending there would lose the message if the run stopped before posting.
     const gate = async (countSend: boolean, checkOnly = false) => {
-      if (!hasRoom() || now() >= claimDeadline || (started !== undefined && now() - started >= NONCE_WINDOW)) {
+      const end = started === undefined ? now() + SEND_TIME : now();
+      if (!hasRoom() || end >= claimDeadline || end >= deadline || (started !== undefined && now() - started >= NONCE_WINDOW)) {
         return false;
       }
       const checkedAt = now();
@@ -117,6 +121,11 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       const channel = "channelId" in opened ? opened.channelId : undefined;
       result = opened.result;
       openFailed = result !== null;
+      // Discord is pausing new DMs, so this person was never tried. Leave the message queued as it is.
+      if (result?.code === "discord_deferred") {
+        stopped ||= Boolean(result.stop);
+        return;
+      }
       // A DM open cannot deliver a message, so transport failures are safe to retry.
       if (result?.outcome === "uncertain") result = { ...result, outcome: "retry", retryAfterSeconds: 60 };
       if (channel) {
@@ -131,7 +140,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
         }
       }
     } else if (item.channel === "phone" && push && "tag" in payload && item.device) {
-      result = await push(item.device, payload, () => gate(true));
+      result = await push(item.device, payload, () => gate(true), item.nonce);
     } else {
       return;
     }

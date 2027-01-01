@@ -106,3 +106,17 @@ begin
   ) || case when refused then '{"error": "phone_rejected"}'::jsonb else '{}'::jsonb end where id;
 end;
 $$;
+
+-- The site keeps symbols such as the + in C++, so a hidden C++ role has a different key from a C one.
+create or replace function public.alert_dismissal_key(p_company text, p_title text) returns text
+language sql immutable security definer set search_path = '' as $$
+  select left(translate(encode(sha256(convert_to(
+    array_to_json(array[public.alert_company_key(p_company), normalized])::text, 'UTF8'
+  )), 'base64'), '+/', '-_'), 16)
+  from (select coalesce(string_agg(case part
+      when 'engineering' then 'engineer' when 'jr' then 'junior' when 'sr' then 'senior' else part end,
+      ' ' order by position), '') as normalized
+    from regexp_split_to_table(btrim(regexp_replace(
+      lower(regexp_replace(p_title, '[[:space:]]+Job Details / .*$', '', 'i')),
+      '[!"#%&''()*,./:;?@\[\\\]_{}\u00a1\u00a7\u00ab\u00b6\u00b7\u00bb\u00bf\u2010-\u2027\u2030-\u2043\u2045-\u2051\u2053-\u205e-]+', ' ', 'g')), '[[:space:]]+') with ordinality words(part, position)) title;
+$$;

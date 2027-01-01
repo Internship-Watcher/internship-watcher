@@ -2,7 +2,6 @@ import { createECDH } from "node:crypto";
 import type { Device, Guard, PhonePayload, Result } from "./types.ts";
 
 const HOSTS = new Set(["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"]);
-const TOPIC = "intrn-alerts";
 const TTL = 3600;
 
 export function allowedPushEndpoint(endpoint: string): boolean {
@@ -32,7 +31,7 @@ export type PushRequest = (
 ) => { method: string; headers: HeadersInit; body: BodyInit | null };
 
 export function makePush(prepare: PushRequest, fetcher = fetch) {
-  return async (device: Device, payload: PhonePayload, before: Guard): Promise<Result | null> => {
+  return async (device: Device, payload: PhonePayload, before: Guard, nonce: string): Promise<Result | null> => {
     if (!allowedPushEndpoint(device.endpoint)) {
       return await before() ? { outcome: "failed", code: "push_host" } : null;
     }
@@ -41,7 +40,8 @@ export function makePush(prepare: PushRequest, fetcher = fetch) {
     try {
       request = prepare(
         { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } },
-        JSON.stringify(payload), { TTL, topic: TOPIC },
+        // A shared topic or tag would let a new alert replace one nobody has seen yet.
+        JSON.stringify({ ...payload, tag: nonce }), { TTL, topic: nonce },
       );
     } catch {
       return await before() ? { outcome: "failed", code: "push_payload" } : null;

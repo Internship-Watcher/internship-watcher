@@ -213,7 +213,6 @@ export function SearchWatch({ account, viewerSignal, filters, pageNow, showToggl
     if (starting) return;
     setStarting(true);
     setStartFailed(false);
-    const previous = readWatch(account);
     const revision = account && filters.top ? companyRevision(account) : undefined;
     try {
       const signal = AbortSignal.any([viewerSignal, AbortSignal.timeout(TIMEOUT)]);
@@ -223,7 +222,8 @@ export function SearchWatch({ account, viewerSignal, filters, pageNow, showToggl
       const { since, hits, more, tip, indexAt, generation, generationUntil } = first;
       if (!Number.isFinite(since) || since <= 0) throw new Error("Invalid watch baseline");
       // Desktop alerts carry over to a replacement watch only while the browser still allows them.
-      const notify = Boolean(previous?.notify) && readPermission() === "granted";
+      // Read now: another tab may have turned them off while this was loading.
+      const notify = Boolean(readWatch(account)?.notify) && readPermission() === "granted";
       markPolled(account, Date.now());
       const baseline = startWatch(query, since, hits, false, notify);
       const last = hits.at(-1);
