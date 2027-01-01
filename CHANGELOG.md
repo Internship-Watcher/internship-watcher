@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Publishing a release posts its [announcement](CONTRIBUTING.md#announcements) to Discord, if it has one. Needs the `DISCORD_ANNOUNCE_WEBHOOK` secret.
+
 ## [1.4.0] - 2026-12-31
 
 Rollout: nothing to apply or deploy by hand.
