@@ -16,6 +16,8 @@ Cloudflare's and GitHub's timers are best effort, so neither guarantees a run ev
 | `internship-watcher:website.yml` | Never | No limit | None |
 | `internship-watcher:test.yml` | Never | No limit | None |
 
+These are the built-in defaults. Our live Worker sets [`TARGETS`](#configuration) to the four `internship-watcher` workflows, so it leaves the old bot out.
+
 For each one, on branch `main`, it also alerts when:
 
 - a run fails, is cancelled or times out. A newer success doesn't hide it;

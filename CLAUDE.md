@@ -25,7 +25,7 @@ The `internship-pinger` Cloudflare Worker dispatches this repo's `pipeline.yml` 
 
 ## Branches and planning docs
 
-The branch rules are in `README.md` under Branches. The ones that matter most here: feature branches merge into the developer's own branch (`sai-dev` or `avy-dev`), never straight into `dev` or `main`; never force-add or link to a `*_docs/` folder.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) covers branches, checks, versions and releases. Follow it for every change. The branch rules that matter most here: feature branches merge into the developer's own branch (`sai-dev` or `avy-dev`), never straight into `dev` or `main`; never force-add or link to a `*_docs/` folder.
 
 ## Deployment facts
 
@@ -42,6 +42,6 @@ The branch rules are in `README.md` under Branches. The ones that matter most he
 - Pipeline job data and its compact health summary live in Supabase. The workflow stages public IDs and links for the [new-job posting scan](site/README.md#pay-and-sponsorship-filters) in runner-local scratch. Do not add private state files or artifacts to the pipeline workflow.
 - Do not add SmartRecruiters boards or request its API, including for job descriptions: its `robots.txt` disallows bots like ours. Its jobs can still arrive through the feeds. The unused fetcher stays in `watcher.py` in case they give permission.
 - Do not add a new feed merely because it sounds useful. Check for duplication with SimplifyJobs, vanshb03, HackedRico, Jobright, and USAJOBS. vanshb03 was added after measuring that most of its recent postings were absent from SimplifyJobs. See [Short links](README.md#short-links) for publication and cache behavior.
-- When behavior changes, update the matching guide in the same PR: `README.md`, `site/`, `laptop/` or `internship-pinger/`. Say each thing in one place and link to it.
-- Record user-visible changes (new sources, config keys, behavior changes, fixes) in `CHANGELOG.md` under Unreleased; follow semver as described there. Do not tag or bump a version without the owner.
-- Run `python3 -m unittest discover -s tests -v`, `node --test internship-pinger/worker.test.js`, and `npm test --prefix sender`.
+- When behavior changes, update the [matching guide](CONTRIBUTING.md#making-a-change) in the same PR. Say each thing in one place and link to it.
+- Record user-visible changes (new sources, config keys, behavior changes, fixes) in `CHANGELOG.md` under Unreleased. [Pick versions](CONTRIBUTING.md#versions) by the table, and do not tag or bump one without the owner.
+- Run the [checks](CONTRIBUTING.md#checks) for the parts you changed, including the type checks.
