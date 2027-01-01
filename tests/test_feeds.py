@@ -237,7 +237,7 @@ class CategoryTests(unittest.TestCase):
     def test_shipped_non_top_board_roles_keep_specific_technical_titles(self):
         cfg = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
         cfg["companies"] = [{"name": "Broad Co", "ats": "greenhouse", "board": "b", "top": False}]
-        for feed in ("simplify", "vanshb03", "hackedrico", "jobright"):
+        for feed in ("simplify", "vanshb03", "hackedrico", "jobright", "new_grad"):
             cfg[feed]["enabled"] = False
         wanted = [
             "Engineering Intern, SRE",

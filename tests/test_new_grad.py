@@ -54,9 +54,9 @@ class NewGradDiscoveryTests(unittest.TestCase):
             self.assertEqual(pipeline.main(), 0)
             yield
 
-    def test_config_is_off_by_default_and_validates_options(self):
+    def test_shipped_config_is_on_and_options_are_validated(self):
         self.assertEqual(json.loads(pipeline.CONFIG_PATH.read_text())["new_grad"],
-                         {"enabled": False, "max_age_days": 14})
+                         {"enabled": True, "max_age_days": 14})
         for bad in ([], {"enabled": 1}, {"max_age_days": True}, {"max_age_days": -1}):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "new_grad"):
                 validate_config({**CFG, "new_grad": bad})
