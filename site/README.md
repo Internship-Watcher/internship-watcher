@@ -56,7 +56,7 @@ For Google, create a Web application client in Google Auth Platform. Use the Sup
 
 ## Hosting on Vercel
 
-The site isn't hosted yet. These are the settings for when it is.
+Vercel hosts the site and deploys it when `main` changes. These are its settings.
 
 Import the GitHub repository into Vercel and configure:
 
