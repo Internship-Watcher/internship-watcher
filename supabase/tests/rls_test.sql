@@ -571,7 +571,7 @@ do $$ begin
     raise exception 'FAIL: browser modified settings directly';
   exception when insufficient_privilege then null; end;
   begin
-    perform public.alert_discord_action('1003', 'stop', '100000000000000001');
+    perform public.alert_discord_action('1003', 'stop', '100000000000000001', null);
     raise exception 'FAIL: browser invoked Discord service RPC';
   exception when insufficient_privilege then null; end;
 end $$;

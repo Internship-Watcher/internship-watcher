@@ -498,7 +498,8 @@ def read_data_summary(now):
         # Fails, and so stays unknown, until the alert tables exist.
         "alerts": ("""select jsonb_build_object('sends_enabled', sends_enabled, 'pause_reason', pause_reason,
                         'last_tick_at', extract(epoch from last_tick_at),
-                        'failed', coalesce(last_summary ? 'error', false)) from public.alert_control where id""",
+                        'failed', coalesce(last_summary ? 'error', false),
+                        'problem', last_summary->>'error') from public.alert_control where id""",
                    None, dict),
     }
     try:

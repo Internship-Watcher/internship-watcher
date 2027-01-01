@@ -84,7 +84,8 @@ class FakeDatabase implements Database {
     if (outcome === "channel_gone") row.state = "retry";
   }
   async alert_global_pause(_worker: string, reason: string) { this.pauseReason = reason; this.enabled = false; }
-  async alert_tick_end() {}
+  ended: Record<string, unknown>[] = [];
+  async alert_tick_end(_worker: string, summary: object) { this.ended.push({ ...summary }); }
 }
 
 const phoneDevices = [{ id: "device", endpoint: "https://fcm.googleapis.com/private-path", p256dh: "private-key", auth: "private-auth" }];
@@ -416,4 +417,56 @@ test("Discord's spam flag turns sending off after one try and keeps the message"
   assert.equal(calls, 1);
   assert.equal(db.pauseReason, "bot_flagged");
   assert.equal(db.rows[0].state, "retry");
+});
+
+function phoneClaims(count: number) {
+  return Array.from({ length: count }, (_, n): Claim => ({
+    ...claim, userId: `phone-${n}`, channel: "phone", discordUserId: null, devices: [{ ...phoneDevices[0], id: `device-${n}` }],
+  }));
+}
+
+test("phone alerts that are all refused are kept, reported, and stop after three", async () => {
+  const db = new FakeDatabase();
+  db.pending = [...phoneClaims(8), { ...claim }];
+  let pushes = 0;
+  const push = async (_device: unknown, _payload: unknown, before: () => Promise<boolean>) => {
+    if (!await before()) return null;
+    pushes++;
+    return { outcome: "retry", code: "push_refused", retryAfterSeconds: 3600 } as const;
+  };
+  const { tick } = setup(db, async () => Response.json({ id: "1" }), { push });
+  await tick();
+  assert.equal(pushes, 3);
+  assert.deepEqual(db.rows.filter(row => row.channel === "phone").map(row => row.state), ["retry", "retry", "retry"]);
+  assert.equal(db.pending.length, 5, "the other five digests are still waiting, not used up");
+  assert.equal(db.rows.find(row => row.channel === "discord")?.state, "sent", "Discord carries on");
+  assert.equal(db.ended[0].error, "phone_rejected");
+});
+
+test("one phone with an old key doesn't raise the alarm while others work", async () => {
+  const db = new FakeDatabase();
+  db.pending = phoneClaims(8);
+  const push = async (device: { id: string }, _payload: unknown, before: () => Promise<boolean>) => {
+    if (!await before()) return null;
+    return device.id === "device-0" ? { outcome: "retry", code: "push_refused", retryAfterSeconds: 3600 } as const
+      : { outcome: "sent", code: "push_sent" } as const;
+  };
+  await setup(db, async () => Response.json({ id: "1" }), { push }).tick();
+  assert.equal(db.rows.filter(row => row.state === "sent").length, 7);
+  assert.equal(db.ended[0].error, undefined);
+  assert.equal(db.ended[0].phoneSent, 7);
+});
+
+test("a channel people turned on but that can't send is reported, and keeps its digests", async () => {
+  for (const [options, error] of [[{}, "channel_not_set_up"], [{ problem: "phone_key_invalid" }, "phone_key_invalid"]] as const) {
+    const db = new FakeDatabase();
+    db.pending = [...phoneClaims(1), { ...claim }];
+    await setup(db, async () => Response.json({ id: "1" }), options).tick();
+    assert.equal(db.ended[0].error, error);
+    assert.equal(db.pending.length, 1);
+    assert.equal(db.rows[0].state, "sent");
+  }
+  const quiet = new FakeDatabase();
+  await setup(quiet, async () => Response.json({ id: "1" })).tick();
+  assert.equal(quiet.ended[0].error, undefined, "no phones turned on, so nothing is missing");
 });

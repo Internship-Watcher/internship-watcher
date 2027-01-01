@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 
 const source = () => readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
 
-function worker() {
+function worker({ signedOut = false } = {}) {
+  let unsubscribed = 0;
   const listeners: Record<string, (event: unknown) => void> = {};
   const shown: [string, { body: string; tag: string; data: { url: string } }][] = [];
   const opened: string[] = [];
@@ -15,23 +16,27 @@ function worker() {
     addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; },
     registration: {
       showNotification: async (title: string, options: never) => { shown.push([title, options]); },
-      pushManager: { subscribe: async () => ({ toJSON: () => ({ endpoint: "https://new", keys: { p256dh: "p", auth: "a" } }) }) },
+      pushManager: {
+        getSubscription: async () => ({ unsubscribe: async () => { unsubscribed++; return true; } }),
+        subscribe: async () => ({ toJSON: () => ({ endpoint: "https://new", keys: { p256dh: "p", auth: "a" } }) }),
+      },
     },
     clients: { matchAll: async () => [], openWindow: async (url: string) => { opened.push(url); } },
   };
   const fetch = async (url: string, init: { body: string }) => { posted.push({ url, body: JSON.parse(init.body) }); return { ok: true }; };
-  runInNewContext(source(), { self, fetch, URL });
+  const caches = { match: async (key: string) => signedOut && key === "/push-signed-out" ? {} : undefined };
+  runInNewContext(source(), { self, fetch, URL, caches });
   const fire = async (type: string, event: object) => {
     let waited: Promise<unknown> | undefined;
     listeners[type]({ ...event, waitUntil: (promise: Promise<unknown>) => { waited = promise; } });
     await waited;
   };
-  return { listeners, shown, opened, posted, fire };
+  return { listeners, shown, opened, posted, fire, removed: () => unsubscribed };
 }
 
-test("the worker never handles page requests or caches anything", () => {
+test("the worker never handles page requests or stores anything", () => {
   assert.equal(worker().listeners.fetch, undefined);
-  assert.doesNotMatch(source(), /caches|importScripts/);
+  assert.doesNotMatch(source(), /caches\.(?!match)|importScripts/);
 });
 
 test("a push shows one alert, even when its data is unreadable", async () => {
@@ -54,4 +59,14 @@ test("a changed subscription is resubscribed and reported to the site", async ()
   const { fire, posted } = worker();
   await fire("pushsubscriptionchange", { oldSubscription: { endpoint: "https://old", options: { userVisibleOnly: true } } });
   assert.deepEqual(posted, [{ url: "/api/alerts/device", body: { oldEndpoint: "https://old", endpoint: "https://new", p256dh: "p", auth: "a" } }]);
+});
+
+test("after a sign-out that couldn't finish, a push hides the job and removes itself", async () => {
+  const { fire, shown, posted, removed } = worker({ signedOut: true });
+  await fire("push", { data: { json: () => ({ title: "1 new role matches your settings", body: "Acme · Secret job", url: "/" }) } });
+  assert.equal(shown.length, 1);
+  assert.doesNotMatch(JSON.stringify(shown), /Acme|Secret|new role/);
+  assert.equal(removed(), 1);
+  await fire("pushsubscriptionchange", { oldSubscription: { endpoint: "https://old", options: {} } });
+  assert.deepEqual(posted, [], "and it isn't added back");
 });

@@ -1,14 +1,15 @@
 import { strict as assert } from "node:assert";
+import { createECDH, createHash } from "node:crypto";
 import { test } from "node:test";
 import { makeDiscord } from "./discord.ts";
-import { makePush, allowedPushEndpoint } from "./push.ts";
-import { renderDiscord, renderPhone } from "./render.ts";
+import { makePush, allowedPushEndpoint, validPhoneKeys } from "./push.ts";
+import { accountRef, renderDiscord, renderPhone } from "./render.ts";
 
 const site = "https://internships.example";
 const device = { id: "device", endpoint: "https://fcm.googleapis.com/private-endpoint", p256dh: "private-key", auth: "private-auth" };
 const payload = { title: "INTRN", body: "New role", url: "/", tag: "intrn-alerts" };
 const good = async () => true;
-const message = renderDiscord("test", [], site, true);
+const message = renderDiscord("test", [], site, "0123456789abcdef0123456789abcdef");
 
 test("Discord outcomes use only contract codes", async () => {
   const cases = [
@@ -101,16 +102,16 @@ test("Discord content is bounded, inert, and lists up to ten roles", () => {
     identity: String(i), title: "@everyone <@123> [click](https://evil.example) **" + "🚀".repeat(250),
     company: "Company", location: null, terms: [], category: null, firstSeen: "", url: "https://evil.example",
   }));
-  const discord = renderDiscord("jobs", jobs, site, true);
+  const discord = renderDiscord("jobs", jobs, site, "0123456789abcdef0123456789abcdef");
   assert.ok(discord.content.length <= 2_000);
   assert.match(discord.content, /and 490 more/);
   assert.doesNotMatch(discord.content, /@everyone|<@123>|\]\(https:\/\/evil/);
   assert.deepEqual(discord.allowed_mentions, { parse: [] });
   assert.equal(discord.flags, 4);
-  assert.equal(discord.components?.[0].components[0].custom_id, "alerts:pause_week");
-  assert.equal(discord.components?.[0].components[1].custom_id, "alerts:stop");
+  assert.equal(discord.components?.[0].components[0].custom_id, "alerts:pause_week:0123456789abcdef0123456789abcdef");
+  assert.equal(discord.components?.[0].components[1].custom_id, "alerts:stop:0123456789abcdef0123456789abcdef");
   assert.equal(discord.components?.[0].components[2].url, site + "/settings#alerts");
-  assert.equal(renderDiscord("jobs", jobs, site, false).components, undefined);
+  assert.equal(renderDiscord("jobs", jobs, site).components, undefined);
   const phone = renderPhone("jobs", jobs);
   assert.equal(phone.url, "/");
   assert.match(phone.body, /and 490 more/);
@@ -131,7 +132,7 @@ test("push endpoint accepts only the contractual HTTPS hosts", () => {
 });
 
 test("push uses a collapsing topic and TTL, rejects redirects and removes expired devices", async () => {
-  for (const [status, outcome] of [[201, "sent"], [302, "failed"], [404, "device_gone"], [410, "device_gone"]] as const) {
+  for (const [status, outcome] of [[201, "sent"], [302, "failed"], [400, "retry"], [401, "retry"], [403, "retry"], [413, "failed"], [404, "device_gone"], [410, "device_gone"]] as const) {
     let requests = 0;
     const push = makePush((subscription, json, options) => {
       assert.deepEqual(subscription, { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } });
@@ -180,7 +181,7 @@ test("each role in a Discord message links to its posting", () => {
     role({ title: "No link", url: "javascript:alert(1)" }),
     role({ title: "Missing link", url: "" }),
     role({ title: "Huge link", url: "https://jobs.example/" + "a".repeat(600) }),
-  ], site, false);
+  ], site);
   const lines = content.split("\n");
   assert.equal(lines[1], "Acme · [Software Intern](<https://jobs.example/1>)");
   assert.equal(lines[2], "Acme · [Intern \\[2027\\] \\(SWE\\)](<https://jobs.example/a%20b?x=%3Cy%3E&z=(1)>)");
@@ -190,11 +191,34 @@ test("each role in a Discord message links to its posting", () => {
 
 test("roles that do not fit in one Discord message are counted, never cut off", () => {
   const jobs = Array.from({ length: 12 }, (_, i) => role({ identity: String(i), url: "https://jobs.example/" + i + "/" + "a".repeat(300) }));
-  const { content } = renderDiscord("jobs", jobs, site, true);
+  const { content } = renderDiscord("jobs", jobs, site, "0123456789abcdef0123456789abcdef");
   const shown = content.match(/\(<https:\/\/jobs\.example\/\d+\/a{300}>\)/g)?.length ?? 0;
   assert.ok(content.length <= 2_000 && shown >= 4 && shown < 10, String(shown));
   assert.match(content, new RegExp("and " + (12 - shown) + " more\n"));
   // Links as long as almost all of ours still leave room for ten.
-  const usual = renderDiscord("jobs", jobs.map((job, i) => ({ ...job, url: "https://jobs.example/" + i + "/" + "a".repeat(110) })), site, true).content;
+  const usual = renderDiscord("jobs", jobs.map((job, i) => ({ ...job, url: "https://jobs.example/" + i + "/" + "a".repeat(110) })), site, "0123456789abcdef0123456789abcdef").content;
   assert.match(usual, /and 2 more\n/);
+});
+
+test("phone keys must be a real, matching pair with a contact address", () => {
+  const pair = () => {
+    const keys = createECDH("prime256v1");
+    keys.generateKeys();
+    return { publicKey: keys.getPublicKey("base64url"), privateKey: keys.getPrivateKey().toString("base64url").padStart(43, "A") };
+  };
+  const good = pair(), other = pair();
+  const subject = "mailto:alerts@example.org";
+  assert.equal(validPhoneKeys(good.publicKey, good.privateKey, subject), true);
+  assert.equal(validPhoneKeys(good.publicKey, good.privateKey, "https://internships.example"), true);
+  for (const [publicKey, privateKey, contact] of [
+    [other.publicKey, good.privateKey, subject], [good.privateKey, good.publicKey, subject],
+    ["", good.privateKey, subject], [good.publicKey, "not a key", subject],
+    [good.publicKey + "=", good.privateKey, subject], [good.publicKey, good.privateKey, "alerts@example.org"],
+  ]) assert.equal(validPhoneKeys(publicKey, privateKey, contact), false);
+});
+
+test("an account reference doesn't show the account's ID", () => {
+  const ref = accountRef("00000000-0000-0000-0000-00000000000a");
+  assert.match(ref, /^[0-9a-f]{32}$/);
+  assert.equal(ref, createHash("sha256").update("00000000-0000-0000-0000-00000000000a").digest("hex").slice(0, 32));
 });

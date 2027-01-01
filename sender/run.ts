@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { makeDatabase, type Sql } from "./db.ts";
 import { makeDiscord } from "./discord.ts";
-import { makePush, type PushRequest } from "./push.ts";
+import { makePush, validPhoneKeys, type PushRequest } from "./push.ts";
 
 const require = createRequire(import.meta.url);
 const env = process.env;
@@ -30,14 +30,16 @@ async function main() {
   const databaseUrl = env.ALERT_DATABASE_URL;
   const discord = env.DISCORD_BOT_TOKEN ? makeDiscord(env.DISCORD_BOT_TOKEN) : undefined;
   const publicKey = env.VAPID_PUBLIC_KEY, privateKey = env.VAPID_PRIVATE_KEY, subject = env.VAPID_SUBJECT;
-  const phoneReady = Boolean(publicKey && privateKey && subject);
-  if (!site || !databaseUrl || (!discord && !phoneReady)) {
+  const phoneReady = validPhoneKeys(publicKey, privateKey, subject);
+  // Wrong or half-set keys still run, so the owners hear about it.
+  const problem = !phoneReady && (publicKey || privateKey || subject) ? "phone_key_invalid" as const : undefined;
+  if (!site || !databaseUrl || (!discord && !phoneReady && !problem)) {
     log({ disabled: true });
     return;
   }
 
   let push;
-  if (publicKey && privateKey && subject) {
+  if (phoneReady && publicKey && privateKey && subject) {
     type VapidOptions = Parameters<PushRequest>[2] & {
       vapidDetails: { publicKey: string; privateKey: string; subject: string };
     };
@@ -65,7 +67,7 @@ async function main() {
     connection: { statement_timeout: "20000", lock_timeout: "3000" }, onnotice: () => {},
   });
   try {
-    await runTick({ db: makeDatabase(sql), worker: randomUUID(), site, discord, push, buttons: env.DISCORD_BUTTONS === "true", log });
+    await runTick({ db: makeDatabase(sql), worker: randomUUID(), site, discord, push, buttons: env.DISCORD_BUTTONS === "true", problem, log });
   } finally {
     await sql.end({ timeout: 2 });
   }
