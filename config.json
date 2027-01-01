@@ -5,6 +5,7 @@
     "intern",
     "internship",
     "co-op",
+    "co op",
     "coop",
     "student researcher",
     "student worker",
@@ -4874,6 +4875,8 @@
       "roles": [
         "software",
         "swe",
+        "sde",
+        "sdet",
         "backend",
         "frontend",
         "full stack",

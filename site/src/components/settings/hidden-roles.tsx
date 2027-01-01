@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { InlineConfirm } from "@/components/shared/inline-confirm";
 import { clearDismissals, setDismissed } from "@/lib/dismissals";
-import { sortHiddenRoles, type HiddenRole } from "@/lib/hidden-roles-order";
+import type { HiddenRole } from "@/lib/hidden-roles-order";
 import { createClient } from "@/lib/supabase/client";
 
 const SHORT_LIST = 20;
@@ -34,14 +34,13 @@ export function HiddenRoles({ userId, initialRoles }: { userId: string; initialR
     setError("");
     setAnnouncement("");
     setBusy((current) => [...current, role.id]);
-    focusRow.current = index;
-    setRoles((current) => current.filter((item) => item.id !== role.id));
     try {
       await setDismissed(createClient(), userId, role.id, false);
+      focusRow.current = index;
+      setRoles((current) => current.filter((item) => item.id !== role.id));
       setAnnouncement(`Unhidden: ${name}`);
     } catch (err) {
       console.error("Failed to unhide a role", err);
-      setRoles((current) => sortHiddenRoles([...current, role]));
       setError(`Couldn’t unhide ${name}. It’s still hidden. Please try again.`);
     } finally {
       setBusy((current) => current.filter((id) => id !== role.id));
@@ -49,18 +48,16 @@ export function HiddenRoles({ userId, initialRoles }: { userId: string; initialR
   }
 
   async function unhideAll() {
-    const previous = roles;
     setError("");
     setAnnouncement("");
     setClearing(true);
-    focusRow.current = 0;
-    setRoles([]);
     try {
       await clearDismissals(createClient(), userId);
+      focusRow.current = 0;
+      setRoles([]);
       setAnnouncement("All roles unhidden");
     } catch (err) {
       console.error("Failed to unhide all roles", err);
-      setRoles(previous);
       setError("Couldn’t unhide your roles. They’re still hidden. Please try again.");
     } finally {
       setClearing(false);

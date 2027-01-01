@@ -5,28 +5,17 @@ import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { CATEGORIES } from "@/lib/classify";
 import { addCompany, removeCompany, uniqueCompanies } from "@/lib/companies";
-import { delayedSave } from "@/lib/delayed-save";
 import { companyKey } from "@/lib/listing-text";
 import type { HiddenRole } from "@/lib/hidden-roles-order";
 import { DeleteAccount } from "@/components/settings/delete-account";
 import { DiscordRow } from "@/components/settings/discord-row";
 import { HiddenRoles } from "@/components/settings/hidden-roles";
 import { AlertsSection } from "@/components/settings/alerts-section";
-import { browserPush, forgetThisDevice, type AlertDb } from "@/lib/push";
+import { createSettingsSaves, type Preferences } from "@/lib/settings-saves";
+import { saveBeforeSignOut, signOutViewer } from "@/lib/sign-out";
 import { createClient } from "@/lib/supabase/client";
 import { ChipInput } from "@/components/settings/chip-input";
 import { CompanyList } from "@/components/settings/company-list";
-
-type Preferences = {
-  roles: string[];
-  locations: string[];
-  terms: string[];
-  exclude_roles: string[];
-  categories: string[];
-  keep_unknown_terms: boolean;
-  only_top_companies: boolean;
-  follow_up_days: number;
-};
 
 type Profile = {
   display_name: string | null;
@@ -82,9 +71,9 @@ function StatusText({ state }: { state: SaveState }) {
   return <span className="st-save-status" aria-hidden="true" />;
 }
 
-type SettingsPageProps = { userId: string; email: string; hiddenRoles: HiddenRole[] | null; knownCompanies: string[]; discordReady: boolean };
+type SettingsPageProps = { userId: string; email: string; hiddenRoles: HiddenRole[] | null; knownCompanies: string[]; discordReady: boolean; discordLinkResult?: "cancelled" | "failed" };
 
-export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, discordReady }: SettingsPageProps) {
+export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, discordReady, discordLinkResult }: SettingsPageProps) {
   const [alertsReload, setAlertsReload] = useState(0);
   const [profile, setProfile] = useState<Profile>(emptyProfile);
   const [prefs, setPrefs] = useState<Preferences>(emptyPrefs);
@@ -100,12 +89,10 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
   const [companiesBusy, setCompaniesBusy] = useState(false);
   const [accountError, setAccountError] = useState("");
 
-  const profileRef = useRef<Profile>(emptyProfile);
   const prefsRef = useRef<Preferences>(emptyPrefs);
-  const [profileSave] = useState(() => delayedSave(800));
-  const [prefsSave] = useState(() => delayedSave(800));
-  const profileSeqRef = useRef(0);
-  const prefsSeqRef = useRef(0);
+  const [saves] = useState(() => createSettingsSaves(createClient, userId, (table, state) => {
+    (table === "profiles" ? setProfileState : setPrefsState)(state);
+  }));
 
   const router = useRouter();
 
@@ -153,7 +140,6 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
           return;
         }
 
-        profileRef.current = p.data;
         prefsRef.current = f.data;
         setProfile(p.data);
         setPrefs(f.data);
@@ -170,102 +156,32 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
     }
 
     void load();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [router, userId]);
 
-  // An edit made just before leaving is saved on the way out.
   useEffect(() => {
-    const saveNow = () => {
-      void profileSave.flush();
-      void prefsSave.flush();
-    };
-    const onHide = () => {
-      if (document.visibilityState === "hidden") saveNow();
-    };
-    document.addEventListener("visibilitychange", onHide);
+    function flushOnHide() {
+      if (document.visibilityState === "hidden") void saves.flush();
+    }
+    const unregister = saveBeforeSignOut(userId, saves.flush);
+    document.addEventListener("visibilitychange", flushOnHide);
     return () => {
-      document.removeEventListener("visibilitychange", onHide);
-      saveNow();
+      document.removeEventListener("visibilitychange", flushOnHide);
+      unregister();
+      void saves.flush();
     };
-  }, [profileSave, prefsSave]);
+  }, [saves, userId]);
 
-  function scheduleProfileSave(nextProfile: Profile) {
-    if (loading || loadError) return;
-    profileSeqRef.current += 1;
-    const seq = profileSeqRef.current;
-    setProfileState("saving");
-
-    profileSave.schedule(async () => {
-      try {
-        const { data, error } = await createClient()
-          .from("profiles")
-          .update({
-            display_name: nextProfile.display_name?.trim() ? nextProfile.display_name : null,
-          })
-          .eq("user_id", userId)
-          .select("user_id");
-        if (seq !== profileSeqRef.current) return;
-        if (error || !data?.length) {
-          console.error("Failed to save profile", error);
-          setProfileState("error");
-          return;
-        }
-        setProfileState("saved");
-      } catch (err) {
-        if (seq !== profileSeqRef.current) return;
-        console.error("Failed to save profile", err);
-        setProfileState("error");
-      }
-    });
+  function updateName(name: string) {
+    setProfile({ display_name: name });
+    saves.edit("profiles", { display_name: name.trim() ? name : null }, false);
   }
 
-  function schedulePrefsSave(nextPrefs: Preferences) {
-    if (loading || loadError) return;
-    prefsSeqRef.current += 1;
-    const seq = prefsSeqRef.current;
-    setPrefsState("saving");
-
-    const payload: Preferences = {
-      ...nextPrefs,
-      follow_up_days: clampFollowUpDays(nextPrefs.follow_up_days),
-    };
-
-    prefsSave.schedule(async () => {
-      try {
-        const { data, error } = await createClient()
-          .from("user_preferences")
-          .update(payload)
-          .eq("user_id", userId)
-          .select("user_id");
-        if (seq !== prefsSeqRef.current) return;
-        if (error || !data?.length) {
-          console.error("Failed to save preferences", error);
-          setPrefsState("error");
-          return;
-        }
-        setPrefsState("saved");
-      } catch (err) {
-        if (seq !== prefsSeqRef.current) return;
-        console.error("Failed to save preferences", err);
-        setPrefsState("error");
-      }
-    });
-  }
-
-  function updateProfile(patch: Partial<Profile>) {
-    const next = { ...profileRef.current, ...patch };
-    profileRef.current = next;
-    setProfile(next);
-    scheduleProfileSave(next);
-  }
-
-  function updatePrefs(patch: Partial<Preferences>) {
+  function updatePrefs(patch: Partial<Preferences>, immediate = true) {
     const next = { ...prefsRef.current, ...patch };
     prefsRef.current = next;
     setPrefs(next);
-    schedulePrefsSave(next);
+    saves.edit("user_preferences", patch, immediate);
   }
 
   function toggleCategory(category: string) {
@@ -275,28 +191,14 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
     updatePrefs({ categories: next });
   }
 
-  function pauseSaves() {
-    const profilePending = profileSave.cancel();
-    const prefsPending = prefsSave.cancel();
-    return () => {
-      if (profilePending) scheduleProfileSave(profileRef.current);
-      if (prefsPending) schedulePrefsSave(prefsRef.current);
-    };
-  }
-
   async function signOut() {
     setAccountError("");
-    await Promise.all([profileSave.flush(), prefsSave.flush()]);
-    // While still signed in, so this phone stops getting this account's alerts.
-    await forgetThisDevice(createClient() as unknown as AlertDb, browserPush(), userId);
-    const { error } = await createClient().auth.signOut();
-    if (error) {
+    try {
+      await signOutViewer(userId, router.refresh);
+    } catch (error) {
       console.error("Failed to sign out", error);
       setAccountError("Couldn’t sign out right now. Please try again.");
-      return;
     }
-    router.push("/");
-    router.refresh();
   }
 
   const companies = useMemo(() => uniqueCompanies(added), [added]);
@@ -393,12 +295,13 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
               className="input"
               maxLength={200}
               value={profile.display_name ?? ""}
-              onChange={(e) => updateProfile({ display_name: e.target.value })}
+              onChange={(e) => updateName(e.target.value)}
               placeholder="Your name"
             />
           </div>
 
-          <DiscordRow userId={userId} user={authUser} onDisconnected={() => setAlertsReload((count) => count + 1)} />
+          <DiscordRow userId={userId} user={authUser} linkResult={discordLinkResult} beforeConnect={saves.flush}
+            onDisconnected={() => setAlertsReload((count) => count + 1)} />
 
           {accountError && (
             <p className="error-text" role="alert" style={{ margin: 0 }}>
@@ -550,14 +453,15 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
                 setFollowUpText(raw);
                 const parsed = Number(raw);
                 if (raw.trim() !== "" && Number.isFinite(parsed)) {
-                  updatePrefs({ follow_up_days: clampFollowUpDays(parsed) });
+                  const next = clampFollowUpDays(parsed);
+                  if (next !== prefsRef.current.follow_up_days) updatePrefs({ follow_up_days: next }, false);
                 }
               }}
               onBlur={() => {
                 const clamped = clampFollowUpDays(Number(followUpText));
                 setFollowUpText(String(clamped));
-                if (clamped !== prefs.follow_up_days) {
-                  updatePrefs({ follow_up_days: clamped });
+                if (clamped !== prefsRef.current.follow_up_days) {
+                  updatePrefs({ follow_up_days: clamped }, false);
                 }
               }}
             />
@@ -589,7 +493,7 @@ export function SettingsPage({ userId, email, hiddenRoles, knownCompanies, disco
         <HiddenRoles userId={userId} initialRoles={hiddenRoles} />
 
         {/* 5. Delete account */}
-        <DeleteAccount userId={userId} pauseSaves={pauseSaves} />
+        <DeleteAccount userId={userId} pauseSaves={saves.pause} />
       </div>
     </div>
   );

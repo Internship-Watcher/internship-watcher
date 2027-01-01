@@ -36,7 +36,7 @@ export function cleanListingTitle(title: string) {
   return title.replace(/\s+Job Details \/ .*$/i, "");
 }
 
-export function cleanListing<T extends { title: string; terms: string[] | null }>(job: T): T {
+export function cleanListing<T extends { title: string; terms: readonly string[] | null }>(job: T): T {
   const title = cleanListingTitle(job.title);
   const seasons = titleSeasons(title);
   if (title === job.title && !seasons.length) return job;

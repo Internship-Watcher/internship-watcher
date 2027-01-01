@@ -67,6 +67,14 @@ class AlertsDatabaseTests(unittest.TestCase):
         return self.rpc("set_alert_channel", caller, channel, enabled, frequency, "matches", "UTC", 9,
                         *quiet, state["consentRevision"], role="authenticated", caller=caller)
 
+    def press(self, action, interaction, account: UUID | None = A, discord="1001"):
+        """A button in a DM sent for `account`, pressed by a Discord user."""
+        ref = hashlib.sha256(str(account).encode()).hexdigest()[:32] if account else None
+        return self.rpc("alert_discord_action", discord, action, interaction, ref, role="service_role")
+
+    def relink(self, discord, caller=A):
+        self.conn.execute("update public.profiles set discord_user_id = %s where user_id = %s", (discord, caller))
+
     def device(self, caller=A, endpoint=ENDPOINT, key="test-key"):
         return self.rpc("add_alert_device", caller, endpoint, key, "test-auth", "test phone",
                         role="authenticated", caller=caller)
@@ -208,13 +216,63 @@ class AlertsDatabaseTests(unittest.TestCase):
     def test_signed_discord_action_id_cannot_stop_fresh_consent(self):
         self.activate()
         interaction = "123456789"
-        self.rpc("alert_discord_action", "1001", "stop", interaction, role="service_role")
+        self.press("stop", interaction)
         self.activate()
-        self.assertEqual(self.rpc("alert_discord_action", "1001", "stop", interaction, role="service_role"), "duplicate")
+        self.assertEqual(self.press("stop", interaction), "duplicate")
         self.assertEqual(self.settings()["channels"][0]["status"], "active")
         self.conn.execute("update public.alert_discord_interactions set created_at = now() - interval '3 days'")
         self.rpc("alert_tick_begin", WORKER)
         self.assertEqual(self.conn.execute("select count(*) from public.alert_discord_interactions").fetchone(), (0,))
+
+    def test_an_old_page_cannot_turn_on_alerts_for_a_newly_linked_discord(self):
+        for earlier in ("never on", "turned off"):
+            with self.subTest(earlier):
+                if earlier == "turned off":
+                    self.activate()
+                    self.channel(False)
+                shown = self.settings()["channels"][0]["consentRevision"]
+                self.relink(None)
+                self.relink("2001")
+                with self.assertRaisesRegex(psycopg.errors.InvalidParameterValue, "alert_consent_changed"):
+                    self.rpc("set_alert_channel", A, "discord", True, "instant", "matches", "UTC", 9, 0, 0,
+                             shown, role="authenticated")
+                self.assertEqual(self.settings()["channels"][0]["status"], "off")
+                self.channel()  # A page that shows the new link can.
+                self.assertEqual(self.conn.execute("select discord_user_id from public.alert_settings").fetchone(), ("2001",))
+                self.channel(False)
+                self.relink("1001")
+
+    def test_a_button_only_acts_on_the_account_its_message_was_for(self):
+        self.activate()
+        self.relink(None)
+        self.conn.execute("update public.profiles set discord_user_id = null where user_id = %s", (B,))
+        self.relink("1001", B)
+        self.activate(B)
+        for number, action in enumerate(("stop", "pause_week")):
+            self.assertEqual(self.press(action, f"12345{number}", account=A), "other_account")
+            self.assertEqual(self.press(action, f"22345{number}", account=None), "other_account")
+        self.assertEqual(self.settings(B)["channels"][0]["status"], "active")
+        self.assertEqual(self.press("stop", "323456", account=B), "off")
+
+    def test_phone_problem_is_remembered_until_a_phone_alert_works(self):
+        def end(**summary):
+            self.rpc("alert_tick_end", WORKER, Jsonb(summary))
+            row = self.conn.execute("select last_summary->>'error' from public.alert_control").fetchone()
+            assert row
+            return row[0]
+        self.device()
+        self.channel(channel="phone")
+        self.assertEqual(end(error="phone_key_invalid"), "phone_key_invalid")
+        self.assertIsNone(end(sent=1))
+        self.assertEqual(end(error="phone_rejected"), "phone_rejected")
+        self.assertEqual(end(sent=3), "phone_rejected", "Discord working says nothing about phones")
+        self.assertEqual(end(error="tick_failed"), "tick_failed")
+        self.assertEqual(end(error="phone_rejected"), "phone_rejected")
+        self.assertIsNone(end(phoneSent=1))
+        self.assertEqual(end(error="phone_rejected"), "phone_rejected")
+        self.channel(False, channel="phone")
+        self.assertIsNone(end(), "nobody has phone alerts on any more")
+        self.assertIsNone(end(error="private text"))
 
     def test_off_stop_and_pause_reject_an_earlier_enable_revision(self):
         self.activate()
@@ -224,7 +282,7 @@ class AlertsDatabaseTests(unittest.TestCase):
                 if action == "off":
                     self.channel(False)
                 else:
-                    self.rpc("alert_discord_action", "1001", action, "12345" + str(revision), role="service_role")
+                    self.press(action, "12345" + str(revision))
                 with self.assertRaisesRegex(psycopg.errors.InvalidParameterValue, "alert_consent_changed"):
                     self.rpc("set_alert_channel", A, "discord", True, "instant", "matches", "UTC", 9, 0, 0,
                              revision, role="authenticated")
@@ -429,7 +487,7 @@ class AlertsDatabaseTests(unittest.TestCase):
         consent = self.conn.execute("select consented_at from public.alert_settings").fetchone()
         for action, expected in (("pause_week", "paused"), ("stop", "off")):
             with self.subTest(action=action):
-                self.rpc("alert_discord_action", "1001", action, str(uuid4().int)[:20], role="service_role")
+                self.press(action, str(uuid4().int)[:20])
                 before = self.conn.execute("select status, paused_reason, paused_until, consented_at, cursor_at from public.alert_settings").fetchone()
                 state = self.channel(None, frequency="hourly", quiet=(1, 2))["channels"][0]
                 self.assertEqual((state["status"], state["frequency"], state["quietStart"]), (expected, "hourly", 1))
@@ -533,7 +591,7 @@ class AlertsDatabaseTests(unittest.TestCase):
 
     def test_pause_end_skips_jobs_from_during_pause(self):
         self.activate()
-        self.rpc("alert_discord_action", "1001", "pause_week", "123456789", role="service_role")
+        self.press("pause_week", "123456789")
         self.conn.execute("update public.alert_settings set paused_until = now() - interval '1 hour'")
         self.job("during", at=datetime.now(timezone.utc) - timedelta(hours=2))
         self.job("after")
@@ -554,6 +612,17 @@ class AlertsDatabaseTests(unittest.TestCase):
         result = self.claim()
         self.assertEqual(self.candidates(result), ["keep"])
         self.assertTrue(result["claims"][0]["candidates"][0]["top"])
+
+    def test_hidden_role_keys_match_the_site(self):
+        # Keys from roleId in site/src/lib/feed-groups.ts.
+        for title, key in (("C++ Developer Intern", "2sZleK8wyHEOHi5H"), ("C Developer Intern", "7yhPLBXZgeHJQYQS")):
+            self.assertEqual(self.conn.execute("select public.alert_dismissal_key('Acme Inc.', %s)", (title,)).fetchone(), (key,))
+        for title, words in (("Software Engineering Intern – Summer (2027)", "software engineer intern summer 2027"),
+                             ("C#/.NET & Web_Dev: R+D ~ $50 <b>", "c net web dev r+d ~ $50 <b>"),
+                             ("Jr. Data | AI Intern… “Remote”", "junior data | ai intern remote")):
+            expected = base64.urlsafe_b64encode(hashlib.sha256(
+                json.dumps(["acme", words], separators=(",", ":")).encode()).digest())[:16].decode()
+            self.assertEqual(self.conn.execute("select public.alert_dismissal_key('Acme', %s)", (title,)).fetchone(), (expected,), title)
 
     def test_quiet_hours_skip_jobs_without_moving_cursor(self):
         self.activate()
@@ -651,7 +720,7 @@ class AlertsDatabaseTests(unittest.TestCase):
     def test_pausing_an_already_blocked_channel_does_not_claim_a_week(self):
         self.activate()
         self.conn.execute("update public.alert_settings set status = 'paused', paused_reason = 'dm_blocked'")
-        self.assertNotEqual(self.rpc("alert_discord_action", "1001", "pause_week", "123456789", role="service_role"), "paused")
+        self.assertNotEqual(self.press("pause_week", "123456789"), "paused")
 
     @unittest.skipUnless(os.environ.get("ALERT_PEAK_TEST") == "1", "set ALERT_PEAK_TEST=1 for the alert peak benchmark")
     def test_peak_wire_bytes_storage_and_claim_plan(self):

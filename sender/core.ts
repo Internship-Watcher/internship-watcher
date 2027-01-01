@@ -1,16 +1,21 @@
 import { alertMatcher } from "../site/src/lib/alert-match.ts";
+import { cleanListing } from "../site/src/lib/listing-text.ts";
 import type { makeDiscord } from "./discord.ts";
 import type { makePush } from "./push.ts";
-import { renderDiscord, renderPhone } from "./render.ts";
-import type { Claim, Database, Delivery, Detail, Job, Result, Summary, Target } from "./types.ts";
+import { accountRef, renderDiscord, renderPhone } from "./render.ts";
+import type { Channel, Claim, Database, Delivery, Detail, Job, Problem, Result, Summary, Target } from "./types.ts";
 
 const CLAIM_LIMIT = 100;
 const NONCE_WINDOW = 90_000;
 const TICK_TIME = 235_000;
 const CLAIM_TIME = 110_000;
+// A message marked as sending is never retried, so don't start one without time to finish it.
+const SEND_TIME = 10_000;
 const MAX_CLAIMS = 1_000;
 // A rush of sign-ups is what gets a bot flagged as spam. The rest wait for the next run.
 const MAX_NEW_PEOPLE = 20;
+// Every phone being refused means the key is wrong. Keep the rest of the digests until it is fixed.
+const MAX_PHONE_REFUSALS = 3;
 
 type Options = {
   db: Database;
@@ -19,6 +24,7 @@ type Options = {
   discord?: ReturnType<typeof makeDiscord>;
   push?: ReturnType<typeof makePush>;
   buttons?: boolean;
+  problem?: Problem;
   dryRun?: boolean;
   now?: () => number;
   log: (summary: Summary) => void;
@@ -29,7 +35,7 @@ function matchedJobs(claim: Claim, jobs: Job[]): Job[] {
   const matches = alertMatcher(claim.prefs);
   const members = claim.candidates.flatMap(candidate => {
     const job = jobs[candidate.job];
-    return job ? [{ job, top: candidate.top }] : [];
+    return job ? [{ job: cleanListing({ ...job, title: job.title ?? "" }), top: candidate.top }] : [];
   });
   // A copy can connect an identity, a normalized role, and a published posting group.
   const parents = members.map((_, index) => index);
@@ -60,12 +66,14 @@ function matchedJobs(claim: Claim, jobs: Job[]): Job[] {
   return [...found.values()];
 }
 
-export async function runTick({ db, worker, site, discord, push, buttons = false, dryRun = false, now = Date.now, log }: Options) {
+export async function runTick({ db, worker, site, discord, push, buttons = false, problem, dryRun = false, now = Date.now, log }: Options) {
   if (dryRun) {
     log({ dryRun: true });
     return;
   }
   const summary: Summary = {};
+  if (problem) summary.error = problem;
+  let phoneRefused = 0;
   const deadline = now() + TICK_TIME;
   let attempted = 0;
   let visited = 0;
@@ -75,12 +83,22 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
   let budget = 0;
   const hasRoom = () => !stopped && attempted < budget && now() < deadline;
 
+  const phoneStopped = () => phoneRefused >= MAX_PHONE_REFUSALS && !summary.phoneSent;
+  function canSend(channel: Channel) {
+    if (channel === "phone" && phoneStopped()) return false;
+    if (channel === "discord" ? discord : push) return true;
+    summary.error ??= "channel_not_set_up";
+    return false;
+  }
+
   async function deliver(item: Delivery, claimDeadline: number) {
+    if (!canSend(item.channel)) return;
     const { deliveryId, payload } = item;
     let started: number | undefined;
     // Opening a DM only checks. Marking it as sending there would lose the message if the run stopped before posting.
     const gate = async (countSend: boolean, checkOnly = false) => {
-      if (!hasRoom() || now() >= claimDeadline || (started !== undefined && now() - started >= NONCE_WINDOW)) {
+      const end = started === undefined ? now() + SEND_TIME : now();
+      if (!hasRoom() || end >= claimDeadline || end >= deadline || (started !== undefined && now() - started >= NONCE_WINDOW)) {
         return false;
       }
       const checkedAt = now();
@@ -103,6 +121,11 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       const channel = "channelId" in opened ? opened.channelId : undefined;
       result = opened.result;
       openFailed = result !== null;
+      // Discord is pausing new DMs, so this person was never tried. Leave the message queued as it is.
+      if (result?.code === "discord_deferred") {
+        stopped ||= Boolean(result.stop);
+        return;
+      }
       // A DM open cannot deliver a message, so transport failures are safe to retry.
       if (result?.outcome === "uncertain") result = { ...result, outcome: "retry", retryAfterSeconds: 60 };
       if (channel) {
@@ -117,7 +140,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
         }
       }
     } else if (item.channel === "phone" && push && "tag" in payload && item.device) {
-      result = await push(item.device, payload, () => gate(true));
+      result = await push(item.device, payload, () => gate(true), item.nonce);
     } else {
       return;
     }
@@ -134,11 +157,13 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
     if (result.pause) await db.alert_global_pause(worker, result.pause);
     await db.alert_finish(worker, deliveryId, outcome, detail);
     summary[outcome] = (summary[outcome] ?? 0) + 1;
+    if (item.channel === "phone" && outcome === "sent") summary.phoneSent = (summary.phoneSent ?? 0) + 1;
+    if (result.code === "push_refused") phoneRefused++;
     stopped ||= Boolean(result.stop);
   }
 
   async function createAndSend(claim: Claim, jobs: Job[], claimDeadline: number) {
-    if ((claim.channel === "discord" && !discord) || (claim.channel === "phone" && !push)) return;
+    if (!canSend(claim.channel)) return;
     // Leave the confirmation for the next run instead of queueing it now.
     if (claim.channel === "discord" && claim.kind === "confirm" && newPeople >= MAX_NEW_PEOPLE) return;
     let identities: string[];
@@ -148,7 +173,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
       identities = matches.map(job => job.identity);
       if (claim.kind !== "jobs" || matches.length) {
         if (claim.channel === "discord") {
-          const payload = renderDiscord(claim.kind, matches, site, buttons);
+          const payload = renderDiscord(claim.kind, matches, site, buttons ? accountRef(claim.userId) : undefined);
           deliveries.push({ target: "discord", payload });
         } else {
           const payload = renderPhone(claim.kind, matches);
@@ -206,6 +231,7 @@ export async function runTick({ db, worker, site, discord, push, buttons = false
     summary.error = "tick_failed";
     throw new Error("tick_failed");
   } finally {
+    if (phoneRefused && !summary.phoneSent) summary.error ??= "phone_rejected";
     try {
       if (began) await db.alert_tick_end(worker, summary);
     } catch {

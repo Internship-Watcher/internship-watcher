@@ -8,16 +8,22 @@ const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KH
 const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
 const ENDPOINT = "https://fcm.googleapis.com/fcm/send/abc";
 
-function fakes(options: { subscribed?: string; devices?: { id: string; endpointHash: string }[]; failRpc?: string; permission?: NotificationPermission; conflicts?: number; gone?: boolean } = {}) {
+function fakes(options: { subscribed?: string; devices?: { id: string; endpointHash: string }[]; failRpc?: string; permission?: NotificationPermission; conflicts?: number; gone?: boolean; stuck?: boolean } = {}) {
   let conflicts = options.conflicts ?? 0;
   const calls: [string, unknown][] = [];
   const store = new Map<string, string>();
+  const flag = { signedOut: false };
   let subscription: ReturnType<typeof make> | null = options.subscribed ? make(options.subscribed) : null;
   function make(endpoint: string) {
     return {
       endpoint,
       toJSON: () => ({ endpoint, keys: { p256dh: "p", auth: "a" } }),
-      unsubscribe: async () => { calls.push(["unsubscribe", endpoint]); subscription = null; return true; },
+      unsubscribe: async () => {
+        calls.push(["unsubscribe", endpoint]);
+        if (options.stuck) throw new Error("offline");
+        subscription = null;
+        return true;
+      },
     };
   }
   const env: PushEnv = {
@@ -28,6 +34,7 @@ function fakes(options: { subscribed?: string; devices?: { id: string; endpointH
     permission: () => options.permission ?? "granted",
     requestPermission: async () => { calls.push(["ask", null]); return options.permission ?? "granted"; },
     storage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value); }, removeItem: key => { store.delete(key); } },
+    signedOut: { set: async value => { flag.signedOut = value; } },
     userAgent: ANDROID,
   };
   const db = { rpc: async (name: string, args?: unknown) => {
@@ -38,7 +45,7 @@ function fakes(options: { subscribed?: string; devices?: { id: string; endpointH
     if (name === "replace_alert_device") return { data: !options.gone, error: null };
     return { data: name === "get_alert_settings" ? { discordLinked: false, channels: [], devices: options.devices ?? [] } : "new-id", error: null };
   } };
-  return { env, db, calls, store, current: () => subscription?.endpoint ?? null };
+  return { env, db, calls, store, flag, current: () => subscription?.endpoint ?? null };
 }
 
 test("iPhone, Android and everything else are told apart", () => {
@@ -78,7 +85,7 @@ test("signing out unsubscribes this browser and removes only this device", async
   await forgetThisDevice(db, env, "user-1");
   assert.equal(current(), null);
   assert.deepEqual(calls.filter(call => call[0] !== "unsubscribe"),
-    [["get_alert_settings", { p_user: "user-1" }], ["remove_alert_device", { p_user: "user-1", p_id: "mine" }]]);
+    [["get_alert_settings", { p_user: "user-1" }], ["remove_alert_device", { p_user: "user-1", p_id: "mine", p_endpoint_hash: hash }]]);
 });
 
 test("this browser is still unsubscribed when the database cannot be reached", async () => {
@@ -144,4 +151,41 @@ test("a stale settings page cannot unsubscribe another account or a different li
   own.store.set("intrn:push:v1", JSON.stringify({ userId: "old-user", endpointHash: hash }));
   assert.equal(await removeDevice(own.db, own.env, "old-user", device), true);
   assert.deepEqual(own.calls.map(call => call[0]), ["remove_alert_device", "unsubscribe"]);
+});
+
+test("sign-out removes the marked device even without a live subscription", async () => {
+  const hash = await endpointHash(ENDPOINT);
+  const { env, db, calls, store } = fakes({ devices: [{ id: "mine", endpointHash: hash }, { id: "other", endpointHash: "0" }] });
+  store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: hash }));
+  await forgetThisDevice(db, env, "user-1");
+  assert.deepEqual(calls, [["get_alert_settings", { p_user: "user-1" }],
+    ["remove_alert_device", { p_user: "user-1", p_id: "mine", p_endpoint_hash: hash }]]);
+  assert.equal(store.size, 0);
+});
+
+test("the phone is told it was signed out until one side has removed it", async () => {
+  const devices = [{ id: "mine", endpointHash: await endpointHash(ENDPOINT) }];
+  const both = fakes({ subscribed: ENDPOINT, devices, stuck: true, failRpc: "remove_alert_device" });
+  await forgetThisDevice(both.db, both.env, "user-1");
+  assert.equal(both.flag.signedOut, true);
+
+  for (const options of [{}, { stuck: true }, { failRpc: "remove_alert_device" }]) {
+    const one = fakes({ subscribed: ENDPOINT, devices, ...options });
+    await forgetThisDevice(one.db, one.env, "user-1");
+    assert.equal(one.flag.signedOut, false, JSON.stringify(options));
+  }
+  // The next person who adds this phone gets their own alerts normally.
+  both.flag.signedOut = true;
+  const next = fakes({ subscribed: ENDPOINT });
+  next.flag.signedOut = true;
+  await registerDevice(next.db, next.env, "user-2", "-_8A");
+  assert.equal(next.flag.signedOut, false);
+});
+
+test("another account's leftover subscription stays marked until it is really gone", async () => {
+  const { env, db, store, flag } = fakes({ subscribed: ENDPOINT, stuck: true });
+  store.set("intrn:push:v1", JSON.stringify({ userId: "user-1", endpointHash: await endpointHash(ENDPOINT) }));
+  await assert.rejects(syncDevice(db, env, "user-2"));
+  assert.equal(flag.signedOut, true);
+  assert.equal(store.size, 1, "so the next page tries again");
 });

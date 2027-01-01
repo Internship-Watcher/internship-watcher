@@ -2,6 +2,7 @@ import { dedupeCompanies } from "./feed.ts";
 import { markCompanyChange } from "./watch-store.ts";
 // The personal "Your companies" list. It holds only what the person added.
 import type { DB } from "./feed.ts";
+import { requireCurrentViewer } from "./supabase/require-current-viewer.ts";
 import { companyKey } from "./listing-text.ts";
 
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" });
@@ -39,9 +40,13 @@ export async function removeCompany(db: DB, userId: string, company: string) {
   if (error) throw error;
   const key = companyKey(company);
   const names = data.map(row => row.company).filter(name => companyKey(name) === key);
-  if (!names.length) return;
-  const removed = await db.from("user_top_company_overrides").delete().eq("user_id", userId).in("company", names);
-  if (removed.error) throw removed.error;
+  if (names.length) {
+    const removed = await db.from("user_top_company_overrides").delete().eq("user_id", userId).in("company", names).select("company");
+    if (removed.error) throw removed.error;
+    if (!removed.data?.length) await requireCurrentViewer(db, userId);
+  } else {
+    await requireCurrentViewer(db, userId);
+  }
   markCompanyChange(userId);
 }
 

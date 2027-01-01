@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -45,15 +46,49 @@ class SuppressionTests(unittest.TestCase):
 
 @unittest.skipUnless(TEST_URL, "set TEST_DATABASE_URL to run Postgres tests")
 class SuppressionDatabaseTests(unittest.TestCase):
+    def build(self, conn):
+        self.addCleanup(conn.close)
+        conn.execute("drop schema if exists public cascade; create schema public; drop schema if exists auth cascade")
+        conn.execute("drop role if exists anon, authenticated, service_role")
+        conn.execute((ROOT / "supabase/tests/local_auth_stub.sql").read_bytes())
+        for migration in sorted((ROOT / "supabase/migrations").glob("*.sql")):
+            conn.execute(migration.read_bytes())
+
+    def test_a_failed_classification_is_retried_by_the_next_run(self):
+        assert TEST_URL
+        with psycopg.connect(TEST_URL) as conn:
+            self.build(conn)
+            known, first, second = ({"id": f"greenhouse:known:{name}"} for name in ("old", "first", "second"))
+            db.upsert_jobs([known], NOW - timedelta(days=1), conn=conn)
+
+            def suppressed():
+                return dict(conn.execute("select id, alert_suppressed from public.jobs where id <> %s",
+                                         (known["id"],)).fetchall())
+
+            def fail(conn, *_args):
+                conn.execute("select 1 / 0")
+
+            with patch("alert_suppression.release_new_jobs", side_effect=fail), self.assertLogs(level="WARNING"):
+                db.upsert_jobs([known, first], NOW, conn=conn)
+            self.assertEqual(suppressed(), {first["id"]: True}, "the job itself is still saved")
+            db.upsert_jobs([known, first, second], NOW + timedelta(minutes=10), conn=conn)
+            self.assertEqual(suppressed(), {first["id"]: False, second["id"]: False})
+            self.assertIsNone(conn.execute("select from public.state_docs where name = 'alert-retry'").fetchone())
+
+            # Alerts only look back an hour, so an older failure is dropped instead of kept forever.
+            third, fourth = ({"id": f"greenhouse:known:{name}"} for name in ("third", "fourth"))
+            with patch("alert_suppression.release_new_jobs", side_effect=fail), self.assertLogs(level="WARNING"):
+                db.upsert_jobs([third], NOW + timedelta(hours=2), conn=conn)
+            db.upsert_jobs([fourth], NOW + timedelta(hours=4), conn=conn)
+            values = suppressed()
+            self.assertTrue(values[third["id"]])
+            self.assertFalse(values[fourth["id"]])
+            conn.rollback()
+
     def test_upsert_uses_actual_insert_count_and_first_source_history(self):
         assert TEST_URL
         with psycopg.connect(TEST_URL) as conn:
-            self.addCleanup(conn.close)
-            conn.execute("drop schema if exists public cascade; create schema public; drop schema if exists auth cascade")
-            conn.execute("drop role if exists anon, authenticated, service_role")
-            conn.execute((ROOT / "supabase/tests/local_auth_stub.sql").read_bytes())
-            for migration in sorted((ROOT / "supabase/migrations").glob("*.sql")):
-                conn.execute(migration.read_bytes())
+            self.build(conn)
             old = [{"id": "greenhouse:known:old"}, {"id": "simplify:old"}]
             db.upsert_jobs(old, NOW - timedelta(days=1), conn=conn)
             # A campus board can be read for months before its first posting. The empty

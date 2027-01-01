@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ApplicationStatus, Database } from "./database.types";
 import { postingKind, trackingIdentity } from "./job-kind.ts";
 import { identityFilters } from "./feed-tracking.ts";
+import { statuses } from "./utils.ts";
 
 type DB = SupabaseClient<Database>;
 const columns = {
@@ -28,6 +29,22 @@ function postingState(copies: Copy[]) {
   const [preferred] = copies.filter(copy => copy.closed_at === null).sort((a, b) =>
     rank(a) - rank(b) || Date.parse(a.first_seen) - Date.parse(b.first_seen) || (a.id < b.id ? -1 : 1));
   return closedByBoard || !preferred ? { closed: true, url: null } : { closed: false, url: preferred.url };
+}
+
+export function isWholeTracker(query: TrackerQuery) {
+  return query.filter === "all" && (query.posting ?? "all") === "all";
+}
+
+export async function trackerStatusCounts(db: DB, userId: string) {
+  const counts = Object.fromEntries(statuses.map(status => [status, 0])) as Record<ApplicationStatus, number>;
+  const size = 500;
+  for (let offset = 0; ; offset += size) {
+    const { data, error } = await db.from("user_jobs").select("status")
+      .eq("user_id", userId).order("job_id").range(offset, offset + size - 1);
+    if (error) throw error;
+    for (const row of data) counts[row.status]++;
+    if (data.length < size) return counts;
+  }
 }
 
 export async function trackerPage(db: DB, userId: string, query: TrackerQuery, offset: number, limit: number) {

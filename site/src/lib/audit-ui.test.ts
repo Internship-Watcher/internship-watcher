@@ -220,3 +220,25 @@ test("the private watch rejects an account switch before reading the new account
   assert.equal(response.status, 409);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
 });
+
+test("starting a watch doesn't bring back desktop alerts turned off meanwhile", async () => {
+  const granted = Object.getOwnPropertyDescriptor(globalThis, "Notification");
+  Object.defineProperty(globalThis, "Notification", { configurable: true, value: { permission: "granted" } });
+  const realFetch = globalThis.fetch;
+  try {
+    for (const [meanwhile, expected] of [["stopped", false], ["left on", true]] as const) {
+      save(startWatch("/?q=old", 1000, [], false, true));
+      globalThis.fetch = async () => {
+        if (meanwhile === "stopped") store.clear(); // another tab
+        return Response.json({ since: 2000, hits: [], more: false, tip: null, indexAt: null, generation: null, generationUntil: 0 });
+      };
+      const button = find(render({ ...DEFAULT_FILTERS, q: "new" }, true).tree, element => element.type === "button" && !!element.props.onClick);
+      await (button!.props.onClick as () => Promise<void>)();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(stored().notify, expected, meanwhile);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    if (granted) Object.defineProperty(globalThis, "Notification", granted); else delete (globalThis as { Notification?: unknown }).Notification;
+  }
+});

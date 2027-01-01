@@ -9,11 +9,12 @@ const ONLY_YOU = 64;
 
 export type InteractionDeps = {
   now: () => number;
-  /** Returns the new status, or "unknown_user". */
-  act: (discordUserId: string, action: "pause_week" | "stop", interactionId: string) => Promise<string>;
+  /** Returns the new status, "unknown_user", or "other_account" if the message was for another account. */
+  act: (discordUserId: string, action: "pause_week" | "stop", interactionId: string, account: string) => Promise<string>;
 };
 
-const ACTIONS = { "alerts:pause_week": "pause_week", "alerts:stop": "stop" } as const;
+// The action, then which account the message was for (see accountRef in sender/render.ts).
+const BUTTON = /^alerts:(pause_week|stop):([0-9a-f]{32})$/;
 const DONE = {
   pause_week: "Paused for a week. Alerts restart after that, without sending what you missed.",
   stop: "Discord alerts are off. Turn them back on any time in Settings on the site.",
@@ -57,16 +58,20 @@ export async function handleInteraction(request: Request, publicKey: string | un
   try { click = JSON.parse(body.toString("utf8")); } catch { return answer({ error: "bad body" }, 400); }
   if (click?.type === 1) return answer({ type: 1 });
 
-  const action = click?.type === 3 ? ACTIONS[click.data?.custom_id as keyof typeof ACTIONS] : undefined;
+  const button = click?.type === 3 ? BUTTON.exec(String(click.data?.custom_id)) : null;
   const userId = click?.member?.user?.id ?? click?.user?.id;
   const interactionId = click?.id;
-  if (typeof interactionId !== "string" || !/^\d{5,25}$/.test(interactionId) || !action || typeof userId !== "string" || !/^\d{5,25}$/.test(userId)) {
+  if (typeof interactionId !== "string" || !/^\d{5,25}$/.test(interactionId) || !button || typeof userId !== "string" || !/^\d{5,25}$/.test(userId)) {
     return privately("That button doesn’t work here. Change your alerts in Settings on the site.");
   }
+  const action = button[1] as keyof typeof DONE;
   try {
-    const status = await deps.act(userId, action, interactionId);
+    const status = await deps.act(userId, action, interactionId, button[2]);
     if (status === "duplicate") return answer({ type: 6 });
     if (status === "unknown_user") return privately("We couldn’t find an account for your Discord. Check Settings on the site.");
+    if (status === "other_account") {
+      return privately("This message is from a different account than the one your Discord is linked to now, so nothing changed. Check Settings on the site.");
+    }
     if (action === "pause_week" && status !== "paused") {
       return privately(status === "pending" ? "Alerts are still waiting for confirmation, so nothing was paused."
         : status === "off" ? "Discord alerts are already off."

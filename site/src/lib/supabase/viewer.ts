@@ -56,13 +56,29 @@ export function refuseRefresh(url: string): typeof fetch {
 export function limitRefresh(url: string, ms = 5000): typeof fetch {
   const refuse = refuseRefresh(url);
   let deadline: number | undefined;
-  return (input, init) => {
+  const endpoint = refreshEndpoint(url);
+  return async (input, init) => {
+    const address = input instanceof Request ? input.url : String(input);
+    if (address !== endpoint) return fetch(input, init);
     deadline ??= Date.now() + ms;
-    return (Date.now() < deadline ? fetch : refuse)(input, init);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return refuse(endpoint, init);
+    const timeout = AbortSignal.timeout(remaining);
+    const caller = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+    try {
+      const response = await fetch(input, { ...init, signal });
+      // The response body also needs to arrive within the refresh budget.
+      await response.clone().arrayBuffer();
+      if (!timeout.aborted) return response;
+    } catch (error) {
+      if (!timeout.aborted) throw error;
+    }
+    return refuse(endpoint, init);
   };
 }
 
-export async function verifyViewer(auth: Auth, refreshedUser: (token: string) => Viewer | undefined = () => undefined) {
+async function verifySession(auth: Auth, refreshedUser: (token: string) => Viewer | undefined) {
   const { data: { session }, error } = await auth.getSession();
   if (!session || error) return { user: null, error };
   // The access token read from a cookie is just input to verification. Never use session.user.
@@ -70,6 +86,22 @@ export async function verifyViewer(auth: Auth, refreshedUser: (token: string) =>
   if (refreshed) return { user: refreshed, error: null };
   const result = await auth.getUser(session.access_token);
   return { user: result.data.user, error: result.error };
+}
+
+export async function verifyViewer(auth: Auth, refreshedUser: (token: string) => Viewer | undefined = () => undefined, timeoutMs?: number) {
+  const check = verifySession(auth, refreshedUser);
+  if (timeoutMs === undefined) return check;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      check,
+      new Promise<{ user: null; error: AuthFailure }>(resolve => {
+        timer = setTimeout(() => resolve({ user: null, error: { name: "AuthRetryableFetchError" } }), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function viewerDisplay(user: Viewer) {

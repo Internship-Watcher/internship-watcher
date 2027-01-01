@@ -9,9 +9,10 @@ function redirectLocal(path: string) {
 
 export async function GET(request: Request) {
   const { origin, searchParams } = new URL(request.url);
-  const next = safeNextPath(searchParams.get("next"), origin) ?? "/";
+  const linkingDiscord = searchParams.get("link") === "discord";
+  const next = linkingDiscord ? "/settings" : safeNextPath(searchParams.get("next"), origin) ?? "/";
   const retry = (reason: "cancelled" | "failed") =>
-    redirectLocal(loginHref(next, reason));
+    redirectLocal(linkingDiscord ? `/settings?discord=${reason}` : loginHref(next, reason));
 
   const code = searchParams.get("code");
   if (searchParams.get("error") === "access_denied") return retry("cancelled");

@@ -1625,6 +1625,10 @@ test("Job alerts: a stop, a silent sender and a failed run are reported", async 
   assert.match((await sendingProblems({ ...SENDING, last_tick_at: BASE / 1000 - 3600 }))[0], /hasn't run since <t:/);
   assert.match((await sendingProblems({ ...SENDING, last_tick_at: null }))[0], /has never run/);
   assert.match((await sendingProblems({ ...SENDING, failed: true }))[0], /failed partway through/);
+  for (const [problem, text] of [["phone_key_invalid", /keys are wrong/], ["phone_rejected", /being refused/],
+    ["channel_not_set_up", /no keys for/], ["tick_failed", /partway through/], ["new_one", /partway through/]]) {
+    assert.match((await sendingProblems({ ...SENDING, failed: true, problem }))[0], text);
+  }
 });
 
 test("Job alerts: the alert clears once sending is back on", async () => {

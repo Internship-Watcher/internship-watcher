@@ -44,6 +44,8 @@ export type Result = {
   pause?: "token_invalid" | "bot_flagged";
 };
 export type Guard = () => Promise<boolean>;
+/** What the owners are told when a whole channel can't send. */
+export type Problem = "phone_key_invalid" | "phone_rejected" | "channel_not_set_up";
 export type Summary = Partial<Record<Outcome, number>> & {
   dryRun?: boolean;
   disabled?: boolean;
@@ -51,7 +53,8 @@ export type Summary = Partial<Record<Outcome, number>> & {
   matched?: number;
   blocked?: number;
   claimErrors?: number;
-  error?: "tick_failed";
+  phoneSent?: number;
+  error?: "tick_failed" | Problem;
 };
 
 export interface Database {

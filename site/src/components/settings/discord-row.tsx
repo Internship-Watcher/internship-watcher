@@ -8,10 +8,14 @@ import { createClient } from "@/lib/supabase/client";
 
 const SOLE_SIGN_IN = "Discord is your only way to sign in, so it can’t be disconnected.";
 
-export function DiscordRow({ userId, user, onDisconnected }: { userId: string; user: User | null; onDisconnected?: () => void }) {
+export function DiscordRow({ userId, user, linkResult, beforeConnect, onDisconnected }: {
+  userId: string; user: User | null; linkResult?: "cancelled" | "failed";
+  beforeConnect: () => Promise<void>; onDisconnected?: () => void;
+}) {
   const [identities, setIdentities] = useState(user?.identities ?? []);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(linkResult === "cancelled" ? "Connecting Discord was cancelled."
+    : linkResult === "failed" ? "Couldn’t connect Discord. Please try again." : "");
   const [disconnected, setDisconnected] = useState(false);
   const connectRef = useRef<HTMLButtonElement>(null);
   const status = extractDiscordStatus({ identities });
@@ -23,6 +27,7 @@ export function DiscordRow({ userId, user, onDisconnected }: { userId: string; u
 
   async function connect() {
     setError("");
+    await beforeConnect();
     const { auth } = createClient();
     // Another tab may have signed in to a different account.
     const { data: { user: current }, error: userError } = await auth.getUser();
@@ -32,7 +37,7 @@ export function DiscordRow({ userId, user, onDisconnected }: { userId: string; u
     }
     const { error: linkError } = await auth.linkIdentity({
       provider: "discord",
-      options: { redirectTo: `${window.location.origin}/auth/callback?next=/settings` },
+      options: { redirectTo: `${window.location.origin}/auth/callback?link=discord` },
     });
     if (linkError) {
       console.error("Failed to link Discord", linkError);

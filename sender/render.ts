@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DiscordPayload, Job, Kind, PhonePayload } from "./types.ts";
 
 const MAX_ROLES = 10;
@@ -60,16 +61,22 @@ function intro(kind: Kind, count: number): string {
   return count === 1 ? "1 new role matches your settings" : `${count} new roles match your settings`;
 }
 
-export function renderDiscord(kind: Kind, jobs: Job[], site: string, buttons: boolean): DiscordPayload {
+/** Ties a message's buttons to the account it was sent for. The database computes the same value. */
+export function accountRef(userId: string): string {
+  return createHash("sha256").update(userId).digest("hex").slice(0, 32);
+}
+
+/** `account` adds the buttons. */
+export function renderDiscord(kind: Kind, jobs: Job[], site: string, account?: string): DiscordPayload {
   const settings = site + "/settings#alerts";
   const footer = kind === "jobs" ? `<${site}/> · <${settings}>` : `<${settings}>`;
   const heading = intro(kind, jobs.length);
   const roles = linkedRoles(jobs, MAX_CONTENT - heading.length - footer.length - 2);
   const content = [heading, ...roles, footer].join("\n");
   const payload: DiscordPayload = { content, allowed_mentions: { parse: [] }, flags: 4 };
-  if (buttons) payload.components = [{ type: 1, components: [
-    { type: 2, style: 2, label: "Pause for a week", custom_id: "alerts:pause_week" },
-    { type: 2, style: 2, label: "Stop alerts", custom_id: "alerts:stop" },
+  if (account) payload.components = [{ type: 1, components: [
+    { type: 2, style: 2, label: "Pause for a week", custom_id: "alerts:pause_week:" + account },
+    { type: 2, style: 2, label: "Stop alerts", custom_id: "alerts:stop:" + account },
     { type: 2, style: 5, label: "Alert settings", url: settings },
   ] }];
   return payload;
