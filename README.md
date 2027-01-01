@@ -183,7 +183,7 @@ gitleaks git --redact --no-banner --verbose .
 
 ## Branches
 
-- `main` is production, and the website will deploy from it. `dev` holds finished work for the next release. Releases are `dev` → `main` PRs. Both are protected: review, code-owner review and the `test` check.
+- `main` is production, and Vercel deploys the website from it. `dev` holds finished work for the next release. Releases are `dev` → `main` PRs. Both are protected: review, code-owner review and the `test` check.
 - Each developer has a branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's branch and merge back into it, never straight into `dev` or `main`.
 - After a release, GitHub shows `dev` as behind `main` by the release's merge commit. No code is missing.
 - Planning docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked. Don't force-add them or link to them from tracked docs.
