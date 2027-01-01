@@ -2,9 +2,7 @@
 
 All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-1.0.0 is `main` as it stood before the 1.1.0 release; it was never tagged. Record new changes under Unreleased; the owner picks the version and tags a release.
-
-For semver here, a major bump means a breaking change to `config.json`, the state file formats, or the workflow's required secrets. A minor bump adds a feature or source. A patch is a fix with no new config.
+1.0.0 is `main` as it stood before the 1.1.0 release; it was never tagged. Record new changes under Unreleased. [`CONTRIBUTING.md`](CONTRIBUTING.md#versions) explains how to pick a version and release it.
 
 ## [Unreleased]
 

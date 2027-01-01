@@ -16,7 +16,8 @@ The Discord bot lives in a separate repository, [`avyukthNarra/internship-watche
 
 | Guide | Covers |
 | --- | --- |
-| This file | How the pipeline works, `config.json`, local runs, checks and branches |
+| This file | How the pipeline works, `config.json` and local runs |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to make a change, test it, pick a version and release it |
 | [`site/README.md`](site/README.md) | Website setup, sign-in, hosting, pay and sponsorship filters |
 | [`laptop/README.md`](laptop/README.md) | The Windows laptop that reads Workday |
 | [`internship-pinger/README.md`](internship-pinger/README.md) | The alert Worker: what it watches, when it alerts, how to deploy it |
@@ -164,29 +165,9 @@ python verify_boards.py --candidate workday nvidia/NVIDIAExternalCareerSite/wd5
 
 It tries every configured Workday search, prints errors, and exits nonzero if any board fails.
 
-## Checks
+## Changing the code
 
-```bash
-pip install -r requirements-dev.txt
-python3 -m unittest discover -s tests -v
-node --test internship-pinger/worker.test.js
-scripts/db_test.sh
-ruff check .
-pyright
-gitleaks git --redact --no-banner --verbose .
-```
-
-- `scripts/db_test.sh` starts a temporary local PostgreSQL 17, the version CI uses, applies the migrations and access rules, and runs the Python tests with the database ones included. Install PostgreSQL 17 first.
-- `pyright` checks types. Like `ruff`, it must pass with no errors.
-- `pre-commit install` runs `ruff` and `gitleaks` on staged files. `brew install gitleaks` installs it on a Mac.
-- Website checks are in [`site/README.md`](site/README.md).
-
-## Branches
-
-- `main` is production, and Vercel deploys the website from it. `dev` holds finished work for the next release. Releases are `dev` → `main` PRs. Both are protected: review, code-owner review and the `test` check.
-- Each developer has a branch below `dev`: `sai-dev` (Sai) and `avy-dev` (Avy). Feature branches come off a developer's branch and merge back into it, never straight into `dev` or `main`.
-- After a release, GitHub shows `dev` as behind `main` by the release's merge commit. No code is missing.
-- Planning docs (`sai_docs/`, `avy_docs/`) stay on each developer's machine. `.gitignore` keeps every top-level `*_docs/` folder untracked. Don't force-add them or link to them from tracked docs.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) covers branches, the checks to run, version numbers and releases.
 
 ## Troubleshooting
 
