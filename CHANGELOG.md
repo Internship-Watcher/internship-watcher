@@ -15,7 +15,7 @@ After the migration and a successful run of the updated pipeline, enable the van
 ### Added
 
 - Settings links to the INTRN Discord server, which people must join to get Discord alerts.
-- Optional new grad collection from SimplifyJobs, vanshb03, and existing Greenhouse, Lever and Ashby responses. New grad listings have a 14-day intake window and their own feed marker and closure state. The feature defaults to off, and job alerts stay internship-only.
+- Optional new grad collection from SimplifyJobs, vanshb03, and existing Greenhouse, Lever and Ashby responses. New grad listings have a 14-day intake window and their own feed marker and closure state. Collection is on in `config.json` (the code's default is off), and job alerts stay internship-only.
 - Site: a Research tab lists 30 summer 2027 research programs for undergraduates, soonest deadline first, with pay, eligibility and dates.
 - Site: `robots.txt` asks search engines to skip filter links and account pages, and asks a few heavy crawlers to stay away, so crawlers don't use up the hosting plan. They can still load the image shown in link previews.
 - Site: links no longer load other pages in the background before you open them.
