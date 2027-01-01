@@ -67,7 +67,7 @@ Import the GitHub repository into Vercel and configure:
 - **Build Command:** `npm run build`
 - **Output Directory:** leave blank/default for Next.js
 
-Set the [environment variables](#environment-variables) in Vercel Project Settings → Environment Variables, for Preview and Production. Keep the private ones to Production. Add the production Vercel callback URL to Supabase Auth Redirect URLs, then redeploy after changing environment values.
+Set the [environment variables](#environment-variables) in Vercel Project Settings → Environment Variables, for **Production only**. Keep previews off (Settings → Build and Deployment → Ignored Build Step → only build production), because they would use the live database. Add the production Vercel callback URL to Supabase Auth Redirect URLs, then redeploy after changing environment values.
 
 ## Checks
 
