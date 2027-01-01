@@ -16,7 +16,7 @@ Rollout: nothing to apply or deploy by hand.
 
 ### Changed
 
-- Site: a note beside **Watch search** says new roles come in about every 10 minutes and to refresh for the latest.
+- Site: a note beside **Watch search** says new roles come in about every 10 minutes and to refresh for the latest. While a search is watched, it says to keep the tab open.
 
 ## [1.3.0] - 2026-12-31
 
